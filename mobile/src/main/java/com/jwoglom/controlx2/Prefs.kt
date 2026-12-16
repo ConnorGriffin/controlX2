@@ -286,6 +286,40 @@ class Prefs(val context: Context) {
         prefs().edit().putString("device-role", role.name).commit()
     }
 
+    /** Tandem Source upload of pump history and settings. Off by default; no UI yet. */
+    fun tandemSourceUploadEnabled(): Boolean {
+        return prefs().getBoolean("tandem-source-upload-enabled", false)
+    }
+
+    fun setTandemSourceUploadEnabled(b: Boolean) {
+        prefs().edit().putBoolean("tandem-source-upload-enabled", b).commit()
+    }
+
+    fun tandemSourceEmail(): String? {
+        return prefs().getString("tandem-source-email", null)
+    }
+
+    fun setTandemSourceEmail(s: String?) {
+        prefs().edit().putString("tandem-source-email", s).commit()
+    }
+
+    fun tandemSourcePassword(): String? {
+        return prefs().getString("tandem-source-password", null)
+    }
+
+    fun setTandemSourcePassword(s: String?) {
+        prefs().edit().putString("tandem-source-password", s).commit()
+    }
+
+    /** `pumpVersionInfo.pumpSnCode` for Tandem Source uploads; set once from the owner's web upload. */
+    fun tandemSourcePumpSnCode(): Long {
+        return prefs().getLong("tandem-source-pump-sn-code", 0L)
+    }
+
+    fun setTandemSourcePumpSnCode(v: Long) {
+        prefs().edit().putLong("tandem-source-pump-sn-code", v).commit()
+    }
+
     fun prefs(): SharedPreferences {
         return context.getSharedPreferences("WearX2", WearableListenerService.MODE_PRIVATE)
     }

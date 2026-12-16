@@ -36,6 +36,8 @@ import com.jwoglom.controlx2.pump.PumpSession
 import com.jwoglom.controlx2.shared.enums.GlucoseUnit
 import com.jwoglom.controlx2.shared.util.SendType
 import com.jwoglom.controlx2.sync.nightscout.NightscoutSyncWorker
+import com.jwoglom.controlx2.sync.tandemsource.TandemSourceUploadRuntime
+import com.jwoglom.controlx2.sync.tandemsource.TandemSourceUploadWorker
 import com.jwoglom.controlx2.sync.xdrip.XdripMessageDispatcher
 import com.jwoglom.controlx2.util.DataClientState
 import com.jwoglom.controlx2.util.HistoryLogFetcher
@@ -88,6 +90,7 @@ class CommService : Service(), CommServiceCallbacks {
 
     private lateinit var messageBus: MessageBus
     var httpDebugApiService: HttpDebugApiService? = null
+    private var tandemSourceUpload: TandemSourceUploadRuntime? = null
         private set
 
     @androidx.annotation.VisibleForTesting
@@ -256,6 +259,13 @@ class CommService : Service(), CommServiceCallbacks {
         httpDebugApiService?.sendMessagingCallback = { path, data -> sendWearCommMessage(path, data) }
         httpDebugApiService?.onHistoryLogInsertedCallback = { item -> httpDebugApiService?.onHistoryLogInserted(item) }
         httpDebugApiService?.start()
+
+        tandemSourceUpload = TandemSourceUploadRuntime(
+            historyLogRepo = historyLogRepo,
+            pumpSession = ::getPumpSession,
+            pumpSid = { pumpCommHandler?.getPumpSid() ?: Prefs(applicationContext).currentPumpSid().takeIf { it >= 0 } },
+            pumpSnCode = { Prefs(applicationContext).tandemSourcePumpSnCode() },
+        ).also { TandemSourceUploadRuntime.current = it }
 
         if (Prefs(applicationContext).pumpFinderServiceEnabled()) {
             pumpFinderCommHandler = PumpFinderCommHandler(serviceLooper!!, this)
@@ -476,6 +486,7 @@ class CommService : Service(), CommServiceCallbacks {
     override fun onPumpConnectedSync(pumpSid: Int) {
         val ctx = applicationContext
         NightscoutSyncWorker.startIfEnabled(ctx, ctx.getSharedPreferences("controlx2", Context.MODE_PRIVATE), pumpSid)
+        tandemSourceUpload?.let { TandemSourceUploadWorker.startIfEnabled(it, Prefs(ctx)) }
     }
 
     private val xdripMessageDispatcher by lazy { XdripMessageDispatcher(applicationContext) }
@@ -499,10 +510,12 @@ class CommService : Service(), CommServiceCallbacks {
     // --- Debug API callbacks ---
     override fun onPumpMessageReceived(message: com.jwoglom.pumpx2.pump.messages.Message, source: SendType) {
         httpDebugApiService?.onPumpMessageReceived(message, source = source)
+        tandemSourceUpload?.onPumpMessage(message)
     }
 
     override fun onPumpCriticalError(error: TandemError, source: SendType) {
         httpDebugApiService?.onPumpCriticalError(error, source = source)
+        tandemSourceUpload?.onPumpError(error)
     }
 
     // --- Bolus response broadcasting ---
@@ -818,6 +831,9 @@ class CommService : Service(), CommServiceCallbacks {
         scope.cancel()
         messageBus.close()
         httpDebugApiService?.stop()
+        TandemSourceUploadWorker.stopIfRunning()
+        TandemSourceUploadRuntime.current = null
+        tandemSourceUpload?.close()
         Toast.makeText(this, "ControlX2 service destroyed", Toast.LENGTH_SHORT).show()
     }
 
