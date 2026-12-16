@@ -1,5 +1,6 @@
 package com.jwoglom.controlx2.sync.tandemsource.upload.settings
 
+import com.jwoglom.controlx2.sync.tandemsource.upload.UPLOAD_PUMP_READS
 import com.jwoglom.pumpx2.pump.messages.MessageType
 import com.jwoglom.pumpx2.pump.messages.annotations.MessageProps
 import com.jwoglom.pumpx2.pump.messages.bluetooth.Characteristic
@@ -247,7 +248,10 @@ class UsbSettingsRepliesTest {
     @Test
     fun pumpReads_areOnlyReadOnlyCurrentStatusRequests() {
         assertEquals(14, SETTINGS_PUMP_READS.size)
-        SETTINGS_PUMP_READS.forEach { cls ->
+        // The whole upload's allowlist: the settings reads plus version, clock, log status and history.
+        assertEquals(18, UPLOAD_PUMP_READS.size)
+        assertTrue(UPLOAD_PUMP_READS.containsAll(SETTINGS_PUMP_READS))
+        UPLOAD_PUMP_READS.forEach { cls ->
             val props = cls.getAnnotation(MessageProps::class.java)!!
             assertEquals(cls.name, "com.jwoglom.pumpx2.pump.messages.request.currentStatus", cls.`package`!!.name)
             assertEquals(cls.name, MessageType.REQUEST, props.type)

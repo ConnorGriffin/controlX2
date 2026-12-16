@@ -172,6 +172,7 @@ class TandemSourceAuthTest {
         issuer = "$base/accounts/api",
         clientId = CLIENT_ID,
         redirectUri = "$base/sso/auth/callback",
+        sourceUrl = base,
     )
 
     private fun signIn(password: String = PASSWORD) = runBlocking {

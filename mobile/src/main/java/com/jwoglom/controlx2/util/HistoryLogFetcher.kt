@@ -76,6 +76,12 @@ class HistoryLogFetcher(
         commandSender(start, count)
     }
 
+    /**
+     * Requests [startLog]..[endLog] from the pump and waits, chunk by chunk, until those records are
+     * stored or each chunk times out. Stream responses are stored by the service's own fetcher.
+     */
+    suspend fun fetchRange(startLog: Long, endLog: Long) = triggerRange(startLog, endLog)
+
     private suspend fun triggerRange(startLog: Long, endLog: Long) {
         triggerRangeMutex.withLock {
             Timber.i("HistoryLogFetcher.triggerRange<lock>")

@@ -21,8 +21,8 @@ object UsbHistoryRecords {
     const val RECORD_SIZE = 26
     const val CARGO_SIZE = 36
 
-    private const val BASAL_DELIVERY_TYPE_ID = 279
-    private const val TYPE_81 = 81
+    /** Record types the earlier-sequence field @16 points at: basal delivery (279) and type 81. */
+    val EARLIER_SEQUENCE_TYPE_IDS = listOf(279, 81)
 
     /**
      * @param records stored records in strictly ascending sequence order
@@ -85,7 +85,7 @@ object UsbHistoryRecords {
         var latest = beforeBatch
         return records.map { record ->
             val pointer = latest
-            if (record.typeId == BASAL_DELIVERY_TYPE_ID || record.typeId == TYPE_81) latest = record.seqId
+            if (record.typeId in EARLIER_SEQUENCE_TYPE_IDS) latest = record.seqId
             pointer
         }
     }

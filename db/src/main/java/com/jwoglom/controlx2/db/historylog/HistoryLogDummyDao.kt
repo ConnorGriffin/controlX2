@@ -66,6 +66,11 @@ class HistoryLogDummyDao(val data: MutableList<HistoryLogItem>) : HistoryLogDao 
             .maxByOrNull { it.seqId }
     )
 
+    override fun getLatestForTypesBefore(pumpSid: Int, typeIds: List<Int>, beforeSeqId: Long): Flow<HistoryLogItem?> = flowOf(
+        data.filter { it.pumpSid == pumpSid && it.typeId in typeIds && it.seqId < beforeSeqId }
+            .maxByOrNull { it.seqId }
+    )
+
     override fun getOldest(pumpSid: Int): Flow<HistoryLogItem?> = flowOf(
         data.filter { it.pumpSid == pumpSid }.minByOrNull { it.seqId }
     )

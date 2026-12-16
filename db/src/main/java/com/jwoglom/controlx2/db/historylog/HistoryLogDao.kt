@@ -118,6 +118,16 @@ interface HistoryLogDao {
     fun getLatestForType(pumpSid: Int, typeId: Int): Flow<HistoryLogItem?>
 
     @Query("""
+        SELECT * FROM $HistoryLogTable
+        WHERE pumpSid = :pumpSid
+        AND typeId IN(:typeIds)
+        AND seqId < :beforeSeqId
+        ORDER BY seqId DESC
+        LIMIT 1
+    """)
+    fun getLatestForTypesBefore(pumpSid: Int, typeIds: List<Int>, beforeSeqId: Long): Flow<HistoryLogItem?>
+
+    @Query("""
         SELECT typeId AS typeId, COUNT(*) AS count, MAX(seqId) AS latestSeqId, MAX(pumpTimeSec) AS latestPumpTimeSec
         FROM $HistoryLogTable
         WHERE pumpSid = :pumpSid

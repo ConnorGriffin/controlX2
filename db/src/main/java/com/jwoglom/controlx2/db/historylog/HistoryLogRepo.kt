@@ -26,6 +26,10 @@ class HistoryLogRepo(private val historyLogDao: HistoryLogDao) {
         return historyLogDao.getLatestForType(pumpSid, typeId)
     }
 
+    fun getLatestForTypesBefore(pumpSid: Int, typeIds: List<Int>, beforeSeqId: Long): Flow<HistoryLogItem?> {
+        return historyLogDao.getLatestForTypesBefore(pumpSid, typeIds, beforeSeqId)
+    }
+
     fun getTypeStats(pumpSid: Int): List<HistoryLogTypeStats> {
         return historyLogDao.getTypeStats(pumpSid)
     }
