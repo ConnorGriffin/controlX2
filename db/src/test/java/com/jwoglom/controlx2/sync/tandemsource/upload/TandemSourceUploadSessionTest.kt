@@ -206,7 +206,7 @@ class TandemSourceUploadSessionTest {
             api = api,
             pump = UploadPumpReads(pump),
             history = history,
-            client = UploadClient(osVersion = "99", appVersion = "0.0.0-fixture", zone = ZoneId.of("America/Denver")),
+            client = UploadClient(osVersion = "99", appVersion = "0.0.0-fixture", zone = ZoneId.of("America/Denver"), pumpSnCode = 4321),
             wallClock = { Instant.parse("2030-01-02T03:04:05.678Z") },
             // The pump clock advances 2 s each time it is read.
             elapsedMillis = { elapsed.also { elapsed += 2_000 } },
@@ -300,20 +300,22 @@ class TandemSourceUploadSessionTest {
         assertEquals(UPLOAD_ID, upload["uploadId"].asString)
         assertEquals(ASSIGNMENT_ID, upload["assignmentId"].asString)
         assertEquals(PUMPER_ID, upload["pumperId"].asString)
-        assertEquals(FIRST_SEQ - 1, upload["firstPumpEvent"].asLong)
+        assertEquals(FIRST_SEQ, upload["firstPumpEvent"].asLong)
         assertEquals(1100L, upload["lastPumpEvent"].asLong)
         assertEquals(SERIAL, upload["serialNumber"].asString)
         assertEquals(MODEL, upload["modelNumber"].asString)
         val info = upload["pumpVersionInfo"].asJsonObject
-        assertEquals(version.armSwVer.toString(), info["armSwVersion"].asString)
-        assertEquals(version.mspSwVer.toString(), info["mspSwVersion"].asString)
+        assertEquals(version.armSwVer.toString().padEnd(16, '\u0000'), info["armSwVersion"].asString)
+        assertEquals(version.mspSwVer.toString().padEnd(16, '\u0000'), info["mspSwVersion"].asString)
         assertEquals(version.configABits, info["shouldBeBits"].asLong)
         assertEquals(version.configBBits, info["shouldNotBeBits"].asLong)
         assertEquals(SERIAL, info["pumpSN"].asString)
         assertEquals(PART.toLong(), info["pumpPartNumber"].asLong)
-        assertEquals(version.pumpRev, info["pumpRev"].asString)
+        assertEquals(version.pumpRev.padEnd(8, '\u0000'), info["pumpRev"].asString)
         assertEquals(version.pcbaSN, info["pcbaSN"].asLong)
-        assertEquals(version.pcbaRev, info["pcbaRev"].asString)
+        assertEquals(version.pcbaRev.padEnd(8, '\u0000'), info["pcbaRev"].asString)
+        assertEquals(4321L, info["pumpSnCode"].asLong)
+        assertEquals(PUMP_TIME, info["timestamp"].asLong)
         assertEquals(MODEL, info["modelNumber"].asString)
         TandemSourceUploadSession.PUMP_VERSION_INFO_NO_SOURCE.forEach { assertEquals(it, 0L, info[it].asLong) }
         assertEquals(15, info.size())
@@ -325,10 +327,12 @@ class TandemSourceUploadSessionTest {
         assertEquals("ControlX2", transceive["clientBrowser"].asString)
         assertEquals("0.0.0-fixture", transceive["clientBrowserVersion"].asString)
         assertEquals("2030-01-02T03:04:05.678Z", transceive["browserTimeUtc"].asString)
-        assertEquals("2030-01-01T20:04:05.678-07:00", transceive["clientDateTimeWithOffSet"].asString)
+        assertEquals("2030-01-01T20:04:05-07:00", transceive["clientDateTimeWithOffSet"].asString)
         val usb = transceive["usbPumpConnection"].asJsonObject
         assertEquals(SERIAL, usb["serialNumber"].asString)
         assertEquals(MODEL, usb["modelNumber"].asString)
+        assertEquals("22336", usb["productId"].asString)
+        assertEquals("1155", usb["vendorId"].asString)
         val pumpDateTime = LocalDateTime.parse(transceive["pumpDateTime"].asString)
         val pumpSeconds = ChronoUnit.SECONDS.between(LocalDateTime.of(2008, 1, 1, 0, 0), pumpDateTime)
         assertTrue("pump clock $pumpSeconds runs from $PUMP_TIME", pumpSeconds in PUMP_TIME + 1..PUMP_TIME + 120)
@@ -344,7 +348,7 @@ class TandemSourceUploadSessionTest {
         assertEquals(listOf(198, 0), frames[3].cargo.map { it.toInt() and 0xFF })
         val records = frames.drop(4)
         assertEquals((1090L..1100L).toList(), records.map { u32(it.cargo, 12) })
-        assertEquals((1090L..1100L).map { it - (FIRST_SEQ - 1) }, records.map { u32(it.cargo, 0) })
+        assertEquals((1090L..1100L).map { it - FIRST_SEQ }, records.map { u32(it.cargo, 0) })
         // The first record's earlier-sequence pointer is the latest stored 279 before the batch.
         assertEquals(1088L, u32(records[0].cargo, 16))
 
@@ -450,7 +454,7 @@ class TandemSourceUploadSessionTest {
         val frames = frames(transceive["received"].asString)
         // probe (1 record) + 18 settings replies + the newest 10 records
         assertEquals(1 + 18 + 10, frames.size)
-        assertEquals(FIRST_SEQ, u32(frames[0].cargo, 12))
+        assertEquals(FIRST_SEQ + 1, u32(frames[0].cargo, 12)) // log index 1, as in the recorded script
         assertEquals((1091L..1100L).toList(), frames.takeLast(10).map { u32(it.cargo, 12) })
         assertFalse(pump.requests.any { it.javaClass !in UPLOAD_PUMP_READS })
     }

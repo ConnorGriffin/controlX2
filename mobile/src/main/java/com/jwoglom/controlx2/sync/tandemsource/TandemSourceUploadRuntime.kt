@@ -34,6 +34,7 @@ class TandemSourceUploadRuntime(
     private val historyLogRepo: HistoryLogRepo,
     private val pumpSession: () -> PumpSession?,
     private val pumpSid: () -> Int?,
+    private val pumpSnCode: () -> Long = { 0L },
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val transport = TandemSourcePumpTransport(pumpSession)
@@ -55,7 +56,7 @@ class TandemSourceUploadRuntime(
             api = api,
             pump = reads,
             history = StoredHistory(historyLogRepo, sid, fetcher),
-            client = UploadClient(Build.VERSION.RELEASE, BuildConfig.VERSION_NAME, ZoneId.systemDefault()),
+            client = UploadClient(Build.VERSION.RELEASE, BuildConfig.VERSION_NAME, ZoneId.systemDefault(), pumpSnCode()),
         )
     }
 

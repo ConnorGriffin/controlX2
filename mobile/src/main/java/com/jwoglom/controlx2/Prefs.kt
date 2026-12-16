@@ -311,6 +311,15 @@ class Prefs(val context: Context) {
         prefs().edit().putString("tandem-source-password", s).commit()
     }
 
+    /** `pumpVersionInfo.pumpSnCode` for Tandem Source uploads; set once from the owner's web upload. */
+    fun tandemSourcePumpSnCode(): Long {
+        return prefs().getLong("tandem-source-pump-sn-code", 0L)
+    }
+
+    fun setTandemSourcePumpSnCode(v: Long) {
+        prefs().edit().putLong("tandem-source-pump-sn-code", v).commit()
+    }
+
     fun prefs(): SharedPreferences {
         return context.getSharedPreferences("WearX2", WearableListenerService.MODE_PRIVATE)
     }

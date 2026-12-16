@@ -264,6 +264,7 @@ class CommService : Service(), CommServiceCallbacks {
             historyLogRepo = historyLogRepo,
             pumpSession = ::getPumpSession,
             pumpSid = { pumpCommHandler?.getPumpSid() ?: Prefs(applicationContext).currentPumpSid().takeIf { it >= 0 } },
+            pumpSnCode = { Prefs(applicationContext).tandemSourcePumpSnCode() },
         ).also { TandemSourceUploadRuntime.current = it }
 
         if (Prefs(applicationContext).pumpFinderServiceEnabled()) {

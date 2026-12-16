@@ -40,7 +40,11 @@ import java.util.Base64
 import java.util.UUID
 
 /** The phone and app doing the upload, for the transceive call's free-text client fields. */
-class UploadClient(val osVersion: String, val appVersion: String, val zone: ZoneId)
+/**
+ * @param pumpSnCode `pumpVersionInfo.pumpSnCode`. No Bluetooth read gives it; it is taken once from
+ * the owner's own recorded web upload (theory: fixed per pump). 0 when unset.
+ */
+class UploadClient(val osVersion: String, val appVersion: String, val zone: ZoneId, val pumpSnCode: Long = 0)
 
 class UploadOutcome(val uploadId: String, val rounds: Int, val historyRecords: Int)
 
@@ -99,7 +103,7 @@ class TandemSourceUploadSession(
                 lastPumpEvent = lastPumpEvent,
                 serialNumber = serial,
                 modelNumber = model,
-                pumpVersionInfo = pumpVersionInfo(version),
+                pumpVersionInfo = pumpVersionInfo(version, versionReadAt = reset.currentTime, pumpSnCode = client.pumpSnCode),
             )
         )
 
@@ -124,7 +128,7 @@ class TandemSourceUploadSession(
         return TransceiveRequest(
             uploadId = uploadId,
             received = received,
-            usbPumpConnection = UsbPumpConnection(UNVERIFIED_USB_PRODUCT_ID, UNVERIFIED_USB_VENDOR_ID, serial, model),
+            usbPumpConnection = UsbPumpConnection(USB_PRODUCT_ID, USB_VENDOR_ID, serial, model),
             clientOs = CLIENT_OS,
             clientOsVersion = client.osVersion,
             clientBrowser = CLIENT_BROWSER,
@@ -270,18 +274,18 @@ class TandemSourceUploadSession(
         const val CLIENT_BROWSER = "ControlX2"
 
         /**
-         * `usbPumpConnection.productId` / `vendorId`: there is no USB connection, and it is unverified
-         * what the cloud accepts here (uploader-request-shapes.md, Open). Left empty on purpose;
-         * Connor decides the values before the first live upload.
+         * `usbPumpConnection.productId` / `vendorId`: the decimal USB ids the web uploader reports for
+         * the pump (0x5740 / 0x0483, STMicroelectronics' virtual COM port), sent as recorded so the
+         * upload matches the first-party uploader. Whether the cloud checks them is open.
          */
-        const val UNVERIFIED_USB_PRODUCT_ID = ""
-        const val UNVERIFIED_USB_VENDOR_ID = ""
+        const val USB_PRODUCT_ID = "22336"
+        const val USB_VENDOR_ID = "1155"
 
         /**
          * `pumpVersionInfo` fields with no source in [PumpVersionResponse]; each is sent as 0. Which
          * ones the cloud checks is open (uploader-request-shapes.md).
          */
-        val PUMP_VERSION_INFO_NO_SOURCE = listOf("swMasksCRC", "swFontsCRC", "swRasterCRC", "pumpSnCode", "timestamp")
+        val PUMP_VERSION_INFO_NO_SOURCE = listOf("swMasksCRC", "swFontsCRC", "swRasterCRC")
         private const val NO_SOURCE = 0L
 
         private const val MAX_ROUNDS = 20
@@ -295,19 +299,22 @@ class TandemSourceUploadSession(
         private val PUMP_EPOCH: LocalDateTime = LocalDateTime.of(2008, 1, 1, 0, 0)
         private val UTC_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
         private val PUMP_LOCAL_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS")
-        private val OFFSET_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSxxx")
+        private val OFFSET_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssxxx")
 
         /**
-         * Theory (uploader-request-shapes.md, ledger U9): `firstPumpEvent` is the base of the pump's
-         * retained log, one below its oldest retained record, so log index 1 is that oldest record.
-         * Not yet checked against a real upload's value.
+         * `firstPumpEvent` is the pump's first retained sequence number: a dry run against the owner's
+         * recorded web upload matched every record's log index only with this value, not one below.
          */
-        fun firstPumpEvent(status: HistoryLogStatusResponse): Long = status.firstSequenceNum - 1
+        fun firstPumpEvent(status: HistoryLogStatusResponse): Long = status.firstSequenceNum
 
-        /** Theory, untested: most fields map one to one (uploader-request-shapes.md, section 2). */
-        fun pumpVersionInfo(version: PumpVersionResponse) = PumpVersionInfo(
-            armSwVersion = version.armSwVer.toString(),
-            mspSwVersion = version.mspSwVer.toString(),
+        /**
+         * Fields map one to one (uploader-request-shapes.md, section 2), checked against the owner's
+         * recorded web upload. The web uploader NUL-pads the version strings to 16 characters and the
+         * revisions to 8, and `timestamp` is the pump clock when the version was read.
+         */
+        fun pumpVersionInfo(version: PumpVersionResponse, versionReadAt: Long, pumpSnCode: Long) = PumpVersionInfo(
+            armSwVersion = nulPad(version.armSwVer.toString(), 16),
+            mspSwVersion = nulPad(version.mspSwVer.toString(), 16),
             shouldBeBits = version.configABits,
             shouldNotBeBits = version.configBBits,
             swMasksCRC = NO_SOURCE,
@@ -315,12 +322,14 @@ class TandemSourceUploadSession(
             swRasterCRC = NO_SOURCE,
             pumpSN = version.serialNum.toString(),
             pumpPartNumber = version.partNum,
-            pumpRev = version.pumpRev,
+            pumpRev = nulPad(version.pumpRev, 8),
             pcbaSN = version.pcbaSN,
-            pcbaRev = version.pcbaRev,
-            pumpSnCode = NO_SOURCE,
+            pcbaRev = nulPad(version.pcbaRev, 8),
+            pumpSnCode = pumpSnCode,
             modelNumber = version.modelNum.toString(),
-            timestamp = NO_SOURCE,
+            timestamp = versionReadAt,
         )
+
+        private fun nulPad(s: String, length: Int) = s.trimEnd('\u0000').padEnd(length, '\u0000')
     }
 }
