@@ -110,7 +110,9 @@ class HttpUploaderApi(
         parse(call("GET", "/api/uploader/identification/${seg(serialNumber)}/${seg(modelNumber)}/${seg(pumpPartNumber)}"))
 
     override suspend fun upload(request: UploadRequest): UploadResponse =
-        parse(call("POST", "/api/uploader/upload", gson.toJson(request)))
+        // The web uploader sends `api-version: 2` on this call only; without it the cloud answers
+        // 400 UnsupportedApiVersion.
+        parse(call("POST", "/api/uploader/upload", gson.toJson(request), mapOf("api-version" to "2")))
 
     override suspend fun liveness() {
         call("HEAD", "/api/uploader/liveness")
@@ -129,7 +131,7 @@ class HttpUploaderApi(
             throw TandemSourceUploadException("unparseable ${T::class.simpleName}: ${e.message}")
         }
 
-    private suspend fun call(method: String, path: String, body: String? = null): String {
+    private suspend fun call(method: String, path: String, body: String? = null, headers: Map<String, String> = emptyMap()): String {
         val token = bearerToken()
         return withContext(Dispatchers.IO) {
             val connection = URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection
@@ -140,14 +142,16 @@ class HttpUploaderApi(
                 connection.instanceFollowRedirects = false
                 connection.setRequestProperty("Authorization", "Bearer $token")
                 connection.setRequestProperty("Accept", "application/json")
+                headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
                 if (body != null) {
                     connection.doOutput = true
-                    connection.setRequestProperty("Content-Type", "application/json")
+                    connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                     connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 }
                 val code = connection.responseCode
                 if (code / 100 != 2) {
-                    throw TandemSourceUploadException("$method $path answered HTTP $code", code)
+                    val detail = read(connection.errorStream).take(ERROR_BODY_CHARS)
+                    throw TandemSourceUploadException("$method $path answered HTTP $code: $detail", code)
                 }
                 if (method == "HEAD") "" else read(connection.inputStream)
             } catch (e: IOException) {
@@ -164,5 +168,7 @@ class HttpUploaderApi(
 
     private companion object {
         const val TIMEOUT_MS = 60_000
+        /** Error bodies are logged; keep them short. */
+        const val ERROR_BODY_CHARS = 600
     }
 }

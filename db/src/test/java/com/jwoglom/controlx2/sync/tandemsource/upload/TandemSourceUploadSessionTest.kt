@@ -72,7 +72,7 @@ class TandemSourceUploadSessionTest {
 
     // --- fake Tandem Source -------------------------------------------------------------------
 
-    class Call(val method: String, val uri: String, val body: String?, val authorization: String?) {
+    class Call(val method: String, val uri: String, val body: String?, val authorization: String?, val apiVersion: String? = null) {
         fun json(): JsonObject = JsonParser.parseString(body).asJsonObject
         override fun toString() = "$method $uri"
     }
@@ -88,7 +88,7 @@ class TandemSourceUploadSessionTest {
         override fun serve(session: IHTTPSession): Response {
             val files = HashMap<String, String>()
             if (session.method == Method.POST) session.parseBody(files)
-            calls.add(Call(session.method.name, session.uri, files["postData"], session.headers["authorization"]))
+            calls.add(Call(session.method.name, session.uri, files["postData"], session.headers["authorization"], session.headers["api-version"]))
             val uri = session.uri
             return when {
                 session.method == Method.GET && uri.startsWith("/api/uploader/identification/") -> json(
@@ -295,6 +295,8 @@ class TandemSourceUploadSessionTest {
             server.calls.map { it.toString() },
         )
         assertTrue(server.calls.all { it.authorization == "Bearer $BEARER" })
+        assertEquals(listOf("2"), server.calls.mapNotNull { it.apiVersion })
+        assertEquals("2", server.calls.single { it.method == "POST" && it.uri == "/api/uploader/upload" }.apiVersion)
 
         val upload = server.calls.single { it.method == "POST" && it.uri == "/api/uploader/upload" }.json()
         assertEquals(UPLOAD_ID, upload["uploadId"].asString)
