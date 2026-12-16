@@ -396,6 +396,31 @@ class TandemSourceUploadSessionTest {
     }
 
     @Test
+    fun pumpReads_retryOnceAfterAFailedRead() = runBlocking {
+        var calls = 0
+        val flaky = PumpReadTransport {
+            calls++
+            if (calls == 1) throw PumpReadException("link dropped")
+            TimeSinceResetResponse(PUMP_TIME, 1_000L)
+        }
+        val response = UploadPumpReads(flaky, retryDelayMs = 0).read<TimeSinceResetResponse>(TimeSinceResetRequest())
+        assertEquals(PUMP_TIME, response.currentTime)
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun pumpReads_giveUpAfterTheRetry() = runBlocking {
+        var calls = 0
+        val dead = PumpReadTransport { calls++; throw PumpReadException("link dropped") }
+        try {
+            UploadPumpReads(dead, retryDelayMs = 0).read<TimeSinceResetResponse>(TimeSinceResetRequest())
+            fail("a read that fails twice must fail the upload")
+        } catch (e: PumpReadException) {
+        }
+        assertEquals(2, calls)
+    }
+
+    @Test
     fun missingHistory_isFetchedThenSent() = runBlocking {
         val history = FakeHistory(1050L..1092L).apply { onPump = 1001L..1100L }
         server.uploadExchanges = listOf(historyRequest(1090, 11))

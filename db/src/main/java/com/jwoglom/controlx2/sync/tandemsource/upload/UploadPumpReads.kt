@@ -1,5 +1,6 @@
 package com.jwoglom.controlx2.sync.tandemsource.upload
 
+import kotlinx.coroutines.delay
 import com.jwoglom.controlx2.sync.tandemsource.upload.settings.SETTINGS_PUMP_READS
 import com.jwoglom.pumpx2.pump.messages.Message
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.HistoryLogRequest
@@ -30,14 +31,33 @@ fun interface PumpReadTransport {
 
 class PumpReadException(message: String) : Exception(message)
 
-/** The one path from the Tandem Source upload to the pump. */
-class UploadPumpReads(private val transport: PumpReadTransport) {
+/**
+ * The one path from the Tandem Source upload to the pump. Every read is read-only, so a read that
+ * fails (the Bluetooth link drops mid-read, as seen on the owner's first live upload) is sent once
+ * more before the upload gives up.
+ */
+class UploadPumpReads(
+    private val transport: PumpReadTransport,
+    private val attempts: Int = 2,
+    private val retryDelayMs: Long = 1_000,
+) {
     suspend fun <T : Message> read(request: Message, responseClass: Class<T>): T {
         // Exact class match: a subclass of an allowed read is not on the list.
         if (request.javaClass !in UPLOAD_PUMP_READS) {
             throw IllegalArgumentException("${request.javaClass.name} is not an allowed Tandem Source upload read")
         }
-        val response = transport.send(request)
+        var lastError: PumpReadException? = null
+        var response: Message? = null
+        for (attempt in 1..attempts) {
+            try {
+                response = transport.send(request)
+                break
+            } catch (e: PumpReadException) {
+                lastError = e
+                if (attempt < attempts) delay(retryDelayMs)
+            }
+        }
+        if (response == null) throw lastError ?: PumpReadException("no response to ${request.javaClass.simpleName}")
         if (!responseClass.isInstance(response)) {
             throw PumpReadException("expected ${responseClass.simpleName} for ${request.javaClass.simpleName}, got ${response.javaClass.simpleName}")
         }
