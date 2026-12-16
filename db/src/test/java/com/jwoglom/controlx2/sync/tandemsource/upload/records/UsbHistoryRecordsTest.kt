@@ -112,11 +112,12 @@ class UsbHistoryRecordsTest {
             listOf(
                 record(399, reset + 3599, 70_000),
                 record(399, reset + 3600, 70_001),
-                record(399, reset + 7 * 3600 + 1, 70_002),
+                record(399, reset + 3601, 70_002),
+                record(399, reset + 7 * 3600 + 1, 70_003),
             ),
             resetTime = reset,
         )
-        assertEquals(listOf(0, 1, 7), upload.frames.map { u16At(cargoOf(it), 4) })
+        assertEquals(listOf(0, 0, 1, 7), upload.frames.map { u16At(cargoOf(it), 4) })
     }
 
     @Test

@@ -64,7 +64,9 @@ object UsbHistoryRecords {
         require(raw.size == RECORD_SIZE) { "record ${record.seqId} is ${raw.size} bytes, not $RECORD_SIZE" }
         val out = ByteArray(CARGO_SIZE)
         putLE(out, 0, record.seqId - firstPumpEvent, 4)
-        putLE(out, 4, Math.floorDiv(record.pumpTimeSec - pumpResetTimeSec, 3600L), 2)
+        // An hour boundary still counts as the earlier hour: in the owner's recorded upload the one
+        // record exactly on a boundary was one below plain floor (tandem-upload-discovery ledger R5).
+        putLE(out, 4, Math.floorDiv(record.pumpTimeSec - pumpResetTimeSec - 1, 3600L), 2)
         raw.copyInto(out, 6, 0, 10)
         putLE(out, 16, earlierSequence, 4)
         raw.copyInto(out, 20, 10, RECORD_SIZE)
