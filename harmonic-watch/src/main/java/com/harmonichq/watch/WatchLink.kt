@@ -1,0 +1,168 @@
+package com.harmonichq.watch
+
+import com.harmonichq.bolus.Answer
+import com.harmonichq.bolus.BolusQuotes
+import com.harmonichq.bolus.BolusRequests
+import com.harmonichq.bolus.Outcome
+import com.harmonichq.bolus.Quote
+import com.harmonichq.glucose.Bound
+import com.harmonichq.glucose.GlucoseFeed
+import com.harmonichq.glucose.Trend
+import timber.log.Timber
+
+/**
+ * The pump as the watch's state shows it. In the app it is ControlX2's pump
+ * connection and history; in the tests a fake pump.
+ */
+interface WatchPump {
+    /** True while the pump is connected and answering. */
+    val connected: Boolean
+
+    /** Insulin on board as the pump last reported it, in thousandths of a unit, or null. */
+    val onBoardMilliunits: Long?
+
+    /** The pump's boluses from [sinceSec] (Unix seconds), oldest first. */
+    suspend fun boluses(sinceSec: Long): List<PastBolus>
+
+    /** Asks the pump for its insulin on board and boluses again; the answers arrive later. */
+    fun ask()
+}
+
+/** A bolus the pump delivered: when (Unix seconds), and how much, in thousandths of a unit. */
+data class PastBolus(val time: Long, val milliunits: Long)
+
+/**
+ * The phone side of the system spec's phone and watch messages (garmin
+ * `docs/system-spec.md`, "Phone and watch messages"). Each message is the map
+ * Connect IQ carries; [send] hands one to the watch.
+ *
+ * Every bolus, check, cancel and carbs entry goes through [requests], which
+ * keeps the spec's rules: an id is acted on once, a request over 60 seconds
+ * late is not acted on, and a bolus needs no tap on the phone. Quotes are
+ * [quotes]'s, so there is no second copy of the dose math. Glucose is
+ * Dexcom Share's ([glucose]) and the rest of the state the pump's ([pump]).
+ */
+class WatchLink(
+    private val send: (Map<String, Any>) -> Unit,
+    private val requests: () -> BolusRequests?,
+    private val quotes: BolusQuotes,
+    private val glucose: GlucoseFeed,
+    private val pump: WatchPump,
+    private val clockMs: () -> Long = System::currentTimeMillis,
+) {
+    /** One message from the watch. A malformed one, or one of a `v` or `type` this phone does not know, is ignored. */
+    suspend fun handle(message: Any?) {
+        val m = message as? Map<*, *> ?: return
+        if (number(m["v"]) != 1L) return
+        val id = m["id"] as? String ?: return
+        val sentAt = number(m["sentAt"]) ?: return
+        when (m["type"]) {
+            "refresh" -> {
+                pump.ask()
+                sendState()
+            }
+            "quote" -> quote(id, int(m["carbs"]) ?: return)
+            "bolus" -> {
+                val units = int(m["units"]) ?: return
+                val carbs = int(m["carbs"]) ?: return
+                act(id, Outcome.NOT_SENT) { it.bolus(id, sentAt, units, carbs) }
+            }
+            "check" -> {
+                val bolusId = m["bolusId"] as? String ?: return
+                act(id, Outcome.NO_ANSWER) { it.check(id, sentAt, bolusId) }
+            }
+            "cancel" -> {
+                val bolusId = m["bolusId"] as? String ?: return
+                act(id, Outcome.CANCEL_NO_ANSWER) { it.cancel(id, sentAt, bolusId) }
+            }
+            "carbs" -> {
+                val grams = int(m["grams"]) ?: return
+                act(id, Outcome.NOT_LOGGED) { it.logCarbs(id, sentAt, grams) }
+            }
+        }
+    }
+
+    /** True while a Harmonic bolus is in progress, so the state is worth sending often. */
+    fun bolusInProgress() = requests()?.current() != null
+
+    /** Sends the watch the phone's state. */
+    suspend fun sendState() {
+        val nowMs = clockMs()
+        val readings = glucose.since(nowMs - DAY_MS)
+        val connected = pump.connected
+        val state = linkedMapOf<String, Any>(
+            "v" to 1,
+            "type" to "state",
+            "now" to (nowMs / 1000).toInt(),
+            "readings" to readings.map { listOf((it.timeMs / 1000).toInt(), it.mgdl ?: bounds.getValue(it.bound)) },
+            "trend" to (readings.lastOrNull()?.trend?.let(trends::getValue) ?: "none"),
+            "boluses" to pump.boluses(nowMs / 1000 - DAY_MS / 1000).map { listOf(it.time.toInt(), it.milliunits.toInt()) },
+            "pump" to connected,
+        )
+        pump.onBoardMilliunits?.takeIf { connected }?.let { state["iob"] = it.toInt() }
+        // The bolus layer stops naming a bolus once the pump shows it is not running.
+        requests()?.current()?.let { b ->
+            state["bolus"] = linkedMapOf<String, Any>(
+                "id" to b.id, "units" to b.tenths, "carbs" to b.carbs, "outcome" to b.outcome.wire, "running" to b.running,
+            ).apply { b.deliveredMilliunits?.let { put("delivered", it.toInt()) } }
+        }
+        send(state)
+    }
+
+    /**
+     * Answers a quote for [carbs] with the blood sugar the Bolus panel would fill in:
+     * the newest reading, unless it counts as no reading (over 30 minutes old).
+     * With no quote (the pump has not given its bolus settings) nothing is sent,
+     * and the watch shows its keypad again when its wait ends.
+     */
+    private suspend fun quote(id: String, carbs: Int) {
+        val reading = glucose.latest()?.takeIf { clockMs() - it.timeMs <= NO_READING_AFTER_MS }
+        val q: Quote = quotes.quote(carbs, reading?.mgdl) ?: return
+        send(mapOf("v" to 1, "type" to "quote", "id" to id, "units" to q.tenths, "carbs" to carbs))
+    }
+
+    /** Runs one request through the bolus layer, [cannot] when its log cannot be read, answers it, then sends the state. */
+    private suspend fun act(id: String, cannot: Outcome, request: suspend (BolusRequests) -> Answer) {
+        val requests = requests()
+        val answer = requests?.let { request(it) } ?: Answer(id, cannot)
+        Timber.i("WatchLink: $id ${answer.outcome.wire}")
+        send(
+            linkedMapOf<String, Any>("v" to 1, "type" to "result", "id" to id, "outcome" to answer.outcome.wire).apply {
+                answer.deliveredMilliunits?.let { put("delivered", it.toInt()) }
+                answer.carbs?.let { put("carbs", it) }
+            },
+        )
+        sendState()
+    }
+
+    /** A whole number as Connect IQ delivers one, an Integer or a Long. */
+    private fun number(x: Any?): Long? = when (x) {
+        is Int -> x.toLong()
+        is Long -> x
+        else -> null
+    }
+
+    private fun int(x: Any?): Int? = number(x)?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
+
+    companion object {
+        /** The watch's id, in its `manifest.xml` in harmonichq/garmin. */
+        const val APP_ID = "0e4c31d8-1388-4543-941f-87c46f1ca7c0"
+        const val DAY_MS = 24 * 60 * 60_000L
+        /** A reading counts as no reading after 30 minutes (system spec, rule 7). */
+        const val NO_READING_AFTER_MS = 30 * 60_000L
+
+        /** Dexcom's own names for its trend arrows, which the watch reads. */
+        private val trends = mapOf(
+            Trend.DOUBLE_UP to "doubleUp",
+            Trend.SINGLE_UP to "singleUp",
+            Trend.FORTY_FIVE_UP to "fortyFiveUp",
+            Trend.FLAT to "flat",
+            Trend.FORTY_FIVE_DOWN to "fortyFiveDown",
+            Trend.SINGLE_DOWN to "singleDown",
+            Trend.DOUBLE_DOWN to "doubleDown",
+        )
+
+        /** Dexcom's LOW and HIGH, which carry no number, as the edges of what it reads: 40 and 400 mg/dL. */
+        private val bounds = mapOf(Bound.BELOW to 40, Bound.ABOVE to 400)
+    }
+}

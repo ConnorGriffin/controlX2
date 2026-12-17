@@ -1,0 +1,149 @@
+package com.harmonichq.watch
+
+import com.harmonichq.bolus.BolusQuotes
+import com.harmonichq.bolus.BolusRequests
+import com.harmonichq.glucose.GlucoseFeed
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import timber.log.Timber
+import kotlin.coroutines.CoroutineContext
+
+/**
+ * The watch link over Garmin Connect ([garmin]). Start it from something that
+ * lives as long as the pump connection; [stop] ends it.
+ *
+ * The phone sends its state when the watch asks (`refresh`), after every
+ * answer, when a new reading arrives, every [BOLUS_EVERY_MS] while a Harmonic
+ * bolus is in progress (and once more after, so the watch sees it end), and
+ * every [STATE_EVERY_MS] otherwise; but only within [AWAKE_MS] of the watch's
+ * last message, so a watch app that is closed is not sent anything.
+ *
+ * Nothing that fails here takes the app down: a failure is logged, and the next
+ * message and the next send go on. When Garmin Connect stops or cannot be
+ * reached, it is tried again after [RETRY_FIRST_MS], doubling up to
+ * [RETRY_MAX_MS]. While it knows no watch, it is asked again every
+ * [STATE_EVERY_MS], so a watch paired later is heard.
+ */
+class ConnectIqWatch(
+    private val garmin: GarminConnect,
+    requests: () -> BolusRequests?,
+    quotes: BolusQuotes,
+    private val glucose: GlucoseFeed,
+    private val pump: WatchPump,
+    context: CoroutineContext = Dispatchers.IO,
+    private val clockMs: () -> Long = System::currentTimeMillis,
+) {
+    private val scope = CoroutineScope(
+        context + SupervisorJob(context[Job]) + CoroutineExceptionHandler { _, e -> Timber.e(e, "ConnectIqWatch: failed") },
+    )
+    private val link = WatchLink(::send, requests, quotes, glucose, pump, clockMs)
+
+    @Volatile private var ready = false
+    @Volatile private var watches = 0
+    @Volatile private var retryMs = RETRY_FIRST_MS
+    @Volatile private var heardMs = Long.MIN_VALUE / 2
+    @Volatile private var stateMs = 0L
+    @Volatile private var retrying: Job? = null
+
+    fun start() {
+        connect()
+        scope.launch {
+            var inProgress = false
+            var tick = 0L
+            while (true) {
+                delay(BOLUS_EVERY_MS)
+                tick += BOLUS_EVERY_MS
+                safely("tick") {
+                    if (ready && watches == 0 && tick % STATE_EVERY_MS == 0L) listen()
+                    if (!awake()) return@safely
+                    val now = link.bolusInProgress()
+                    if (now || inProgress || clockMs() - stateMs >= STATE_EVERY_MS) {
+                        if (!now) pump.ask()
+                        sendState()
+                    }
+                    inProgress = now
+                }
+            }
+        }
+        scope.launch {
+            glucose.changes.collect { if (awake()) safely("reading") { sendState() } }
+        }
+    }
+
+    fun stop() {
+        scope.cancel()
+        ready = false
+        garmin.stop()
+    }
+
+    private fun connect(): Unit = garmin.start(
+        ready = {
+            Timber.i("ConnectIqWatch: Garmin Connect ready")
+            ready = true
+            retryMs = RETRY_FIRST_MS
+            scope.launch { safely("listen") { listen() } }
+        },
+        gone = gone@{ why ->
+            ready = false
+            watches = 0
+            // An error and a shutdown can both report one loss: one retry is enough.
+            if (retrying?.isActive == true) return@gone
+            Timber.w("ConnectIqWatch: Garmin Connect $why; trying again in ${retryMs / 1000} s")
+            val wait = retryMs
+            retryMs = (retryMs * 2).coerceAtMost(RETRY_MAX_MS)
+            retrying = scope.launch {
+                delay(wait)
+                retrying = null
+                safely("reconnect") {
+                    garmin.stop()
+                    connect()
+                }
+            }
+        },
+    )
+
+    private fun listen() {
+        watches = garmin.listen { messages ->
+            heardMs = clockMs()
+            for (m in messages) scope.launch { safely("message") { link.handle(m) } }
+        }
+    }
+
+    private fun awake() = clockMs() - heardMs < AWAKE_MS
+
+    private suspend fun sendState() {
+        stateMs = clockMs()
+        link.sendState()
+    }
+
+    private fun send(message: Map<String, Any>) {
+        if (ready) garmin.send(message)
+    }
+
+    /** Runs [block], logging anything it throws but a cancellation, so the link keeps going. */
+    private inline fun safely(what: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "ConnectIqWatch: $what failed")
+        }
+    }
+
+    companion object {
+        /** How long after the watch's last message the phone keeps sending it the state. */
+        const val AWAKE_MS = 15 * 60_000L
+        const val BOLUS_EVERY_MS = 10_000L
+        const val STATE_EVERY_MS = 60_000L
+        const val RETRY_FIRST_MS = 5_000L
+        const val RETRY_MAX_MS = 5 * 60_000L
+    }
+}

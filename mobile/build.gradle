@@ -131,6 +131,7 @@ dependencies {
     implementation project(path: ':harmonic-glucose')
     implementation project(path: ':harmonic-ui')
     implementation project(path: ':harmonic-bolus') // Harmonic: bolus requests (#7)
+    implementation project(path: ':harmonic-watch') // Harmonic: the watch's messages (#8)
 
     // pumpx2-android dependencies
     implementation 'com.github.weliem:blessed-android:2.4.0'
