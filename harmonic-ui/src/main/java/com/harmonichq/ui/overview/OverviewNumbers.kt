@@ -17,6 +17,9 @@ internal class OverviewNumbers(answer: OverviewAnswer) {
     private val now = answer.outcomes.metrics
     private val before = answer.outcomes.previous.metrics
 
+    /** The window holds readings; without them the bar gives way to "No data". */
+    val hasReadings = now.tir != null
+
     val span: String? = span(answer.outcomes.spanStart, answer.outcomes.spanEnd)
 
     val bands = Bands(

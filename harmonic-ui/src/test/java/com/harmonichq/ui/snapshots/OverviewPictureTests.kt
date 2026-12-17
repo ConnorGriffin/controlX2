@@ -20,6 +20,8 @@ import com.harmonichq.ui.components.Badge
 import com.harmonichq.ui.components.BottomBar
 import com.harmonichq.ui.components.Tab
 import com.harmonichq.ui.overview.FakeOverview
+import com.harmonichq.ui.overview.MadeOverview
+import com.harmonichq.ui.overview.Window
 import com.harmonichq.ui.overview.OverviewPage
 import com.harmonichq.ui.pump.FakePump
 import com.harmonichq.ui.pump.Made
@@ -53,14 +55,24 @@ class OverviewPictureTests {
     /** Scrolled on to Insulin summary and Bolus review, as o5-lower.png draws it on the right. */
     @Test fun overview_insulin() = overview(scrollTo = "Insulin summary")
 
+    // States the design carries over from the website (2026-12-17).
+    /** Before the engine's first answer: the window switch over three empty cards. */
+    @Test fun overview_waiting() = overview(overview = FakeOverview(emptyMap()))
+
+    /** Nothing in the period before: each figure prints without ▲ or ▼. */
+    @Test fun overview_noPrevious() = overview(overview = FakeOverview(mapOf(Window.Days14 to MadeOverview.noPrevious)))
+
+    /** A window with nothing in it: "–" for each figure, "No data" in each card under its title. */
+    @Test fun overview_noData() = overview(overview = FakeOverview(mapOf(Window.Days14 to MadeOverview.nothing)))
+
     /**
      * Opens Overview in the shell, or, with [scrollTo], lays it out as the shell does over the bottom
      * bar and scrolls until that card sits 4 dp under the top bar, where the pictures put it.
      */
-    private fun overview(scrollTo: String? = null) {
+    private fun overview(scrollTo: String? = null, overview: FakeOverview = FakeOverview()) {
         if (scrollTo == null) {
             rule.setContent {
-                HarmonicApp(badges = mapOf(Tab.Day to Badge.Count(1)), pump = FakePump(Made.connected), overview = FakeOverview()) { Text("ControlX2") }
+                HarmonicApp(badges = mapOf(Tab.Day to Badge.Count(1)), pump = FakePump(Made.connected), overview = overview) { Text("ControlX2") }
             }
             rule.onNodeWithContentDescription("Overview").performClick()
         } else {

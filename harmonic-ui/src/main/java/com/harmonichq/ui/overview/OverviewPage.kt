@@ -62,6 +62,10 @@ import com.harmonichq.ui.theme.HarmonicType
  * up to it; then Mean, GMI and CV; the glucose profile; Basal estimate; Climb by meal size; Insulin
  * summary; Bolus review. Every number is the engine's, printed as it serves it.
  *
+ * Before the engine's first answer the window switch sits over three empty cards. A figure the
+ * engine does not serve prints "–", with no ▲ or ▼; a card with nothing in it says "No data"
+ * under its title. These three are the website's, carried over.
+ *
  * Switching windows shows that window's last answer at once; [OverviewLink.refresh] runs when the
  * page opens and each time the app returns to it, and each window's numbers change only when its
  * new answer lands.
@@ -99,6 +103,12 @@ fun OverviewPage(overview: OverviewLink, onSettings: () -> Unit, scroll: ScrollS
                 InsulinSummaryCard(answer.insulin)
                 Spacer(Modifier.height(12.dp))
                 BolusReviewCard(answer.insulin)
+            } else {
+                // Before the first answer: the shapes of the first three cards, nothing in them.
+                listOf(233.dp, 87.dp, 230.dp).forEachIndexed { i, h ->
+                    Spacer(Modifier.height(if (i == 0) 8.dp else 12.dp))
+                    HarmonicCard { Spacer(Modifier.height(h)) }
+                }
             }
         }
     }
@@ -163,7 +173,7 @@ private fun InRangeCard(m: OverviewNumbers) {
                 )
                 m.inRange.change?.let { Change(it, Modifier.alignByBaseline()) }
             }
-            RangeBar(m.bands, Modifier.padding(top = 10.dp, bottom = 12.dp))
+            if (m.hasReadings) RangeBar(m.bands, Modifier.padding(top = 10.dp, bottom = 12.dp)) else NoData(Modifier.padding(top = 6.dp, bottom = 12.dp))
             Row(Modifier.height(IntrinsicSize.Min)) {
                 Side("Below 70", m.below70, m.bands.low, m.bands.veryLow, Modifier.weight(1f).padding(end = 14.dp))
                 Box(Modifier.width(1.dp).fillMaxHeight().background(HarmonicColors.Rule))
@@ -271,7 +281,7 @@ private fun ProfileCard(t: TimeOfDay) {
     HarmonicCard {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
             Text("Glucose profile", style = text(17, HarmonicColors.Ink, FontWeight.Medium), modifier = Modifier.padding(bottom = 8.dp))
-            GlucoseProfileChart(t, Modifier.fillMaxWidth().height(170.dp))
+            if (t.pooled?.bins.orEmpty().any { it.supported }) GlucoseProfileChart(t, Modifier.fillMaxWidth().height(170.dp)) else NoData()
         }
     }
 }
@@ -319,6 +329,7 @@ private fun Key(vararg entries: Pair<String, KeySwatch>) {
 @Composable
 private fun BasalCard(slots: List<BasalSlot>) {
     LowerCard("Basal", " estimate", unit = "U/h") {
+        if (slots.none { it.estimate != null }) return@LowerCard NoData()
         BasalChart(slots, Modifier.padding(top = 4.dp).fillMaxWidth().height(146.dp))
         Key("Current" to KeySwatch.Current, "Estimate" to KeySwatch.Estimate, "Range" to KeySwatch.Range, "Suggested" to KeySwatch.Suggested)
     }
@@ -327,6 +338,7 @@ private fun BasalCard(slots: List<BasalSlot>) {
 @Composable
 private fun MealSizeCard(meals: MealSize) {
     LowerCard("Climb by meal size", unit = "mg/dL") {
+        if (meals.sizes.all { it.count == 0 }) return@LowerCard NoData()
         MealSizeChart(meals, Modifier.padding(top = 6.dp).fillMaxWidth().height(98.dp))
         Key("Median" to KeySwatch.Median, "Range" to KeySwatch.Box, "10–90%" to KeySwatch.Whisker)
         HorizontalDivider(Modifier.padding(top = 10.dp), thickness = 1.dp, color = HarmonicColors.Rule)
@@ -362,6 +374,7 @@ private fun Cell(value: String, width: Dp, style: TextStyle) =
 @Composable
 private fun InsulinSummaryCard(i: Insulin) {
     LowerCard("Insulin summary") {
+        if (i.deliveryDays == 0) return@LowerCard NoData()
         Headline("Average daily insulin", units(i.dailyDose), "U")
         Line("Basal", i.basal.share, units(i.basal.units), "U")
         Line("Bolus", i.bolus.share, units(i.bolus.units), "U")
@@ -377,6 +390,7 @@ private fun InsulinSummaryCard(i: Insulin) {
 @Composable
 private fun BolusReviewCard(i: Insulin) {
     LowerCard("Bolus review", " daily average") {
+        if (i.deliveryDays == 0) return@LowerCard NoData()
         Subhead("Type")
         Line("Food", i.byType.food.share, units(i.byType.food.units), "U")
         Line("Correction", i.byType.correction.share, units(i.byType.correction.units), "U")
@@ -418,6 +432,10 @@ private fun Line(name: String, share: Double?, value: String, unit: String = "")
     }
 }
 
+/** A card with nothing in it, in the place of its chart or table. */
+@Composable
+private fun NoData(modifier: Modifier = Modifier.padding(top = 8.dp)) = Text("No data", style = text(15), modifier = modifier)
+
 @Composable
 private fun Rule() = HorizontalDivider(Modifier.padding(vertical = 7.dp), thickness = 1.dp, color = HarmonicColors.Rule)
 
@@ -426,11 +444,11 @@ private fun Rule() = HorizontalDivider(Modifier.padding(vertical = 7.dp), thickn
 private fun text(size: Int, color: Color = HarmonicColors.Meta, weight: FontWeight = FontWeight.Normal) =
     HarmonicType.Body.copy(fontSize = size.sp, color = color, fontWeight = weight)
 
-/** [value] followed by [unit], the unit smaller and in the label colour. */
+/** [value] followed by [unit], the unit smaller and in the label colour; a missing figure's "–" stands alone. */
 private fun withUnit(value: String, unit: String, size: TextUnit, weight: FontWeight = FontWeight.Normal): AnnotatedString =
     buildAnnotatedString {
         append(value)
-        withStyle(SpanStyle(fontSize = size, fontWeight = weight, color = HarmonicColors.Meta, letterSpacing = 0.sp)) { append(unit) }
+        if (value != NONE) withStyle(SpanStyle(fontSize = size, fontWeight = weight, color = HarmonicColors.Meta, letterSpacing = 0.sp)) { append(unit) }
     }
 
 /** A change for the better and for the worse, as the website colours them. */

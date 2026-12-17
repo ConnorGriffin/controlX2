@@ -95,6 +95,30 @@ object MadeOverview {
         insulin = fourteen.insulin.copy(deliveryDays = 90, dailyDose = 55.982, basal = InsulinPart(26.874, 0.4801), bolus = InsulinPart(29.108, 0.5199), carbsGrams = 178.3),
     ) }
 
+    /** 14 days with nothing in the period before: every figure without its change. */
+    val noPrevious by lazy {
+        fourteen.copy(
+            outcomes = fourteen.outcomes.copy(
+                previous = Previous(14, null, null, Metrics(null, null, null, null, null, null, null, null, nReadings = 0)),
+            ),
+        )
+    }
+
+    /** A window with no readings, no basal estimate, no meal and no day with delivery. */
+    val nothing by lazy {
+        val none = InsulinPart(null, null)
+        OverviewAnswer(
+            outcomes = Outcomes(
+                14, null, null, Metrics(null, null, null, null, null, null, null, null, nReadings = 0),
+                Previous(14, null, null, Metrics(null, null, null, null, null, null, null, null, nReadings = 0)),
+            ),
+            timeOfDay = TimeOfDay(70, 180, pooled = null),
+            basal = basal().map { it.copy(estimate = null, assertsMove = false, direction = null) },
+            mealSize = MealSize(3, fourteen.mealSize.sizes.map { MealSizeRow(it.carbsFrom, it.carbsTo, 0, Climb(null, null, null, null, null), null, 0, null) }),
+            insulin = Insulin(0, null, none, none, Boluses(null, BolusCount(null, null), BolusCount(null, null)), null, ByType(none, none, none, none), ByMethod(none, none, none, none)),
+        )
+    }
+
     private fun outcomes(days: Int, start: LocalDateTime, end: LocalDateTime, now: Metrics, before: Metrics) = Outcomes(
         windowDays = days, spanStart = start, spanEnd = end, metrics = now,
         previous = Previous(days, start.minusDays(days.toLong()), end.minusDays(days.toLong()), before),
