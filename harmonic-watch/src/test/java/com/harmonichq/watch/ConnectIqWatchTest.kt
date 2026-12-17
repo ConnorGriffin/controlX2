@@ -6,6 +6,7 @@ import com.harmonichq.bolus.Quote
 import com.harmonichq.glucose.FeedState
 import com.harmonichq.glucose.GlucoseFeed
 import com.harmonichq.glucose.GlucoseReading
+import com.harmonichq.glucose.Trend
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.CurrentBolusStatusResponse
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -217,6 +218,38 @@ class ConnectIqWatchTest {
             pump.historyFails = false
             advanceTimeBy(ConnectIqWatch.STATE_EVERY_MS + 1)
             assertTrue(garmin.sent.any { it["type"] == "state" })
+        }
+    }
+
+    @Test fun `each new reading is sent, even long after the watch last spoke`() = runTest {
+        running {
+            garmin.ready()
+            runCurrent()
+            advanceTimeBy(ConnectIqWatch.AWAKE_MS + ConnectIqWatch.STATE_EVERY_MS)
+            assertTrue("nothing on the minute without the watch", garmin.sent.none { it["type"] == "state" })
+
+            feed.changes.value = GlucoseReading(System.currentTimeMillis(), 120, Trend.FLAT)
+            runCurrent()
+            assertEquals(1, garmin.sent.count { it["type"] == "state" })
+
+            advanceTimeBy(ConnectIqWatch.STATE_EVERY_MS * 3)
+            assertEquals("still nothing on the minute", 1, garmin.sent.count { it["type"] == "state" })
+        }
+    }
+
+    @Test fun `a new reading that does not reach a closed watch app is sent again 5 seconds later`() = runTest {
+        running {
+            garmin.ready()
+            runCurrent()
+            advanceTimeBy(ConnectIqWatch.AWAKE_MS + ConnectIqWatch.STATE_EVERY_MS)
+
+            garmin.fails = 1
+            feed.changes.value = GlucoseReading(System.currentTimeMillis(), 120, Trend.FLAT)
+            runCurrent()
+            assertTrue(garmin.sent.none { it["type"] == "state" })
+
+            advanceTimeBy(ConnectIqWatch.RESEND_MS + 1)
+            assertEquals(1, garmin.sent.count { it["type"] == "state" })
         }
     }
 
