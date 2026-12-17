@@ -210,8 +210,9 @@ private fun NotConnected() {
 
 /**
  * Bolus and Log carbs. Bolus becomes Cancel bolus while a bolus runs and Check again while one
- * has no answer; with the pump not connected it is dark and cannot be tapped. Harmonic offers
- * no Bolus at all while ControlX2's insulin delivery actions are off.
+ * has no answer. It is dark and cannot be tapped with the pump not connected, with ControlX2's
+ * insulin delivery actions off, or while a bolus is still being sent; Cancel bolus is dark while
+ * one is being canceled.
  */
 @Composable
 private fun Actions(model: NowModel, panels: NowPanels) {
@@ -222,11 +223,14 @@ private fun Actions(model: NowModel, panels: NowPanels) {
     ) {
         val wide = Modifier.weight(1f)
         when (model.offer) {
-            Offer.Bolus -> if (s.bolusAllowed) {
-                HarmonicButton("Bolus", onClick = { panels.openBolus(model) }, icon = HarmonicIcons.Drop, enabled = model.pump.connected, modifier = wide)
-            }
-            Offer.CancelBolus ->
-                HarmonicButton("Cancel bolus", onClick = { panels.cancel(s.bolus!!) }, kind = ButtonKind.Stop, icon = HarmonicIcons.Close, modifier = wide)
+            Offer.Bolus, Offer.Sending -> HarmonicButton(
+                "Bolus", onClick = panels::openBolus, icon = HarmonicIcons.Drop,
+                enabled = model.offer == Offer.Bolus && model.pump.connected && s.bolusAllowed, modifier = wide,
+            )
+            Offer.CancelBolus, Offer.Canceling -> HarmonicButton(
+                "Cancel bolus", onClick = { panels.cancel(s.bolus!!) }, kind = ButtonKind.Stop, icon = HarmonicIcons.Close,
+                enabled = model.offer == Offer.CancelBolus, modifier = wide,
+            )
             Offer.CheckAgain ->
                 HarmonicButton("Check again", onClick = { panels.check(s.bolus!!) }, modifier = wide)
         }

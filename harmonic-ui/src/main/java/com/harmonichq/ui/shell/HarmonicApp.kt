@@ -15,7 +15,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -109,8 +108,7 @@ fun HarmonicApp(
         val wide = LocalConfiguration.current.screenWidthDp >= 600
         val onSelect: (Tab) -> Unit = { navController.selectTab(it) }
         val shown = if (pump.status.needsAttention) badges + (Tab.Pump to Badge.Alert) else badges - Tab.Pump
-        val scope = rememberCoroutineScope()
-        val panels = remember(now, pump) { NowPanels(now, pump, scope) }
+        val panels = remember(now, pump) { NowPanels.of(now, pump) }
         Box(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) {
                 if (tab != null && wide) NavRail(selected = tab, badges = shown, onSelect = onSelect)

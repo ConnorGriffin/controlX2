@@ -76,6 +76,13 @@ internal fun BoxScope.NowPanelHost(panels: NowPanels, link: NowLink) {
     var shown by remember { mutableStateOf<Step?>(null) }
     val step = panels.step
     if (step != null) shown = step
+    // Sent to pump, Bolus canceled and Logged close by themselves once seen; the others wait for him.
+    LaunchedEffect(step) {
+        if (step is Step.Answered && step.answer.outcome in NowPanels.CLOSES) {
+            delay(NowPanels.CLOSE_AFTER_MS)
+            panels.closeAnswered(step)
+        }
+    }
     HarmonicPanel(
         visible = step != null,
         title = when (shown) {
@@ -105,18 +112,19 @@ private fun ColumnScope.Enter(panels: NowPanels, link: NowLink) {
         delay(150)
         panels.quote = link.quote(carbs, bloodSugar)
     }
-    val reading = panels.reading
+    // The reading as it stands now: its age moves on, and at 30 minutes it is no reading.
+    val reading = panels.model
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     // An old reading's age goes beside it, and its box widens to hold both, as in the design.
-    val old = !panels.bloodSugarTyped && reading?.level == Level.Old
+    val old = !panels.bloodSugarTyped && reading.level == Level.Old
     Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         NumberBox("Carbs", panels.carbs, { panels.carbs = it }, "g", HarmonicColors.Primary, Modifier.weight(1f).focusRequester(focus))
         NumberBox(
             "Blood sugar", panels.bloodSugar, panels::typeBloodSugar, null, HarmonicColors.Primary, Modifier.weight(if (old) 1.25f else 1f),
-            empty = if (reading?.bloodSugar == null) "No reading" else null,
+            empty = if (reading.bloodSugar == null) "No reading" else null,
             after = if (old) {
-                { Age(NowModel.ago(reading!!.state.nowMs - reading.latest!!.timeMs) + " ago") }
+                { Age(NowModel.ago(reading.state.nowMs - reading.latest!!.timeMs) + " ago") }
             } else null,
         )
     }
@@ -133,10 +141,10 @@ private fun ColumnScope.Enter(panels: NowPanels, link: NowLink) {
 /** Bolus, second step: carbs plus correction minus on board, the dose with − and +, Deliver. */
 @Composable
 private fun ColumnScope.Recap(panels: NowPanels) {
-    val q = panels.currentQuote ?: return
+    val q = panels.recap ?: return
     Line("Carbs", "${q.carbs} g, 1 U per ${grams(q.carbRatio)} g", signed(q.forCarbs, plus = false))
     if (q.bloodSugar != null) {
-        Line("Blood sugar", "${q.bloodSugar}, target ${q.target}, 1 U per ${q.correctionFactor}", signed(q.forBloodSugar))
+        Line("Blood sugar", "${panels.recapBloodSugar}, target ${q.target}, 1 U per ${q.correctionFactor}", signed(q.forBloodSugar))
         Line("On board", null, signed(q.onBoard))
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -166,27 +174,35 @@ private fun ColumnScope.LogCarbs(panels: NowPanels) {
 /** While the pump is asked: a turning ring around the drop or the carbs, the amount, and the word. */
 @Composable
 private fun ColumnScope.Working(s: Step.Working) {
-    val color = when (s.wait) {
+    Result { Waiting(s.wait, s.amount) }
+}
+
+@Composable
+private fun ColumnScope.Waiting(wait: Wait, amount: String) {
+    val color = when (wait) {
         Wait.Canceling -> HarmonicColors.GlucoseLow
         Wait.Logging -> HarmonicColors.Meal
         else -> HarmonicColors.Primary
     }
-    Result {
-        Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(64.dp), color = color, trackColor = HarmonicColors.Rule, strokeWidth = 5.dp)
-            Icon(if (s.wait == Wait.Logging) HarmonicIcons.Carbs else HarmonicIcons.Drop, contentDescription = null, tint = color, modifier = Modifier.size(28.dp))
-        }
-        Big(s.amount)
-        Small(s.wait.word, HarmonicColors.Meta)
+    Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(Modifier.size(64.dp), color = color, trackColor = HarmonicColors.Rule, strokeWidth = 5.dp)
+        Icon(if (wait == Wait.Logging) HarmonicIcons.Carbs else HarmonicIcons.Drop, contentDescription = null, tint = color, modifier = Modifier.size(28.dp))
     }
+    Big(amount)
+    Small(wait.word, HarmonicColors.Meta)
 }
 
-/** What came of a request, in the watch's words, with its one button when it has one. */
+/**
+ * What came of a request, in the watch's words, with its one button when it has one. An answer
+ * that the bolus is still being sent or canceled says so, as the waiting panel does.
+ */
 @Composable
 private fun ColumnScope.Answered(s: Step.Answered, panels: NowPanels) {
     val a = s.answer
-    Result(button = a.outcome !in setOf(Outcome.SENT, Outcome.CANCELED, Outcome.LOGGED)) {
+    Result(button = a.outcome !in setOf(Outcome.SENT, Outcome.CANCELED, Outcome.LOGGED, Outcome.SENDING, Outcome.CANCELING)) {
         when (a.outcome) {
+            Outcome.SENDING -> Waiting(Wait.Sending, s.amount)
+            Outcome.CANCELING -> Waiting(Wait.Canceling, s.amount)
             Outcome.SENT -> {
                 Mark(NowIcons.Check, HarmonicColors.Primary)
                 Big(s.amount)
@@ -211,13 +227,13 @@ private fun ColumnScope.Answered(s: Step.Answered, panels: NowPanels) {
                     Small("${NowModel.thousandths(it)} U of ${NowModel.tenths(s.tenths)} U delivered", HarmonicColors.Meta)
                 }
             }
-            Outcome.CANCEL_NO_ANSWER, Outcome.CANCELING -> {
+            Outcome.CANCEL_NO_ANSWER -> {
                 Mark(NowIcons.Bang, HarmonicColors.Amber)
                 Big("Bolus may still be running", 22.sp)
                 Small("No answer from pump", HarmonicColors.Amber)
                 Button("Try again", ButtonKind.Stop, panels::again)
             }
-            Outcome.NO_ANSWER, Outcome.SENDING -> {
+            Outcome.NO_ANSWER -> {
                 Mark(NowIcons.Ask, HarmonicColors.Amber)
                 Big(s.amount)
                 Small("No answer from pump", HarmonicColors.Amber)
