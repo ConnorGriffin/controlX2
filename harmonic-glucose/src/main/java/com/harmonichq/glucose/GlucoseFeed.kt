@@ -50,22 +50,25 @@ enum class Trend(val arrow: String) {
 /** Dexcom shows LOW under 40 mg/dL and HIGH over 400. */
 enum class Bound { NONE, BELOW, ABOVE }
 
-/** What the screens say about the feed. */
-enum class FeedState {
+/**
+ * What the screens say about the feed. A [stopped] state asks Dexcom nothing
+ * until the next sign-in, so nothing needs to keep running for it.
+ */
+enum class FeedState(val stopped: Boolean = false) {
     /** No Dexcom account is signed in. */
-    SIGNED_OUT,
+    SIGNED_OUT(stopped = true),
     /** Readings are coming in. */
     WORKING,
     /** The phone cannot reach the internet. */
     NO_INTERNET,
     /** Dexcom's server errs or does not answer. */
     DEXCOM_NOT_ANSWERING,
-    /** Dexcom refused the username or password. The feed stops until the next sign-in. */
-    WRONG_PASSWORD,
-    /** Dexcom refused the sign-in after too many attempts. The feed stops until the next sign-in. */
-    ACCOUNT_LOCKED,
-    /** Dexcom answered the sign-in some other way than success. The feed stops until the next sign-in. */
-    SIGN_IN_REFUSED,
+    /** Dexcom refused the username or password. */
+    WRONG_PASSWORD(stopped = true),
+    /** Dexcom refused the sign-in after too many attempts. */
+    ACCOUNT_LOCKED(stopped = true),
+    /** Dexcom answered the sign-in some other way than success. */
+    SIGN_IN_REFUSED(stopped = true),
     /** Signed in, but Share has no recent readings: Share is off, or the sensor is not sending. */
     NO_READINGS,
 }

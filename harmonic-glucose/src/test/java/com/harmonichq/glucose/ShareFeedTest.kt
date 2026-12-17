@@ -34,7 +34,7 @@ class ShareFeedTest {
     private fun newFeed() = ShareFeed(
         store = ReadingStore(context, "test-readings.db") { now },
         logins = LoginStore(loginFile) { key },
-        client = ShareClient(server.baseUrl),
+        client = ShareClient(server.baseUrl, readTimeoutMs = 1_000),
         clock = { now },
     )
 
@@ -341,6 +341,41 @@ class ShareFeedTest {
         assertEquals(FeedState.WORKING, signIn())
         assertEquals(12, feed.since(0).size)
         assertEquals(3, feed.skippedReadings)
+    }
+
+    @Test fun `a session code in answer to a sign-in is a refusal`() {
+        for (code in ShareClient.SESSION_CODES) {
+            server.stop()
+            setUp()
+            server.signInAnswer = 500 to """{"Code":"$code","Message":"made-up","TypeName":"FaultException"}"""
+            assertEquals(FeedState.SIGN_IN_REFUSED, signIn())
+            assertNull(feed.poll())
+            assertEquals(1, server.authenticateCalls + server.loginByIdCalls)
+        }
+    }
+
+    @Test fun `a redirect in answer to a sign-in is a refusal and is not followed`() {
+        server.redirectSignIns = true
+        assertEquals(FeedState.SIGN_IN_REFUSED, signIn())
+        assertNull(feed.poll())
+        assertEquals(1, server.authenticateCalls)
+    }
+
+    @Test fun `after a timeout the password is sent once more, not twice`() {
+        server.entries += day(t0, hours = 1)
+        server.delayNextLoginByIdMs = 2_000
+        assertEquals(FeedState.DEXCOM_NOT_ANSWERING, signIn())
+        assertNotNull(feed.poll())
+        assertEquals(FeedState.WORKING, feed.state.value)
+        assertEquals(1, server.authenticateCalls)
+        assertEquals(2, server.loginByIdCalls)
+    }
+
+    @Test fun `every state that ends the asks is a stopped state`() {
+        assertEquals(
+            setOf(FeedState.SIGNED_OUT, FeedState.WRONG_PASSWORD, FeedState.ACCOUNT_LOCKED, FeedState.SIGN_IN_REFUSED),
+            FeedState.entries.filter { it.stopped }.toSet(),
+        )
     }
 
     @Test fun `the password never shows in the sign-in's text form`() {

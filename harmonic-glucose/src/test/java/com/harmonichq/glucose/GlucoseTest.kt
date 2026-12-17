@@ -105,6 +105,18 @@ class GlucoseTest {
         assertTrue(!loginFile.exists())
     }
 
+    @Test fun `a second sign-in queued behind one in progress is dropped`() {
+        val queue = ArrayDeque<Runnable>()
+        Glucose.worker = java.util.concurrent.Executor { queue.add(it) }
+        signIn()
+        signIn()
+        while (queue.isNotEmpty()) queue.removeFirst().run()
+        assertEquals(1, server.authenticateCalls)
+        signIn() // once the first is done, a new sign-in goes through
+        while (queue.isNotEmpty()) queue.removeFirst().run()
+        assertEquals(2, server.authenticateCalls)
+    }
+
     @Test fun `the wake lock outlasts every request of an ask timing out`() {
         val longest = ShareFeed.MAX_REQUESTS_PER_POLL * (ShareClient.CONNECT_TIMEOUT_MS + ShareClient.READ_TIMEOUT_MS)
         assertTrue(Glucose.WAKE_LOCK_TIMEOUT_MS > longest)

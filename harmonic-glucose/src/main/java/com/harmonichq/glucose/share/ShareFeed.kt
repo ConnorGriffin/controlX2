@@ -142,9 +142,13 @@ class ShareFeed internal constructor(
 
     /** Opens a session, finding the account id first when it is not yet known. */
     private fun openSession(login: Login): Login {
-        val accountId = login.accountId ?: client.accountId(login.server, login.username, login.password)
-        val session = client.sessionId(login.server, accountId, login.password)
-        return login.copy(accountId = accountId, sessionId = session).also { logins.save(it) }
+        val found = if (login.accountId != null) login else {
+            // Saved before the next request, so a retry sends the password once, not twice.
+            login.copy(accountId = client.accountId(login.server, login.username, login.password))
+                .also { logins.save(it) }
+        }
+        val session = client.sessionId(found.server, found.accountId!!, found.password)
+        return found.copy(sessionId = session).also { logins.save(it) }
     }
 
     /**

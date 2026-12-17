@@ -33,6 +33,10 @@ class FakeShareServer(private var port: Int = 0, var clock: () -> Long = System:
     var locked = false
     /** Answer both sign-in requests with this HTTP status and body instead. */
     var signInAnswer: Pair<Int, String>? = null
+    /** Hold the next sign-in-by-id answer back this long, once, as a slow network does. */
+    var delayNextLoginByIdMs = 0L
+    /** Answer sign-ins with a redirect to a page that would let them in. */
+    var redirectSignIns = false
     /** Put these into every read answer as they are, after the good readings. */
     val malformed = mutableListOf<Any>()
 
@@ -67,6 +71,11 @@ class FakeShareServer(private var port: Int = 0, var clock: () -> Long = System:
             while (read < length) read += ex.inputStream.read(buf, read, length - read)
         })
         if (failAll) return reply(500, "<html>Server Error</html>")
+        if (ex.uri.endsWith("/let-in")) return reply(200, "\"$accountId\"")
+        if (redirectSignIns && path.startsWith("General/")) {
+            if (path.endsWith("AuthenticatePublisherAccount")) authenticateCalls++ else loginByIdCalls++
+            return reply(302, "").apply { addHeader("Location", "http://127.0.0.1:$port/let-in") }
+        }
         if (path.startsWith("General/")) signInAnswer?.let { (status, text) ->
             if (path.endsWith("AuthenticatePublisherAccount")) authenticateCalls++ else loginByIdCalls++
             return reply(status, text)
@@ -85,6 +94,8 @@ class FakeShareServer(private var port: Int = 0, var clock: () -> Long = System:
             }
             "General/LoginPublisherAccountById" -> {
                 loginByIdCalls++
+                val delay = delayNextLoginByIdMs.also { delayNextLoginByIdMs = 0 }
+                if (delay > 0) Thread.sleep(delay)
                 val json = JSONObject(body)
                 when {
                     locked -> error("SSO_AuthenticateMaxAttemptsExceeded")

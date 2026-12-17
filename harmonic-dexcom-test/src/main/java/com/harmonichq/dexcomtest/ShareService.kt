@@ -10,7 +10,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import com.harmonichq.glucose.FeedState
 import com.harmonichq.glucose.Glucose
 
 /**
@@ -45,10 +44,9 @@ class ShareService : Service() {
     companion object {
         private const val CHANNEL = "share"
 
-        /** Starts the service when an account is signed in and not refused. */
+        /** Starts the service unless the feed is stopped: signed out, or refused until the next sign-in. */
         fun startIfSignedIn(context: Context) {
-            val state = Glucose.feed(context).state.value
-            if (state == FeedState.SIGNED_OUT || state == FeedState.WRONG_PASSWORD || state == FeedState.ACCOUNT_LOCKED) return
+            if (Glucose.feed(context).state.value.stopped) return
             context.startForegroundService(Intent(context, ShareService::class.java))
         }
 

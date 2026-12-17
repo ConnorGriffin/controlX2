@@ -67,8 +67,6 @@ class DexcomTestActivity : ComponentActivity() {
     }
 }
 
-private val SIGN_IN_STATES =
-    setOf(FeedState.SIGNED_OUT, FeedState.WRONG_PASSWORD, FeedState.ACCOUNT_LOCKED, FeedState.SIGN_IN_REFUSED)
 
 @Composable
 private fun TestScreen() {
@@ -97,7 +95,7 @@ private fun TestScreen() {
     ) {
         Text("Dexcom Share", style = MaterialTheme.typography.headlineSmall)
         Line("State", stateText(state))
-        if (state in SIGN_IN_STATES) SignIn() else Readings(feed, latest, now, tick)
+        if (state.stopped) SignIn() else Readings(feed, latest, now, tick)
     }
 }
 

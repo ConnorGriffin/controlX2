@@ -16,6 +16,7 @@ import timber.log.Timber
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The phone's one glucose feed. Call [start] from a running foreground
@@ -61,9 +62,17 @@ object Glucose {
      */
     fun start(context: Context) = ask(context.applicationContext, keepPlan = true)
 
-    /** Signs in off the main thread, then keeps asking. [done] runs on the worker thread. */
+    /** Set while a sign-in is queued or running. */
+    private val signingIn = AtomicBoolean(false)
+
+    /**
+     * Signs in off the main thread, then keeps asking. [done] runs on the worker
+     * thread. A sign-in asked for while another is under way is dropped: its
+     * password is never sent, and its [done] never runs.
+     */
     fun signIn(context: Context, server: ShareServer, username: String, password: String, done: (FeedState) -> Unit = {}) {
         val app = context.applicationContext
+        if (!signingIn.compareAndSet(false, true)) return
         worker.execute {
             val feed = feed(app)
             try {
@@ -72,6 +81,8 @@ object Glucose {
             } catch (e: Exception) {
                 Timber.e(e, "Glucose sign-in failed")
                 reschedule(app, ShareFeed.SLOWEST_MS)
+            } finally {
+                signingIn.set(false)
             }
             done(feed.state.value)
         }

@@ -47,9 +47,13 @@ internal class Read(
 /**
  * The three Share requests a follower app makes: find the account, open a
  * session, read the latest readings. [baseUrlOverride] replaces the server's address
- * in tests, which talk to a fake server.
+ * in tests, which talk to a fake server, and may shorten the timeouts.
  */
-internal class ShareClient(private val baseUrlOverride: String? = null) {
+internal class ShareClient(
+    private val baseUrlOverride: String? = null,
+    private val connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
+    private val readTimeoutMs: Int = READ_TIMEOUT_MS,
+) {
 
     /** Dexcom's id for the account behind [username] (email, phone number or Dexcom username). */
     fun accountId(server: ShareServer, username: String, password: String): String =
@@ -125,8 +129,10 @@ internal class ShareClient(private val baseUrlOverride: String? = null) {
         }
         try {
             conn.requestMethod = "POST"
-            conn.connectTimeout = CONNECT_TIMEOUT_MS
-            conn.readTimeout = READ_TIMEOUT_MS
+            // A redirect is never followed: on a sign-in it would send the password on.
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = connectTimeoutMs
+            conn.readTimeout = readTimeoutMs
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("Accept", "application/json")
             conn.doOutput = true
@@ -161,7 +167,7 @@ internal class ShareClient(private val baseUrlOverride: String? = null) {
         val code = json?.optString("Code").orEmpty()
         val message = json?.optString("Message").orEmpty()
         return when {
-            code in SESSION_CODES -> ShareError.SessionExpired()
+            code in SESSION_CODES && !signIn -> ShareError.SessionExpired()
             code in PASSWORD_CODES -> ShareError.WrongPassword()
             code == "SSO_InternalError" && REFUSED_MESSAGES.any { message.contains(it) } -> ShareError.WrongPassword()
             code in LOCKED_CODES -> ShareError.AccountLocked()
