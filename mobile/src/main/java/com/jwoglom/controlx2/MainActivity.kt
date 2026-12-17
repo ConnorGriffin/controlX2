@@ -174,6 +174,7 @@ class MainActivity : ComponentActivity() {
             shouldLog = ShouldLogToFile(this),
             writeCharacteristicFailedCallback = writeCharacteristicFailedCallback
         )
+        com.harmonichq.android.InsulinActionsOn.apply(applicationContext) // Harmonic: no ControlX2 setup screens; bolus on
         val startDestination = determineStartDestination()
         Timber.d("startDestination=%s", startDestination)
         logIncomingIntent("onCreate", intent)

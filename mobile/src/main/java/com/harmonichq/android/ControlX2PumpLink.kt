@@ -180,6 +180,7 @@ class ControlX2PumpLink(
         if (stage == PumpSetupStage.PUMPX2_PUMP_CONNECTED && !prefs.pumpSetupComplete()) {
             // The pump took a code: what ControlX2's Pump Setup does on its Next.
             prefs.setPumpSetupComplete(true)
+            InsulinActionsOn.apply(context)
             unsent = null
             pairing = Pairing.Paired
             return
