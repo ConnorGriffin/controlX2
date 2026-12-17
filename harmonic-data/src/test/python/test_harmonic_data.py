@@ -6,6 +6,7 @@ HARMONIC_SYNTHETIC_DB, and the test store (the same database plus shapes real st
 hold, written by real_shapes.py) in HARMONIC_TEST_STORE. Every row here is synthetic.
 """
 
+import collections
 import contextlib
 import io
 import json
@@ -15,7 +16,9 @@ import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from unittest import mock
 
+from ciq_autotune import watched_change
 from ciq_autotune.events import CarbEntry
 from ciq_autotune.store import Store
 
@@ -363,6 +366,30 @@ class Server(Folder):
         trial = json.loads(server.read(path))["changes"]["trials"][0]
         self.assertEqual(("carb_ratio-all-20240616080000", 12.0, 10.0, None),
                          (trial["id"], trial["before"], trial["after"], trial["reassessment"]))
+
+    def test_a_read_reconciles_once_and_reads_the_history_once(self):
+        # The server's start reconciles a recorded frontier (engine ADR 667), so the read does
+        # not run it again; the reconcile, the guidance, the Trials and the case files share
+        # one read of the whole glucose and basal history (shared_reads).
+        path = self.path("harmonic.sqlite")
+        shutil.copyfile(os.environ["HARMONIC_TEST_STORE"], path)
+        reconciles, whole = [], collections.Counter()
+        reconcile, select = watched_change.reconcile_ingested_follow_up, Store._select
+
+        def counted_reconcile(store):
+            reconciles.append(store)
+            return reconcile(store)
+
+        def counted_select(store, table, start, end):
+            if start is None and end is None:
+                whole[table] += 1
+            return select(store, table, start, end)
+
+        with mock.patch.object(watched_change, "reconcile_ingested_follow_up", counted_reconcile), \
+                mock.patch.object(server, "reconcile_ingested_follow_up", counted_reconcile), \
+                mock.patch.object(Store, "_select", counted_select):
+            server.read(path)
+        self.assertEqual((1, 1, 1), (len(reconciles), whole["cgm_readings"], whole["basal_events"]))
 
     def candidate_row(self, insights, row_id):
         return next(r for r in insights["findings"]["rows"] if r["id"] == row_id)
