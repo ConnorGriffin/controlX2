@@ -1,0 +1,317 @@
+package com.harmonichq.ui.now
+
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.Text
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.harmonichq.bolus.Answer
+import com.harmonichq.bolus.CurrentBolus
+import com.harmonichq.bolus.Outcome
+import com.harmonichq.ui.shell.HarmonicApp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35], qualifiers = "w360dp-h780dp-night-xhdpi")
+class NowPageTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private fun open(state: NowState = inRange()): FakeNow {
+        val link = FakeNow(state)
+        rule.setContent { HarmonicApp(now = link) { Text("ControlX2 screens") } }
+        return link
+    }
+
+    private fun field(label: String) = rule.onNode(hasSetTextAction() and hasText(label, substring = true))
+
+    /** Waits out the quote's pause, so the dose is for what was typed. */
+    private fun settle() {
+        rule.mainClock.advanceTimeBy(300)
+        rule.waitForIdle()
+    }
+
+    // --- The reading ---
+
+    @Test
+    fun showsTheReadingItsAgeAndThePumpsValues() {
+        val link = open()
+        rule.onNodeWithText("142").assertIsDisplayed()
+        rule.onNodeWithText("3 min ago").assertIsDisplayed()
+        rule.onNodeWithText("On board").assertIsDisplayed()
+        rule.onNodeWithText("2.4 U").assertIsDisplayed()
+        rule.onNodeWithText("Bolus 40m ago").assertIsDisplayed()
+        rule.onNodeWithText("3.2 U").assertIsDisplayed()
+        rule.onNodeWithText("0.85 U/h").assertIsDisplayed()
+        assertTrue("Now asks its link to refresh", link.refreshes > 0)
+    }
+
+    @Test
+    fun aReadingOverTenMinutesOldStillShowsItsNumber() {
+        open(inRange().copy(readings = day(142, lastAgoMin = 20)))
+        rule.onNodeWithText("142").assertIsDisplayed()
+        rule.onNodeWithText("20 min ago").assertIsDisplayed()
+    }
+
+    @Test
+    fun aReadingOverThirtyMinutesOldIsNoReading() {
+        open(inRange().copy(readings = day(142, lastAgoMin = 31)))
+        rule.onNodeWithText("No reading").assertIsDisplayed()
+        rule.onNodeWithText("142").assertDoesNotExist()
+    }
+
+    @Test
+    fun noReadingsAtAllIsNoReading() {
+        open(inRange().copy(readings = emptyList()))
+        rule.onNodeWithText("No reading").assertIsDisplayed()
+    }
+
+    @Test
+    fun theLastBolusIsHiddenOnceNothingIsOnBoard() {
+        open(inRange().copy(onBoard = 0.0))
+        rule.onNodeWithText("Bolus 40m ago").assertDoesNotExist()
+    }
+
+    @Test
+    fun theLastBolusPastAnHourReadsInHoursAndMinutes() {
+        open(inRange().copy(lastBolus = LastBolus(3_200, NOW_MS - (4 * 60 + 48) * 60_000L)))
+        rule.onNodeWithText("Bolus 4h 48m ago").assertIsDisplayed()
+    }
+
+    // --- The pump and Bolus ---
+
+    @Test
+    fun withThePumpNotConnectedBolusCannotBeTappedButLogCarbsCan() {
+        open(inRange().copy(pumpConnected = false))
+        rule.onNodeWithText("Pump not connected").assertIsDisplayed()
+        rule.onNodeWithText("On board").assertDoesNotExist()
+        rule.onNodeWithText("Bolus").assertIsNotEnabled()
+        rule.onNodeWithText("Log carbs").assertIsEnabled()
+    }
+
+    @Test
+    fun withInsulinDeliveryActionsOffThereIsNoBolus() {
+        open(inRange().copy(bolusAllowed = false))
+        rule.onNodeWithText("Bolus").assertDoesNotExist()
+        rule.onNodeWithText("Log carbs").assertIsDisplayed()
+    }
+
+    @Test
+    fun aRunningBolusOffersCancelBolusWhichCancelsIt() {
+        val link = open(inRange().copy(bolus = CurrentBolus("b7", 67, 45, Outcome.SENT, running = true)))
+        link.answer = { _, id -> Answer(id, Outcome.CANCELED, deliveredMilliunits = 1_200) }
+        rule.onNodeWithText("Bolus sent").assertIsDisplayed()
+        rule.onNodeWithText("6.7 U").assertIsDisplayed()
+        rule.onNodeWithText("Cancel bolus").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("cancel b7"), link.sent)
+        rule.onNodeWithText("Bolus canceled").assertIsDisplayed()
+        rule.onNodeWithText("1.2 U of 6.7 U delivered").assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(3_000)
+        rule.onNodeWithText("Bolus canceled").assertDoesNotExist()
+    }
+
+    @Test
+    fun anUnansweredBolusOffersCheckAgainWhichOnlyAsks() {
+        val link = open(inRange().copy(bolus = CurrentBolus("b7", 67, 45, Outcome.NO_ANSWER, running = false)))
+        rule.onNodeWithText("No answer").assertIsDisplayed()
+        rule.onNodeWithText("Bolus").assertDoesNotExist()
+        rule.onNodeWithText("Check again").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("check b7"), link.sent)
+    }
+
+    @Test
+    fun aCancelWithNoAnswerTriesTheCancelAgain() {
+        val link = open(inRange().copy(bolus = CurrentBolus("b7", 67, 45, Outcome.SENT, running = true)))
+        link.answer = { _, id -> Answer(id, Outcome.CANCEL_NO_ANSWER, running = true) }
+        rule.onNodeWithText("Cancel bolus").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Bolus may still be running").assertIsDisplayed()
+        rule.onNodeWithText("No answer from pump").assertIsDisplayed()
+        rule.onNodeWithText("Try again").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("cancel b7", "cancel b7"), link.sent)
+    }
+
+    // --- Bolus ---
+
+    @Test
+    fun aBolusQuotesTheCarbsAndTheReadingThenDeliversTheDoseAsStepped() {
+        val link = open(inRange().copy(readings = day(212)))
+        rule.onNodeWithText("Bolus").performClick()
+        field("Blood sugar").assertExists()
+        rule.onAllNodesWithText("212").assertCountEquals(2)
+        field("Carbs").performTextInput("45")
+        settle()
+        assertEquals(45 to 212, link.quotes.last())
+        rule.onNodeWithText("6.7 U").assertIsDisplayed()
+        rule.onNodeWithText("Next").performClick()
+        rule.onNodeWithText("45 g, 1 U per 10 g").assertIsDisplayed()
+        rule.onNodeWithText("4.5 U").assertIsDisplayed()
+        rule.onNodeWithText("212, target 110, 1 U per 34").assertIsDisplayed()
+        rule.onNodeWithText("+ 3.0 U").assertIsDisplayed()
+        rule.onNodeWithText("− 0.8 U").assertIsDisplayed()
+        rule.onNodeWithText("+").performClick()
+        rule.onNodeWithText("6.8 U").assertIsDisplayed()
+        rule.onNodeWithText("Deliver").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("bolus 68 45 b1"), link.sent)
+        rule.onNodeWithText("Sent to pump").assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(3_000)
+        rule.onNodeWithText("Sent to pump").assertDoesNotExist()
+        rule.onNodeWithText("Cancel bolus").assertIsDisplayed()
+        rule.onNodeWithText("Bolus sent").assertIsDisplayed()
+    }
+
+    @Test
+    fun deliverWhileSendingSendsOnce() {
+        val link = open()
+        link.hold = kotlinx.coroutines.CompletableDeferred()
+        rule.onNodeWithText("Bolus").performClick()
+        field("Carbs").performTextInput("30")
+        settle()
+        rule.onNodeWithText("Next").performClick()
+        rule.onNodeWithText("Deliver").performClick()
+        rule.onNodeWithText("Sending").assertIsDisplayed()
+        rule.onNodeWithText("Deliver").assertDoesNotExist()
+        assertEquals(1, link.sent.size)
+        link.hold!!.complete(Unit)
+    }
+
+    @Test
+    fun backFromTheRecapKeepsWhatWasTyped() {
+        open()
+        rule.onNodeWithText("Bolus").performClick()
+        field("Carbs").performTextInput("45")
+        settle()
+        rule.onNodeWithText("Next").performClick()
+        rule.onNodeWithContentDescription("Back").performClick()
+        field("Carbs").assert(hasText("45"))
+    }
+
+    @Test
+    fun anOldReadingIsFilledInWithItsAge() {
+        open(inRange().copy(readings = day(212, lastAgoMin = 20)))
+        rule.onNodeWithText("Bolus").performClick()
+        field("Blood sugar").assert(hasText("212"))
+        rule.onNodeWithText("20m ago").assertIsDisplayed()
+    }
+
+    @Test
+    fun withNoReadingTheDoseIsForTheCarbsAloneUntilOneIsTyped() {
+        val link = open(inRange().copy(readings = day(212, lastAgoMin = 40)))
+        rule.onNodeWithText("Bolus").performClick()
+        rule.onAllNodesWithText("No reading").assertCountEquals(2)
+        field("Carbs").performTextInput("45")
+        settle()
+        assertEquals(45 to null, link.quotes.last())
+        rule.onNodeWithText("4.5 U").assertIsDisplayed()
+        rule.onNodeWithText("Next").performClick()
+        rule.onNodeWithText("Blood sugar").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Back").performClick()
+        field("Blood sugar").performTextInput("212")
+        settle()
+        assertEquals(45 to 212, link.quotes.last())
+        rule.onNodeWithText("6.7 U").assertIsDisplayed()
+    }
+
+    @Test
+    fun aBolusNotSentIsTriedAgainAsANewBolus() {
+        val link = open()
+        link.answer = { _, id -> Answer(id, Outcome.NOT_SENT) }
+        rule.onNodeWithText("Bolus").performClick()
+        field("Carbs").performTextInput("45")
+        settle()
+        rule.onNodeWithText("Next").performClick()
+        rule.onNodeWithText("Deliver").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Not sent").assertIsDisplayed()
+        link.answer = { _, id -> Answer(id, Outcome.SENT, running = true) }
+        rule.onNodeWithText("Try again").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("bolus 46 45 b1", "bolus 46 45 b2"), link.sent)
+        rule.onNodeWithText("Sent to pump").assertIsDisplayed()
+    }
+
+    @Test
+    fun aBolusWithNoAnswerChecksTheSameBolusAgain() {
+        val link = open()
+        link.answer = { _, id -> Answer(id, Outcome.NO_ANSWER) }
+        rule.onNodeWithText("Bolus").performClick()
+        field("Carbs").performTextInput("45")
+        settle()
+        rule.onNodeWithText("Next").performClick()
+        rule.onNodeWithText("Deliver").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("No answer from pump").assertIsDisplayed()
+        rule.onAllNodesWithText("Check again").onLast().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("bolus 46 45 b1", "check b1"), link.sent)
+    }
+
+    @Test
+    fun nothingToDoseOffersNoNext() {
+        open(inRange().copy(readings = day(100)))
+        rule.onNodeWithText("Bolus").performClick()
+        rule.onNodeWithText("Next").assertIsNotEnabled()
+        field("Carbs").performTextInput("45")
+        settle()
+        rule.onNodeWithText("Next").assertIsEnabled()
+        field("Carbs").performTextClearance()
+        settle()
+        rule.onNodeWithText("Next").assertIsNotEnabled()
+    }
+
+    // --- Log carbs ---
+
+    @Test
+    fun logCarbsLogsThemAndCloses() {
+        val link = open(inRange().copy(pumpConnected = false))
+        link.answer = { _, id -> Answer(id, Outcome.LOGGED) }
+        rule.onNodeWithText("Log carbs").performClick()
+        field("Carbs").performTextInput("20")
+        rule.onNodeWithText("Log").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("log 20 c1"), link.sent)
+        rule.onNodeWithText("Logged").assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(3_000)
+        rule.onNodeWithText("Logged").assertDoesNotExist()
+    }
+
+    @Test
+    fun carbsNotLoggedAreTriedAgain() {
+        val link = open()
+        link.answer = { _, id -> Answer(id, Outcome.NOT_LOGGED) }
+        rule.onNodeWithText("Log carbs").performClick()
+        field("Carbs").performTextInput("20")
+        rule.onNodeWithText("Log").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Not logged").assertIsDisplayed()
+        rule.onNodeWithText("Try again").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("log 20 c1", "log 20 c2"), link.sent)
+    }
+}
+
+private fun androidx.compose.ui.test.SemanticsNodeInteractionCollection.assertCountEquals(n: Int) {
+    assertEquals(n, fetchSemanticsNodes().size)
+}
+

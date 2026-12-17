@@ -13,6 +13,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -31,6 +33,10 @@ import com.harmonichq.ui.components.HarmonicCard
 import com.harmonichq.ui.components.NavRail
 import com.harmonichq.ui.components.Tab
 import com.harmonichq.ui.components.TopBar
+import com.harmonichq.ui.now.NowLink
+import com.harmonichq.ui.now.NowPage
+import com.harmonichq.ui.now.NowPanelHost
+import com.harmonichq.ui.now.NowPanels
 import com.harmonichq.ui.theme.HarmonicColors
 import com.harmonichq.ui.theme.HarmonicTheme
 
@@ -44,6 +50,8 @@ private const val CONTROLX2 = "controlx2"
  * when he switches away and back. Back from another tab returns to Now, and Back from Now
  * leaves the app. Settings opens over any tab and Back returns to that tab.
  *
+ * [now] feeds Now, and its Bolus and Log carbs panels, which slide up over the tabs too.
+ *
  * [controlX2] is ControlX2's own app, shown full screen from Settings until each of its
  * screens is replaced. [openControlX2] opens it directly, for ControlX2's launcher shortcuts.
  */
@@ -51,6 +59,7 @@ private const val CONTROLX2 = "controlx2"
 fun HarmonicApp(
     openControlX2: Boolean = false,
     badges: Map<Tab, Badge> = emptyMap(),
+    now: NowLink = NowLink.None,
     navController: NavHostController = rememberNavController(),
     controlX2: @Composable () -> Unit,
 ) {
@@ -71,28 +80,36 @@ fun HarmonicApp(
         val tab = Tab.entries.firstOrNull { it.name == entry?.destination?.route }
         val wide = LocalConfiguration.current.screenWidthDp >= 600
         val onSelect: (Tab) -> Unit = { navController.selectTab(it) }
-        Row(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) {
-            if (tab != null && wide) NavRail(selected = tab, badges = badges, onSelect = onSelect)
-            Column(Modifier.weight(1f)) {
-                Box(Modifier.weight(1f)) {
-                    NavHost(navController, startDestination = Tab.Now.name) {
-                        Tab.entries.forEach { t ->
-                            composable(t.name) { TabPage(t, onSettings = { navController.navigate(SETTINGS) }) }
-                        }
-                        composable(SETTINGS) {
-                            SettingsPage(
-                                onBack = { navController.popBackStack() },
-                                onControlX2 = { navController.navigate(CONTROLX2) },
-                            )
-                        }
-                        composable(CONTROLX2) {
-                            controlX2()
-                            DisposableEffect(Unit) { onDispose { shellBars() } }
+        val scope = rememberCoroutineScope()
+        val panels = remember(now) { NowPanels(now, scope) }
+        Box(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) {
+                if (tab != null && wide) NavRail(selected = tab, badges = badges, onSelect = onSelect)
+                Column(Modifier.weight(1f)) {
+                    Box(Modifier.weight(1f)) {
+                        NavHost(navController, startDestination = Tab.Now.name) {
+                            Tab.entries.forEach { t ->
+                                composable(t.name) {
+                                    if (t == Tab.Now) NowPage(now, panels, onSettings = { navController.navigate(SETTINGS) })
+                                    else TabPage(t, onSettings = { navController.navigate(SETTINGS) })
+                                }
+                            }
+                            composable(SETTINGS) {
+                                SettingsPage(
+                                    onBack = { navController.popBackStack() },
+                                    onControlX2 = { navController.navigate(CONTROLX2) },
+                                )
+                            }
+                            composable(CONTROLX2) {
+                                controlX2()
+                                DisposableEffect(Unit) { onDispose { shellBars() } }
+                            }
                         }
                     }
+                    if (tab != null && !wide) BottomBar(selected = tab, badges = badges, onSelect = onSelect)
                 }
-                if (tab != null && !wide) BottomBar(selected = tab, badges = badges, onSelect = onSelect)
             }
+            NowPanelHost(panels, now)
         }
     }
 }

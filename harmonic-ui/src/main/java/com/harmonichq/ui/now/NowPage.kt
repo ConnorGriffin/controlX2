@@ -1,0 +1,221 @@
+package com.harmonichq.ui.now
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import com.harmonichq.ui.components.ButtonKind
+import com.harmonichq.ui.components.HarmonicButton
+import com.harmonichq.ui.components.TopBar
+import com.harmonichq.ui.theme.HarmonicColors
+import com.harmonichq.ui.theme.HarmonicIcons
+import com.harmonichq.ui.theme.HarmonicType
+import kotlinx.coroutines.delay
+
+/** The chart's hours. */
+private val HOURS = listOf(3, 6, 12, 24)
+
+/**
+ * Now: the reading with its arrow and age, the chart, insulin on board, the last bolus and
+ * the basal rate, then Bolus and Log carbs side by side. [panels] opens Bolus and Log carbs
+ * over it, and over the tabs.
+ */
+@Composable
+internal fun NowPage(link: NowLink, panels: NowPanels, onSettings: () -> Unit) {
+    LaunchedEffect(link) {
+        while (true) {
+            link.refresh()
+            delay(1_000)
+        }
+    }
+    val model = NowModel(link.state)
+    var hours by rememberSaveable { mutableIntStateOf(3) }
+    Column(Modifier.fillMaxSize()) {
+        TopBar("Now", onSettings)
+        Column(Modifier.weight(1f).padding(horizontal = 20.dp)) {
+            Reading(model)
+            GlucoseChart(model, hours, Modifier.padding(top = 8.dp).fillMaxWidth().weight(1f))
+            HoursPicker(hours) { hours = it }
+            if (model.state.pumpConnected) InsulinRow(model) else NotConnected()
+        }
+        Actions(model, panels)
+    }
+}
+
+/** The number and its arrow, or two amber dashes; then its age, or "No reading". */
+@Composable
+private fun Reading(model: NowModel) {
+    Row(Modifier.height(76.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (model.level == Level.None || model.number == null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                repeat(2) { Box(Modifier.size(46.dp, 9.dp).background(HarmonicColors.Amber, RoundedCornerShape(5.dp))) }
+            }
+        } else {
+            Text(
+                model.number,
+                style = HarmonicType.Title.copy(
+                    fontSize = 76.sp, lineHeight = 76.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.03).em,
+                    color = model.numberColor, lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
+                ),
+                // The font is taller than its 76 line, as in the design: centre it rather than clip.
+                modifier = Modifier.wrapContentHeight(unbounded = true),
+            )
+            val turn = NowModel.arrowDegrees(model.latest?.trend)
+            if (turn != null) {
+                Spacer(Modifier.width(12.dp))
+                Icon(NowIcons.Arrow, contentDescription = null, tint = model.arrowColor, modifier = Modifier.size(40.dp).rotate(turn + 45f))
+            }
+        }
+    }
+    val late = model.level == Level.Old || model.level == Level.None
+    Text(
+        model.ageText,
+        style = HarmonicType.Secondary.copy(color = if (late) HarmonicColors.Amber else HarmonicColors.Meta),
+        modifier = Modifier.padding(top = 4.dp),
+    )
+}
+
+/** 3h, 6h, 12h and 24h. */
+@Composable
+private fun HoursPicker(hours: Int, onPick: (Int) -> Unit) {
+    Row(
+        Modifier
+            .padding(top = 10.dp)
+            .fillMaxWidth()
+            .background(HarmonicColors.Surface, RoundedCornerShape(12.dp))
+            .padding(3.dp)
+            .selectableGroup(),
+    ) {
+        for (h in HOURS) {
+            val on = h == hours
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(34.dp)
+                    .background(if (on) HarmonicColors.Rule else Color.Transparent, RoundedCornerShape(9.dp))
+                    .selectable(selected = on, onClick = { onPick(h) }, role = Role.Tab),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("${h}h", style = HarmonicType.Secondary.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = if (on) HarmonicColors.Ink else HarmonicColors.Meta))
+            }
+        }
+    }
+}
+
+/** On board, the last bolus or the bolus in progress, and the basal rate. */
+@Composable
+private fun InsulinRow(model: NowModel) {
+    val s = model.state
+    val cells = listOfNotNull(
+        Cell("On board", s.onBoard?.let { NowModel.decimal(it, 1) }.orEmpty(), "U"),
+        model.bolusCell,
+        Cell("Basal", s.basal?.let { NowModel.decimal(it, 2) }.orEmpty(), "U/h"),
+    )
+    Row(
+        Modifier
+            .padding(top = 14.dp)
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .background(HarmonicColors.Surface, RoundedCornerShape(16.dp)),
+    ) {
+        cells.forEachIndexed { i, c ->
+            if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(HarmonicColors.Rule))
+            // As in the design, a cell is never narrower than its words: the bolus's fits them.
+            val width = if (c === model.bolusCell) Modifier.width(IntrinsicSize.Max) else Modifier.weight(1f)
+            Column(width.padding(12.dp)) {
+                Text(c.label, style = HarmonicType.Label.copy(color = c.labelColor), maxLines = 1)
+                Text(
+                    buildAnnotatedString {
+                        append(c.value)
+                        withStyle(SpanStyle(fontSize = 13.sp, fontWeight = FontWeight.Normal, color = HarmonicColors.Meta)) { append(" ${c.unit}") }
+                    },
+                    style = HarmonicType.Body.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.padding(top = 3.dp),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/** In the insulin row's place while the pump is not connected. */
+@Composable
+private fun NotConnected() {
+    Row(
+        Modifier
+            .padding(top = 14.dp)
+            .fillMaxWidth()
+            .height(66.dp)
+            .background(HarmonicColors.Surface, RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(NowIcons.Unlink, contentDescription = null, tint = HarmonicColors.Amber, modifier = Modifier.size(22.dp))
+        Text("Pump not connected", style = HarmonicType.Body.copy(fontWeight = FontWeight.Medium, color = HarmonicColors.Amber))
+    }
+}
+
+/**
+ * Bolus and Log carbs. Bolus becomes Cancel bolus while a bolus runs and Check again while one
+ * has no answer; with the pump not connected it is dark and cannot be tapped. Harmonic offers
+ * no Bolus at all while ControlX2's insulin delivery actions are off.
+ */
+@Composable
+private fun Actions(model: NowModel, panels: NowPanels) {
+    val s = model.state
+    Row(
+        Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        val wide = Modifier.weight(1f)
+        when (model.offer) {
+            Offer.Bolus -> if (s.bolusAllowed) {
+                HarmonicButton("Bolus", onClick = { panels.openBolus(model) }, icon = HarmonicIcons.Drop, enabled = s.pumpConnected, modifier = wide)
+            }
+            Offer.CancelBolus ->
+                HarmonicButton("Cancel bolus", onClick = { panels.cancel(s.bolus!!) }, kind = ButtonKind.Stop, icon = HarmonicIcons.Close, modifier = wide)
+            Offer.CheckAgain ->
+                HarmonicButton("Check again", onClick = { panels.check(s.bolus!!) }, modifier = wide)
+        }
+        HarmonicButton(
+            "Log carbs", onClick = panels::openLog, kind = ButtonKind.Secondary,
+            icon = HarmonicIcons.Carbs, iconTint = HarmonicColors.Meal, modifier = wide,
+        )
+    }
+}

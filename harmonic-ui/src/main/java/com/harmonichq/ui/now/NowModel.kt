@@ -1,0 +1,122 @@
+package com.harmonichq.ui.now
+
+import androidx.compose.ui.graphics.Color
+import com.harmonichq.bolus.CurrentBolus
+import com.harmonichq.bolus.Outcome
+import com.harmonichq.glucose.Bound
+import com.harmonichq.glucose.GlucoseReading
+import com.harmonichq.glucose.Trend
+import com.harmonichq.ui.theme.HarmonicColors
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+
+/** The reading's state, as Now and the watch show it. */
+internal enum class Level { InRange, Low, High, Old, None }
+
+/** What the Bolus button's place holds. */
+internal enum class Offer { Bolus, CancelBolus, CheckAgain }
+
+/** The rules Now draws by, from what [state] reports. */
+internal class NowModel(val state: NowState) {
+    val latest: GlucoseReading? = state.readings.lastOrNull { it.timeMs <= state.nowMs + FUTURE_SLACK_MS }
+
+    /** Whole minutes since the latest reading. */
+    val ageMinutes: Long? = latest?.let { maxOf(0L, (state.nowMs - it.timeMs) / 60_000) }
+
+    val level: Level = when {
+        latest == null || state.nowMs - latest.timeMs > NONE_AFTER_MS -> Level.None
+        state.nowMs - latest.timeMs > OLD_AFTER_MS -> Level.Old
+        else -> rangeOf(latest)
+    }
+
+    /** The reading's number, or the bound Dexcom gives in its place. */
+    val number: String? = latest?.let(::numberOf)
+
+    /** The number and arrow's colour. In range, the number is plain and the arrow green. */
+    val numberColor: Color = when (level) {
+        Level.Low -> HarmonicColors.GlucoseLow
+        Level.High -> HarmonicColors.GlucoseHigh
+        Level.Old, Level.None -> HarmonicColors.Meta
+        Level.InRange -> HarmonicColors.Ink
+    }
+    val arrowColor: Color = if (level == Level.InRange) HarmonicColors.InRangeLine else numberColor
+
+    /** "3 min ago", or with no reading for 30 minutes, "No reading". */
+    val ageText: String = if (level == Level.None) "No reading" else "$ageMinutes min ago"
+
+    /** The blood sugar the Bolus panel fills in: none once the reading counts as no reading. */
+    val bloodSugar: Int? = latest?.mgdl?.takeIf { level != Level.None }
+
+    /**
+     * Bolus is offered only when no bolus could still be going out: none, or one not sent,
+     * canceled, or sent and finished (system spec, rule 10). One running or being cancelled
+     * offers Cancel bolus; any other, Check again.
+     */
+    val offer: Offer = when (state.bolus?.outcome) {
+        null, Outcome.NOT_SENT, Outcome.CANCELED -> Offer.Bolus
+        Outcome.SENT -> if (state.bolus.running) Offer.CancelBolus else Offer.Bolus
+        Outcome.CANCELING, Outcome.CANCEL_NO_ANSWER -> Offer.CancelBolus
+        else -> Offer.CheckAgain
+    }
+
+    /** The middle cell: the bolus in progress, or the last bolus while it still counts. */
+    val bolusCell: Cell? = when (offer) {
+        Offer.CancelBolus -> Cell("Bolus sent", tenths(state.bolus!!.tenths), "U")
+        Offer.CheckAgain -> Cell("No answer", tenths(state.bolus!!.tenths), "U", HarmonicColors.Amber)
+        Offer.Bolus -> state.lastBolus?.takeIf { (state.onBoard ?: 0.0) >= 0.05 && state.nowMs - it.timeMs <= BOLUS_FOR_MS }
+            ?.let { Cell("Bolus ${ago(state.nowMs - it.timeMs)} ago", thousandths(it.milliunits), "U") }
+    }
+
+    companion object {
+        /** A reading turns old after 10 minutes and counts as no reading after 30 (system spec, rule 7). */
+        const val OLD_AFTER_MS = 10 * 60_000L
+        const val NONE_AFTER_MS = 30 * 60_000L
+        /** The last bolus shows for five hours, as on the watch. */
+        const val BOLUS_FOR_MS = 5 * 60 * 60_000L
+        /** A reading stamped a little ahead of the phone's clock still counts. */
+        private const val FUTURE_SLACK_MS = 60_000L
+
+        fun rangeOf(r: GlucoseReading): Level {
+            val v = r.mgdl ?: return if (r.bound == Bound.BELOW) Level.Low else Level.High
+            return if (v < 70) Level.Low else if (v > 180) Level.High else Level.InRange
+        }
+
+        /** Dexcom gives no number under 40 or over 400. */
+        fun numberOf(r: GlucoseReading) = r.mgdl?.toString() ?: if (r.bound == Bound.BELOW) "<40" else ">400"
+
+        /** The arrow's turn from pointing right, in degrees clockwise; null with no trend. */
+        fun arrowDegrees(trend: Trend?): Float? = when (trend) {
+            null -> null
+            Trend.DOUBLE_UP, Trend.SINGLE_UP -> -90f
+            Trend.FORTY_FIVE_UP -> -45f
+            Trend.FLAT -> 0f
+            Trend.FORTY_FIVE_DOWN -> 45f
+            Trend.SINGLE_DOWN, Trend.DOUBLE_DOWN -> 90f
+        }
+
+        /** "40m", or past an hour "4h 48m". */
+        fun ago(ms: Long): String {
+            val m = maxOf(0L, ms / 60_000)
+            return if (m < 60) "${m}m" else "${m / 60}h ${m % 60}m"
+        }
+
+        /** Tenths of a unit: 67 is "6.7". */
+        fun tenths(t: Int): String = BigDecimal(t).movePointLeft(1).setScale(1).toPlainString()
+
+        /** Thousandths of a unit to the nearest tenth: 1250 is "1.3". */
+        fun thousandths(m: Long): String = BigDecimal(m).movePointLeft(3).setScale(1, RoundingMode.HALF_UP).toPlainString()
+
+        /** [v] to [places] decimals, with a point whatever the phone's language. */
+        fun decimal(v: Double, places: Int): String = BigDecimal.valueOf(v).setScale(places, RoundingMode.HALF_UP).toPlainString()
+
+        /** "2:30", as the pictures label the chart. */
+        val clock: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm")
+
+        fun at(ms: Long, state: NowState): String = clock.format(Instant.ofEpochMilli(ms).atZone(state.zone))
+    }
+}
+
+/** One cell of the insulin row. */
+internal data class Cell(val label: String, val value: String, val unit: String, val labelColor: Color = HarmonicColors.Meta)

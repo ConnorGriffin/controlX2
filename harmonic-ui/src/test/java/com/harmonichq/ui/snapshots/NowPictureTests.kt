@@ -1,0 +1,145 @@
+package com.harmonichq.ui.snapshots
+
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.Text
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.harmonichq.bolus.Answer
+import com.harmonichq.bolus.CurrentBolus
+import com.harmonichq.bolus.Outcome
+import com.harmonichq.glucose.Bound
+import com.harmonichq.glucose.GlucoseReading
+import com.harmonichq.glucose.Trend
+import com.harmonichq.ui.components.Badge
+import com.harmonichq.ui.components.Tab
+import com.harmonichq.ui.now.FakeNow
+import com.harmonichq.ui.now.NOW_MS
+import com.harmonichq.ui.now.NowState
+import com.harmonichq.ui.now.day
+import com.harmonichq.ui.now.inRange
+import com.harmonichq.ui.shell.HarmonicApp
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/**
+ * Now, Bolus and Log carbs in every state the design lists, at the design's 360 x 780 dp, dark,
+ * each the size of one phone in `mockups/now/`. Every reading and dose in them is made up.
+ */
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w360dp-h780dp-night-xhdpi")
+class NowPictureTests {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    /** The design's high: 212 and rising, 0.8 U on board. */
+    private fun high() = inRange().copy(readings = day(212), onBoard = 0.8)
+
+    // Now.
+    @Test fun now_inRange() = now(inRange())
+    @Test fun now_low() = now(inRange().copy(readings = day(62, Trend.FORTY_FIVE_DOWN), onBoard = 1.1))
+    @Test fun now_high() = now(high())
+    @Test fun now_old() = now(inRange().copy(readings = day(142, lastAgoMin = 20)))
+    @Test fun now_noReading() = now(inRange().copy(readings = day(142, lastAgoMin = 52)))
+    @Test fun now_notConnected() = now(inRange().copy(pumpConnected = false, onBoard = null, lastBolus = null, basal = null), pumpBadge = true)
+    @Test fun now_bolusRunning() = now(high().copy(bolus = CurrentBolus("b1", 67, 45, Outcome.SENT, running = true)))
+    @Test fun now_noAnswer() = now(high().copy(bolus = CurrentBolus("b1", 67, 45, Outcome.NO_ANSWER, running = false)))
+    /** ControlX2's insulin delivery actions are off: no Bolus. Not in the design. */
+    @Test fun now_bolusOff() = now(inRange().copy(bolusAllowed = false))
+    /** Dexcom's LOW, under 40: no number. Not in the design. */
+    @Test fun now_dexcomLow() = now(inRange().copy(readings = day(62).dropLast(1) + GlucoseReading(NOW_MS - 3 * 60_000L, null, null, Bound.BELOW)))
+    @Test fun now_hours24() = now(inRange()) { rule.onNodeWithText("24h").performClick() }
+
+    // Bolus.
+    @Test fun bolus_empty() = now(high()) { rule.onNodeWithText("Bolus").performClick() }
+    @Test fun bolus_carbs() = now(high()) { bolus() }
+    @Test fun bolus_recap() = now(high()) {
+        bolus()
+        rule.onNodeWithText("Next").performClick()
+    }
+    @Test fun bolus_oldBloodSugar() = now(high().copy(readings = day(212, lastAgoMin = 20))) { bolus() }
+    @Test fun bolus_noBloodSugar() = now(high().copy(readings = day(212, lastAgoMin = 52))) { bolus() }
+    @Test fun bolus_noBloodSugarRecap() = now(high().copy(readings = day(212, lastAgoMin = 52))) {
+        bolus()
+        rule.onNodeWithText("Next").performClick()
+    }
+
+    // Log carbs.
+    @Test fun logCarbs() = now(inRange()) {
+        rule.onNodeWithText("Log carbs").performClick()
+        field("Carbs").performTextInput("20")
+    }
+
+    // What came of it.
+    @Test fun result_sending() = deliver(null)
+    @Test fun result_sent() = deliver(Outcome.SENT)
+    @Test fun result_notSent() = deliver(Outcome.NOT_SENT)
+    @Test fun result_noAnswer() = deliver(Outcome.NO_ANSWER)
+    @Test fun result_checking() = onBolus(Outcome.NO_ANSWER, "Check again", null)
+    @Test fun result_canceling() = onBolus(Outcome.SENT, "Cancel bolus", null)
+    @Test fun result_canceled() = onBolus(Outcome.SENT, "Cancel bolus", Answer("b1", Outcome.CANCELED, deliveredMilliunits = 1_200))
+    @Test fun result_cancelNoAnswer() = onBolus(Outcome.SENT, "Cancel bolus", Answer("b1", Outcome.CANCEL_NO_ANSWER, running = true))
+    @Test fun result_logging() = log(null)
+    @Test fun result_logged() = log(Outcome.LOGGED)
+    @Test fun result_notLogged() = log(Outcome.NOT_LOGGED)
+
+    private fun field(label: String) = rule.onNode(hasSetTextAction() and hasText(label, substring = true))
+
+    /** 45 g at 212: the design's 6.7 U. */
+    private fun bolus() {
+        rule.onNodeWithText("Bolus").performClick()
+        field("Carbs").performTextInput("45")
+        rule.mainClock.advanceTimeBy(300)
+    }
+
+    /** Delivers the design's bolus; with no [outcome], the pump has not answered yet. */
+    private fun deliver(outcome: Outcome?) = now(high()) { link ->
+        link.hold = if (outcome == null) CompletableDeferred() else null
+        link.answer = { _, id -> Answer(id, outcome ?: Outcome.SENT, carbs = 45) }
+        bolus()
+        rule.onNodeWithText("Next").performClick()
+        rule.onNodeWithText("Deliver").performClick()
+    }
+
+    /** Taps [tap] on Now with a bolus [outcome]; with no [answer], the pump has not answered yet. */
+    private fun onBolus(outcome: Outcome, tap: String, answer: Answer?) =
+        now(high().copy(bolus = CurrentBolus("b1", 67, 45, outcome, running = outcome == Outcome.SENT))) { link ->
+            link.hold = if (answer == null) CompletableDeferred() else null
+            if (answer != null) link.answer = { _, _ -> answer }
+            rule.onNodeWithText(tap).performClick()
+        }
+
+    private fun log(outcome: Outcome?) = now(inRange()) { link ->
+        link.hold = if (outcome == null) CompletableDeferred() else null
+        link.answer = { _, id -> Answer(id, outcome ?: Outcome.LOGGED) }
+        rule.onNodeWithText("Log carbs").performClick()
+        field("Carbs").performTextInput("20")
+        rule.onNodeWithText("Log").performClick()
+    }
+
+    private fun now(state: NowState, pumpBadge: Boolean = false, act: (FakeNow) -> Unit = {}) {
+        val link = FakeNow(state)
+        val badges = if (pumpBadge) mapOf(Tab.Pump to Badge.Alert) else emptyMap()
+        rule.setContent { HarmonicApp(badges = badges, now = link) { Text("ControlX2") } }
+        act(link)
+        // A request still with the pump: move on until its ring shows an arc.
+        if (link.hold != null) rule.mainClock.advanceTimeBy(600)
+        rule.waitForIdle()
+        val name = Throwable().stackTrace.first { it.className == javaClass.name && (it.methodName.contains('_') || it.methodName == "logCarbs") }.methodName
+        val path = "src/test/snapshots/roborazzi/NowPictureTests/$name.png"
+        File(path).parentFile?.mkdirs()
+        rule.onRoot().captureRoboImage(filePath = path)
+    }
+}
