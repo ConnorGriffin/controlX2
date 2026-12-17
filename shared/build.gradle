@@ -54,13 +54,15 @@ dependencies {
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.6.1'
 
     // compose
+    // Compose versions come from the BOM (compose_bom in the root build.gradle).
+    implementation platform(compose_bom)
     implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.8.7'
     implementation 'androidx.activity:activity-compose:1.10.1'
-    implementation "androidx.compose.ui:ui:$compose_version"
+    implementation 'androidx.compose.ui:ui'
 
     // icons
-    implementation "androidx.compose.material:material-icons-core:$compose_version"
-    implementation "androidx.compose.material:material-icons-extended:$compose_version"
+    implementation 'androidx.compose.material:material-icons-core'
+    implementation 'androidx.compose.material:material-icons-extended'
 
     // pumpx2-android dependencies
     implementation 'com.github.weliem:blessed-android:2.4.0'
