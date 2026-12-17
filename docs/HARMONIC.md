@@ -22,7 +22,7 @@ Real glucose, insulin, carb or account data; passwords or tokens; pump serial nu
 - To test with the watch, link the emulator to the Connect IQ simulator: [`docs/watch-simulator.md`](watch-simulator.md).
 - The coordinator reviews and merges. Steps only Connor can do are listed in the spec.
 
-## ADR PRNUM — ControlX2 is a framework the app imports
+## ADR 45 — ControlX2 is a framework the app imports
 
 Decided 2026-12-17. Connor: "Shouldn't we just treat it like a framework that we're importing?"
 
