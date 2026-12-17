@@ -29,6 +29,9 @@ object Glucose {
     /** Runs every ask, sign-in and sign-out, one at a time. Tests run them in place. */
     internal var worker: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "harmonic-glucose") }
 
+    /** Deletes a signed-out sign-in and its readings, apart from [worker] so it never waits behind an ask. */
+    internal var forgetter: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "harmonic-glucose-sign-out") }
+
     /** When the next ask is set for, on the elapsed-time clock, or null when none is. */
     @Volatile private var plannedAt: Long? = null
 
@@ -88,12 +91,17 @@ object Glucose {
         }
     }
 
+    /**
+     * Signs out at once, even while an ask is waiting on Dexcom: the feed reads signed out and no
+     * more asks are planned before this returns, and that ask's answer is dropped. The sign-in and
+     * the readings are deleted on [forgetter], which waits for no ask.
+     */
     fun signOut(context: Context) {
         val app = context.applicationContext
-        worker.execute {
-            reschedule(app, null)
-            feed(app).signOut()
-        }
+        val feed = feed(app)
+        val signedOut = feed.markSignedOut()
+        reschedule(app, null)
+        forgetter.execute { feed.forget(signedOut) }
     }
 
     internal fun pollNow(app: Context) = ask(app, keepPlan = false)

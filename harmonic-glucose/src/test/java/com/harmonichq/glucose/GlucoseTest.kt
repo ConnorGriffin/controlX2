@@ -41,6 +41,7 @@ class GlucoseTest {
         feed = ShareFeed(ReadingStore(context, "glucose-test.db") { now }, LoginStore(loginFile) { key },
             ShareClient(server.baseUrl), { now })
         Glucose.worker = java.util.concurrent.Executor { it.run() }
+        Glucose.forgetter = java.util.concurrent.Executor { it.run() }
         Glucose.useForTesting(feed)
     }
 
@@ -57,6 +58,31 @@ class GlucoseTest {
     @Test fun `sign-in sets the next ask just after the next reading is due`() {
         signIn()
         assertEquals(SystemClock.elapsedRealtime() + 5 * min + ShareFeed.SHARE_DELAY_MS, nextAlarmAt())
+    }
+
+    @Test fun `sign-out during a stuck ask is at once and plans no more asks`() {
+        signIn()
+        val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+        Glucose.worker = worker
+        val held = java.util.concurrent.CountDownLatch(1)
+        server.holdReads = held
+        now += 5 * min
+        val reads = server.readCalls
+        Glucose.pollNow(context)
+        try {
+            while (server.readCalls == reads) Thread.sleep(5) // the ask is waiting on Share
+            Glucose.signOut(context)
+            assertEquals(FeedState.SIGNED_OUT, feed.state.value)
+            assertNull(nextAlarmAt())
+        } finally {
+            held.countDown()
+            worker.shutdown()
+            worker.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        assertEquals(FeedState.SIGNED_OUT, feed.state.value)
+        assertNull(nextAlarmAt())
+        assertTrue(!loginFile.exists())
+        assertNull(feed.latest())
     }
 
     @Test fun `start keeps the planned ask instead of asking again`() {

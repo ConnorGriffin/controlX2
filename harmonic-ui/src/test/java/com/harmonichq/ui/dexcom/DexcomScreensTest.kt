@@ -5,6 +5,7 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.harmonichq.ui.pump.FakePump
 import com.harmonichq.ui.shell.HarmonicApp
+import com.harmonichq.ui.theme.HarmonicTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -167,6 +169,27 @@ class DexcomScreensTest {
         assertEquals(1, dexcom.signOuts)
         rule.onNodeWithContentDescription("Username").assertExists()
         rule.onNodeWithText("Sign in").assertExists()
+    }
+
+    @Test
+    fun aTypedUsernameIsNotKeptInSavedState() {
+        val restore = StateRestorationTester(rule)
+        restore.setContent { HarmonicTheme { DexcomPage(FakeDexcom(), onBack = {}) } }
+        rule.onNodeWithContentDescription("Username").performTextInput(FakeDexcom.USERNAME)
+        rule.onNodeWithContentDescription("Password").performTextInput("made-up-1")
+        restore.emulateSavedInstanceStateRestore()
+        assertEquals("", typed("Username"))
+        assertEquals("", typed("Password"))
+    }
+
+    @Test
+    fun aStoppedFeedStillShowsTheOldReadingsAge() {
+        val dexcom = FakeDexcom(FakeDexcom.signedIn(minutesAgo = 20).copy(readingsStopped = true))
+        open(dexcom)
+        rule.onNodeWithContentDescription("Settings").performClick()
+        rule.onNodeWithText("20 min ago").assertExists()
+        rule.onNodeWithText("Dexcom").performClick()
+        rule.onNodeWithText("20 min ago").assertExists()
     }
 
     @Test

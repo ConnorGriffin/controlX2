@@ -31,8 +31,12 @@ sealed interface DexcomAccount {
     /** No account is signed in. */
     data class SignedOut(override val username: String = "") : DexcomAccount
 
-    /** Signed in. [lastReading] is when the sensor took the newest reading, or null when there is none yet. */
-    data class SignedIn(override val username: String, val lastReading: Instant?) : DexcomAccount
+    /**
+     * Signed in. [lastReading] is when the sensor took the newest reading, or null when there is none
+     * yet. [readingsStopped] is set while readings have stopped coming: no new reading, no internet,
+     * or Dexcom not answering.
+     */
+    data class SignedIn(override val username: String, val lastReading: Instant?, val readingsStopped: Boolean = false) : DexcomAccount
 
     /** Dexcom refused the sign-in. Nothing is asked of Dexcom until the next sign-in. [words] say why, in amber. */
     sealed interface Refused : DexcomAccount {

@@ -14,6 +14,7 @@ import com.harmonichq.ui.dexcom.DexcomAccount
 import com.harmonichq.ui.dexcom.DexcomLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -21,12 +22,13 @@ import java.time.Instant
 /**
  * Harmonic's Dexcom page over `harmonic-glucose`, one per process ([of]). Signing in and out goes
  * through [Glucose], which keeps the sign-in encrypted and out of backups; this object never holds
- * the password. [account] follows the feed's state and its newest reading.
+ * the password. [account] follows the feed's state, its newest reading and the username it keeps
+ * in memory, so it reads no file and decrypts nothing.
  */
 class GlucoseDexcomLink internal constructor(
     private val feed: GlucoseFeed,
-    /** The username stored with the sign-in, or null. */
-    private val storedUsername: () -> String?,
+    /** The username signed in, or null. */
+    private val username: StateFlow<String?>,
     /** Signs in off the main thread and calls back on the main thread when Dexcom has answered. */
     private val signInWith: (username: String, password: String, answered: () -> Unit) -> Unit,
     private val signOutWith: () -> Unit,
@@ -38,7 +40,7 @@ class GlucoseDexcomLink internal constructor(
         private set
 
     init {
-        scope.launch { combine(feed.state, feed.changes) { _, _ -> }.collect { account = read() } }
+        scope.launch { combine(feed.state, feed.changes, username) { _, _, _ -> }.collect { account = read() } }
     }
 
     override fun signIn(username: String, password: String) {
@@ -53,16 +55,19 @@ class GlucoseDexcomLink internal constructor(
     override fun signOut() = signOutWith()
 
     private fun read(): DexcomAccount {
-        val username = storedUsername() ?: ""
+        val username = username.value ?: ""
         return when (feed.state.value) {
             FeedState.SIGNED_OUT -> DexcomAccount.SignedOut()
             FeedState.WRONG_PASSWORD -> DexcomAccount.WrongPassword(username)
             FeedState.ACCOUNT_LOCKED -> DexcomAccount.AccountLocked(username)
             FeedState.SIGN_IN_REFUSED -> DexcomAccount.SignInRefused(username)
-            FeedState.WORKING, FeedState.NO_INTERNET, FeedState.DEXCOM_NOT_ANSWERING, FeedState.NO_READINGS ->
-                DexcomAccount.SignedIn(username, feed.changes.value?.let { Instant.ofEpochMilli(it.timeMs) })
+            FeedState.WORKING -> DexcomAccount.SignedIn(username, lastReading())
+            FeedState.NO_INTERNET, FeedState.DEXCOM_NOT_ANSWERING, FeedState.NO_READINGS ->
+                DexcomAccount.SignedIn(username, lastReading(), readingsStopped = true)
         }
     }
+
+    private fun lastReading() = feed.changes.value?.let { Instant.ofEpochMilli(it.timeMs) }
 
     companion object {
         @Volatile private var one: GlucoseDexcomLink? = null
@@ -76,7 +81,7 @@ class GlucoseDexcomLink internal constructor(
             val main = Handler(Looper.getMainLooper())
             return GlucoseDexcomLink(
                 feed = feed,
-                storedUsername = feed::username,
+                username = feed.username,
                 // The design offers no choice of server; Share's US server is the one in use.
                 signInWith = { username, password, answered -> Glucose.signIn(app, ShareServer.US, username, password) { main.post(answered) } },
                 signOutWith = { Glucose.signOut(app) },

@@ -119,6 +119,9 @@ class HarmonicPictureTests {
     }
     @Test fun dexcom_signedIn() = dexcom(FakeDexcom(FakeDexcom.signedIn()))
     @Test fun dexcom_wrongPassword() = dexcom(FakeDexcom(DexcomAccount.WrongPassword(FakeDexcom.USERNAME)))
+    /** Readings stopped coming: the last one's age in amber, on the page and on the Settings row. */
+    @Test fun dexcom_readingsStopped() = dexcom(FakeDexcom(FakeDexcom.signedIn(minutesAgo = 20).copy(readingsStopped = true)))
+    @Test fun settings_dexcomReadingsStopped() = settings(SettingsStatus(tandemSource = ServiceState.Working("Off")), FakeDexcom.signedIn(minutesAgo = 20).copy(readingsStopped = true))
     // The two other refusals, in the place of "Wrong password".
     @Test fun dexcom_accountLocked() = dexcom(FakeDexcom(DexcomAccount.AccountLocked(FakeDexcom.USERNAME)))
     @Test fun dexcom_signInRefused() = dexcom(FakeDexcom(DexcomAccount.SignInRefused(FakeDexcom.USERNAME)))

@@ -22,7 +22,7 @@ class FakeShareServer(private var port: Int = 0, var clock: () -> Long = System:
 
     var authenticateCalls = 0
     var loginByIdCalls = 0
-    var readCalls = 0
+    @Volatile var readCalls = 0
     val readMinutes = mutableListOf<Int>()
 
     /** Answer every request with HTTP 500 and no code. */
@@ -35,6 +35,8 @@ class FakeShareServer(private var port: Int = 0, var clock: () -> Long = System:
     var signInAnswer: Pair<Int, String>? = null
     /** Hold the next sign-in-by-id answer back this long, once, as a slow network does. */
     var delayNextLoginByIdMs = 0L
+    /** While set, hold every read answer back until it is counted down, as a stuck network does. */
+    @Volatile var holdReads: java.util.concurrent.CountDownLatch? = null
     /** Answer sign-ins with a redirect to a page that would let them in. */
     var redirectSignIns = false
     /** Put these into every read answer as they are, after the good readings. */
@@ -110,6 +112,7 @@ class FakeShareServer(private var port: Int = 0, var clock: () -> Long = System:
             }
             "Publisher/ReadPublisherLatestGlucoseValues" -> {
                 readCalls++
+                holdReads?.await()
                 if (query["sessionId"] !in sessions) return error("SessionIdNotFound")
                 if (garbleReads) return reply(200, "Service Unavailable")
                 val minutes = query.getValue("minutes").toInt()

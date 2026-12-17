@@ -71,7 +71,8 @@ The account id is kept, so later sign-ins need only request 2.
 - The sign-in is encrypted with an AES key held in the Android Keystore. It is stored in the app's no-backup folder; a restored copy could not be decrypted anyway.
 - Both apps' backup and device-transfer rules leave out the sign-in file and the glucose database. The rest of ControlX2's data is backed up as before.
 - The password is never logged. The sign-in's printed form shows only the server.
-- Signing out deletes the sign-in and the readings.
+- Signing out deletes the sign-in and the readings. It takes effect at once, even while an ask is waiting on Dexcom: that ask's answer is dropped and no more asks are planned.
+- The screens read the username the feed keeps in memory, so showing it never decrypts the stored sign-in.
 
 ## Staying alive with the screen off
 - A wake-up alarm (`setExactAndAllowWhileIdle`) runs each ask. A wake lock is held while it runs, long enough for every request in the ask to time out (about three minutes).

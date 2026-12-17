@@ -21,7 +21,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,8 +88,8 @@ fun DexcomPage(dexcom: DexcomLink, onBack: () -> Unit) {
 private fun SignInForm(dexcom: DexcomLink, account: DexcomAccount) {
     val refused = account as? DexcomAccount.Refused
     val stopped = refused != null
-    var username by rememberSaveable { mutableStateOf(account.username) }
-    // Never saved into the activity's state: the password lives only as long as this page.
+    // Neither is saved into the activity's state: what he types lives only as long as this page.
+    var username by remember(account.username) { mutableStateOf(account.username) }
     var password by remember { mutableStateOf("") }
     val passwordFocus = remember { FocusRequester() }
     // Set when he taps Sign in, so each refusal empties the password, even one Dexcom gives
@@ -169,20 +168,20 @@ private fun Field(
 
 private class Shown(val text: String, val color: androidx.compose.ui.graphics.Color)
 
-/** The last reading's age, or amber "No reading" when there is none yet. */
+/** The last reading's age, amber once readings have stopped coming; or amber "No reading" when there is none yet. */
 private fun lastReading(account: DexcomAccount.SignedIn, now: Instant) = account.lastReading
-    ?.let { Shown(ago(Duration.between(it, now).coerceAtLeast(Duration.ZERO)), HarmonicColors.Meta) }
+    ?.let { Shown(ago(Duration.between(it, now).coerceAtLeast(Duration.ZERO)), if (account.readingsStopped) HarmonicColors.Amber else HarmonicColors.Meta) }
     ?: Shown("No reading", HarmonicColors.Amber)
 
 /**
  * What Settings' Dexcom row says: the last reading's age, or "Not signed in"; amber, with the
- * page's words, when Dexcom refused the sign-in or no reading has come.
+ * page's words, when Dexcom refused the sign-in or readings have stopped coming.
  */
 internal fun DexcomAccount.settingsState(now: Instant): ServiceState = when (this) {
     is DexcomAccount.SignedOut -> ServiceState.Working("Not signed in")
     is DexcomAccount.Refused -> ServiceState.Stopped(words)
     is DexcomAccount.SignedIn -> lastReading(this, now).let {
-        if (lastReading == null) ServiceState.Stopped(it.text) else ServiceState.Working(it.text)
+        if (lastReading == null || readingsStopped) ServiceState.Stopped(it.text) else ServiceState.Working(it.text)
     }
 }
 

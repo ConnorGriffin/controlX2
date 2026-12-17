@@ -27,14 +27,14 @@ class GlucoseDexcomLinkTest {
     }
 
     private val feed = FakeFeed()
-    private var stored: String? = null
+    private val stored = MutableStateFlow<String?>(null)
     private val signIns = mutableListOf<Pair<String, String>>()
     private var answer: (() -> Unit)? = null
     private var signOuts = 0
 
     private fun link() = GlucoseDexcomLink(
         feed = feed,
-        storedUsername = { stored },
+        username = stored,
         signInWith = { u, p, answered -> signIns += u to p; answer = answered },
         signOutWith = { signOuts++ },
         scope = CoroutineScope(Dispatchers.Unconfined),
@@ -50,12 +50,36 @@ class GlucoseDexcomLinkTest {
 
     @Test
     fun signedInShowsTheStoredUsernameAndTheNewestReading() {
-        stored = "pat.example"
+        stored.value = "pat.example"
         feed.state.value = FeedState.WORKING
         val link = link()
         assertEquals(DexcomAccount.SignedIn("pat.example", null), link.account)
         feed.changes.value = reading
         assertEquals(DexcomAccount.SignedIn("pat.example", Instant.ofEpochMilli(reading.timeMs)), link.account)
+    }
+
+    @Test
+    fun aFeedThatStoppedKeepsTheOldReadingAndSaysSo() {
+        stored.value = "pat.example"
+        feed.changes.value = reading
+        feed.state.value = FeedState.WORKING
+        val link = link()
+        val at = Instant.ofEpochMilli(reading.timeMs)
+        for (stopped in listOf(FeedState.NO_READINGS, FeedState.NO_INTERNET, FeedState.DEXCOM_NOT_ANSWERING)) {
+            feed.state.value = stopped
+            assertEquals(stopped.name, DexcomAccount.SignedIn("pat.example", at, readingsStopped = true), link.account)
+        }
+        feed.state.value = FeedState.WORKING
+        assertEquals(DexcomAccount.SignedIn("pat.example", at), link.account)
+    }
+
+    @Test
+    fun anotherAccountRefusedTheSameWayShowsItsOwnUsername() {
+        stored.value = "pat.example"
+        feed.state.value = FeedState.WRONG_PASSWORD
+        val link = link()
+        stored.value = "sam.example"
+        assertEquals(DexcomAccount.WrongPassword("sam.example"), link.account)
     }
 
     @Test
@@ -67,7 +91,7 @@ class GlucoseDexcomLinkTest {
         link.signIn("pat.example", "made-up-1")
         assertEquals(listOf("pat.example" to "made-up-1"), signIns)
 
-        stored = "pat.example"
+        stored.value = "pat.example"
         feed.state.value = FeedState.WRONG_PASSWORD
         answer!!()
         assertFalse(link.signingIn)
@@ -76,7 +100,7 @@ class GlucoseDexcomLinkTest {
 
     @Test
     fun aLockedAccountAndAnotherRefusalKeepTheUsername() {
-        stored = "pat.example"
+        stored.value = "pat.example"
         feed.state.value = FeedState.ACCOUNT_LOCKED
         val link = link()
         assertEquals(DexcomAccount.AccountLocked("pat.example"), link.account)
@@ -86,19 +110,19 @@ class GlucoseDexcomLinkTest {
 
     @Test
     fun noInternetAtSignInIsStillSignedIn() {
-        stored = "pat.example"
+        stored.value = "pat.example"
         feed.state.value = FeedState.NO_INTERNET
-        assertEquals(DexcomAccount.SignedIn("pat.example", null), link().account)
+        assertEquals(DexcomAccount.SignedIn("pat.example", null, readingsStopped = true), link().account)
     }
 
     @Test
     fun signOutFollowsTheFeed() {
-        stored = "pat.example"
+        stored.value = "pat.example"
         feed.state.value = FeedState.WORKING
         val link = link()
         link.signOut()
         assertEquals(1, signOuts)
-        stored = null
+        stored.value = null
         feed.state.value = FeedState.SIGNED_OUT
         assertEquals(DexcomAccount.SignedOut(), link.account)
     }
