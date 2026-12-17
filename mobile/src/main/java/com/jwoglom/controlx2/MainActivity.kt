@@ -49,7 +49,6 @@ import com.jwoglom.controlx2.presentation.screens.PumpSetupStage
 import com.jwoglom.controlx2.presentation.screens.sections.messagePairToJson
 import com.jwoglom.controlx2.presentation.screens.sections.verbosePumpMessage
 import com.jwoglom.controlx2.presentation.util.ShouldLogToFile
-import com.harmonichq.bolus.HarmonicBolus
 import com.jwoglom.controlx2.shared.MessagePaths
 import com.jwoglom.controlx2.shared.PumpMessageSerializer
 import com.jwoglom.pumpx2.shared.Hex
@@ -841,7 +840,6 @@ class MainActivity : ComponentActivity() {
                 .show()
         }
 
-        if (HarmonicBolus.controlX2IgnoresReply(message)) return // Harmonic (#7): not ControlX2's bolus
         // Always process error handlers first
         when (message) {
             is StatusMessage -> {

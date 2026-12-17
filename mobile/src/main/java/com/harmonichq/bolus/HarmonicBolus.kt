@@ -8,26 +8,20 @@ import com.jwoglom.pumpx2.pump.messages.Message
 import com.jwoglom.pumpx2.pump.messages.request.control.BolusPermissionRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.InitiateBolusRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.RemoteCarbEntryRequest
-import com.jwoglom.pumpx2.pump.messages.response.control.BolusPermissionResponse
-import com.jwoglom.pumpx2.pump.messages.response.control.CancelBolusResponse
-import com.jwoglom.pumpx2.pump.messages.response.control.InitiateBolusResponse
-import com.jwoglom.pumpx2.pump.messages.response.control.RemoteCarbEntryResponse
-import com.jwoglom.pumpx2.pump.messages.response.currentStatus.CurrentBolusStatusResponse
 import timber.log.Timber
 import java.io.File
 
 /**
  * Where ControlX2 meets the bolus layer. Pump replies carry no request id, so
  * Harmonic's bolus and ControlX2's own must never be in flight together: the
- * process's [BolusOwner] says whose bolus is, and ControlX2's bolus steps and
- * bolus replies pass through here. docs/adr/adr-7-bolus-requests.md, decision 13.
+ * process's [BolusOwner] says whose bolus is, ControlX2's bolus steps pass
+ * through here, and replies to Harmonic's own requests are marked so ControlX2
+ * drops them. docs/adr/adr-7-bolus-requests.md, decision 13.
  */
 object HarmonicBolus {
     /** The process's bolus layer, or null when its request log cannot be read: Harmonic boluses are off. */
     fun requests(context: Context): BolusRequests? =
         runCatching { BolusRequests.open(File(context.filesDir, "harmonic-bolus"), ControlX2PumpLink) }.getOrNull()
-
-    private val harmonicOwns get() = BolusOwner.process.who() == BolusOwner.Who.HARMONIC
 
     /** The last pump message, if it answered a Harmonic request. Set and read on the pump thread. */
     @Volatile
@@ -58,16 +52,6 @@ object HarmonicBolus {
         Timber.w("HarmonicBolus: ControlX2's $path refused: a Harmonic bolus is in flight")
         return false
     }
-
-    /** A bolus reply while Harmonic's bolus is in flight: ControlX2's screens leave it alone. */
-    fun controlX2IgnoresReply(message: Message) = harmonicOwns && (
-        message is BolusPermissionResponse || message is RemoteCarbEntryResponse ||
-            message is InitiateBolusResponse || message is CancelBolusResponse ||
-            message is CurrentBolusStatusResponse
-        )
-
-    /** A bolus reply arrived; ControlX2's bolus notification ignores it while Harmonic's bolus is in flight. */
-    fun notificationIgnoresBolusReplies() = harmonicOwns
 
     private fun bolusStep(path: String, data: ByteArray) = when (path) {
         MessagePaths.TO_SERVER_BOLUS_REQUEST_PHONE,

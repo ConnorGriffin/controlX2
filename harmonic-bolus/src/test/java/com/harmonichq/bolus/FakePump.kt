@@ -35,6 +35,7 @@ class FakePump(private val scope: TestScope) : PumpLink {
     override var connected = true
     override var bolusAllowed = true
     override var controlX2Pending = false
+    override var pumpSid: Int? = 1001
     override val apiVersion: ApiVersion = KnownApiVersion.API_V2_5.get()
 
     /** Every message that reached the pump, in order. */

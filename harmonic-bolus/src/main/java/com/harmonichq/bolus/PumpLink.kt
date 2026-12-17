@@ -19,6 +19,9 @@ interface PumpLink {
     /** True while ControlX2 holds a bolus of its own waiting for the user's confirmation. */
     val controlX2Pending: Boolean
 
+    /** The connected pump's serial, or null when none is known. A bolus number means something only on its own pump. */
+    val pumpSid: Int?
+
     /** The pump's API version, which picks the right last-bolus message. */
     val apiVersion: ApiVersion
 

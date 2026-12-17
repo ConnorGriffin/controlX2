@@ -254,7 +254,7 @@ class CommService : Service(), CommServiceCallbacks {
         bolusManager = BolusManager(applicationContext, ::sendWearCommMessage)
         // Harmonic (#7): every Harmonic bolus request goes through one layer per process,
         // which reaches the pump through this service while it runs.
-        ControlX2PumpLink.attach(applicationContext, ::isPumpReadyForHistoryFetch, ::sendPumpCommMessages, ::sendPumpCommBolusMessage)
+        ControlX2PumpLink.attach(applicationContext, ::isPumpReadyForHistoryFetch, ::sendPumpCommMessages, ::sendPumpCommBolusMessage) { pumpCommHandler?.getPumpSid() }
         HarmonicBolus.requests(applicationContext)
 
         // Initialize and start HTTP Debug API service
@@ -530,7 +530,6 @@ class CommService : Service(), CommServiceCallbacks {
 
     // --- Bolus response broadcasting ---
     override fun broadcastBolusInitiateResponse(responseBytes: ByteArray) {
-        if (HarmonicBolus.notificationIgnoresBolusReplies()) return // Harmonic (#7)
         val intent = android.content.Intent(applicationContext, BolusNotificationBroadcastReceiver::class.java).apply {
             putExtra("action", "INITIATE_RESPONSE")
             putExtra("response", responseBytes)
@@ -539,7 +538,6 @@ class CommService : Service(), CommServiceCallbacks {
     }
 
     override fun broadcastBolusStatusUpdate(statusBytes: ByteArray) {
-        if (HarmonicBolus.notificationIgnoresBolusReplies()) return // Harmonic (#7)
         val intent = android.content.Intent(applicationContext, BolusNotificationBroadcastReceiver::class.java).apply {
             putExtra("action", "STATUS_UPDATE")
             putExtra("status", statusBytes)

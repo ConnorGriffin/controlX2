@@ -42,6 +42,8 @@ internal data class Record(
     val asked: Boolean = false,
     val delivered: Long? = null,
     val running: Boolean = false,
+    /** The serial of the pump [pumpBolusId] belongs to. */
+    val pumpSid: Int? = null,
     /** An unresolved bolus the pump has since read idle twice, 10 seconds apart: no longer in progress. */
     val released: Boolean = false,
 )
@@ -115,12 +117,12 @@ internal class RequestLog(dir: File, syncDir: (File) -> Unit) {
     private fun encode(r: Record) = listOf(
         VERSION, r.id, r.kind.name, r.sentAt, r.outcome.name, r.tenths, r.grams,
         r.target ?: "", r.pumpBolusId ?: "", r.asked, r.delivered ?: "", r.running,
-        r.released,
+        r.pumpSid ?: "", r.released,
     ).joinToString("\t")
 
     private fun decode(line: String): Record {
         val f = line.split("\t")
-        check(f.size == 13 && f[0] == VERSION) { "unreadable request record: $line" }
+        check(f.size == 14 && f[0] == VERSION) { "unreadable request record: $line" }
         return Record(
             id = f[1],
             kind = Kind.valueOf(f[2]),
@@ -133,7 +135,8 @@ internal class RequestLog(dir: File, syncDir: (File) -> Unit) {
             asked = f[9].toBoolean(),
             delivered = f[10].ifEmpty { null }?.toLong(),
             running = f[11].toBoolean(),
-            released = f[12].toBoolean(),
+            pumpSid = f[12].ifEmpty { null }?.toInt(),
+            released = f[13].toBoolean(),
         )
     }
 

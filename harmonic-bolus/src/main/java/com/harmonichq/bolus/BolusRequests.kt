@@ -148,7 +148,10 @@ class BolusRequests internal constructor(
     /** Stops the bolus [bolusId] names and reports what the pump delivered. */
     suspend fun cancel(id: String, sentAt: Long, bolusId: String): Answer {
         if (!REQUEST_ID.matches(id) || !REQUEST_ID.matches(bolusId)) return Answer(id, CANCEL_NO_ANSWER)
-        return guarded(listOf(bolusId), { Answer(id, CANCEL_NO_ANSWER) }) {
+        return guarded(listOf(bolusId, id), {
+            if (log.broken) unloggedCancel(bolusId)
+            Answer(id, CANCEL_NO_ANSWER)
+        }) {
             val target = synchronized(state) {
                 log[id]?.let { return answer(it) }
                 if (late(sentAt)) {
@@ -170,12 +173,17 @@ class BolusRequests internal constructor(
                         return answer(log.write(report(id, Kind.CANCEL, sentAt, bolusId, stopped).copy(outcome = CANCELED)))
                     }
                 }
-                val canceling = log.write(bolus!!.copy(outcome = CANCELING))
+                if (bolus!!.pumpSid != pump.pumpSid) {
+                    // Its number means nothing to the pump now connected.
+                    Timber.i("BolusRequests: cancel $id of $bolusId: that bolus was on another pump")
+                    return answer(log.write(report(id, Kind.CANCEL, sentAt, bolusId, bolus).copy(outcome = CANCEL_NO_ANSWER)))
+                }
+                val canceling = log.write(bolus.copy(outcome = CANCELING))
                 log.write(report(id, Kind.CANCEL, sentAt, bolusId, canceling))
                 canceling
             }
             val x = target.pumpBolusId!!
-            val (reply, seen) = exchange.session {
+            val (reply, seen) = exchange.session(urgent = true) {
                 val reply = ask(CancelBolusRequest(x), CancelBolusResponse::class.java) { it.bolusId == x }
                 var seen = read()
                 // The pump's last-bolus report can lag a stopped bolus: wait for it rather than guess.
@@ -282,6 +290,26 @@ class BolusRequests internal constructor(
         log.write(r.copy(outcome = settled, running = settled == CANCEL_NO_ANSWER))
     }
 
+    /**
+     * With the request log unwritable, a cancel still goes to the pump: it
+     * cannot deliver insulin. Nothing is stored and nothing is read back.
+     */
+    private suspend fun unloggedCancel(bolusId: String) {
+        val bolus = log[bolusId] ?: return
+        val x = bolus.pumpBolusId ?: return
+        if (bolus.pumpSid != pump.pumpSid) return
+        Timber.w("BolusRequests: the request log cannot be written; cancelling $bolusId on the pump unrecorded")
+        try {
+            exchange.session(urgent = true) {
+                ask(CancelBolusRequest(x), CancelBolusResponse::class.java) { it.bolusId == x }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "BolusRequests: unrecorded cancel of $bolusId failed")
+        }
+    }
+
     private fun stored(id: String) = log[id]?.takeIf { it.outcome != SENDING }?.let(::answer)
 
     private suspend fun deliver(record: Record) = exchange.session {
@@ -324,8 +352,9 @@ class BolusRequests internal constructor(
         // The last moment before insulin: record that the pump may get it, or stop here.
         val go = synchronized(state) {
             val r = log[record.id]!!
-            val ok = r.outcome == SENDING && !late(r.sentAt) && pump.connected && pump.bolusAllowed
-            if (ok) log.write(r.copy(pumpBolusId = x, asked = true))
+            val sid = pump.pumpSid
+            val ok = r.outcome == SENDING && !late(r.sentAt) && pump.connected && pump.bolusAllowed && sid != null
+            if (ok) log.write(r.copy(pumpBolusId = x, pumpSid = sid, asked = true))
             ok
         }
         if (!go) {
@@ -382,17 +411,20 @@ class BolusRequests internal constructor(
      * [IDLE_RELEASE_MS] apart by [monoMs].
      */
     private fun settle(seen: Seen) {
+        val sid = pump.pumpSid
         for (r in log.all()) {
             val x = r.pumpBolusId ?: continue
             if (r.kind != Kind.BOLUS) continue
-            val runs = seen.runs(x)
-            val stopped = seen.stopped(x)
+            // A status from another pump says nothing about this bolus number; it still says whether that pump is busy.
+            val samePump = sid != null && r.pumpSid == sid
+            val runs = samePump && seen.runs(x)
+            val stopped = samePump && seen.stopped(x)
             val delivered = if (stopped) seen.last!!.deliveredVolume else r.delivered
             var next = when (r.outcome) {
                 SENT -> when {
                     runs -> r.copy(running = true)
                     stopped -> r.copy(running = false, delivered = delivered)
-                    seen.current != null -> r.copy(running = false)
+                    samePump && seen.current != null -> r.copy(running = false)
                     else -> r
                 }
                 NO_ANSWER -> when {
@@ -425,7 +457,7 @@ class BolusRequests internal constructor(
     /**
      * Harmonic owns the bolus in flight while one of its boluses is in
      * progress, and a watcher reads the pump every [WATCH_MS] until none is;
-     * then the bolus in flight goes back. A bolus stored as running before a
+     * then the bolus in flight goes back. The watcher yields the pump to a cancel at once. A bolus stored as running before a
      * restart owns nothing until a read confirms it.
      */
     private fun syncOwner() {
@@ -436,7 +468,7 @@ class BolusRequests internal constructor(
             while (true) {
                 delay(WATCH_MS)
                 val seen = try {
-                    exchange.session { read() }
+                    exchange.yieldingSession { read() }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

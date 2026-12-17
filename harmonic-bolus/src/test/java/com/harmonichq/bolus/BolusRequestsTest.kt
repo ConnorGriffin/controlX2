@@ -4,6 +4,7 @@ import com.jwoglom.pumpx2.pump.messages.request.control.BolusPermissionRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.CancelBolusRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.InitiateBolusRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.RemoteCarbEntryRequest
+import com.jwoglom.pumpx2.pump.messages.request.currentStatus.CurrentBolusStatusRequest
 import com.harmonichq.bolus.Outcome.CANCELED
 import com.harmonichq.bolus.Outcome.CANCEL_NO_ANSWER
 import com.harmonichq.bolus.Outcome.LOGGED
@@ -25,6 +26,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -737,5 +739,56 @@ class BolusRequestsTest {
 
         assertEquals(NOT_SENT, r.phone.bolus("b1", r.sentAt(), 45, 0).outcome)
         assertTrue(r.pump.received.isEmpty())
+    }
+
+    // --- Third review ---
+
+    @Test
+    fun anInterruptedCancelIsCancelNoAnswerWhenSentAgain() = rig { r ->
+        r.phone.bolus("b1", r.sentAt(), 45, 0)
+        r.pump.throwsOn += CancelBolusRequest::class.java
+
+        assertEquals(CANCEL_NO_ANSWER, r.phone.cancel("x1", r.sentAt(), "b1").outcome)
+        r.pump.throwsOn.clear()
+
+        assertEquals(CANCEL_NO_ANSWER, r.phone.cancel("x1", r.sentAt(), "b1").outcome)
+    }
+
+    @Test
+    fun aStatusFromAnotherPumpNeverSettlesABolus() = rig { r ->
+        r.pump.quietTo += InitiateBolusRequest::class.java
+        assertEquals(NO_ANSWER, r.phone.bolus("b1", r.sentAt(), 45, 0).outcome)
+        val x = r.pump.running!!.id
+        r.pump.running = null
+
+        r.pump.pumpSid = 2002
+        r.pump.last = FakePump.Bolus(x, 4500, 777)
+
+        assertEquals(NO_ANSWER, r.phone.check("c1", r.sentAt(), "b1").outcome)
+    }
+
+    @Test
+    fun aCancelNeverWaitsBehindTheWatcher() = rig { r ->
+        r.phone.bolus("b1", r.sentAt(), 45, 0)
+        r.pump.quietTo += CurrentBolusStatusRequest::class.java
+        // The watcher's read is now waiting on a pump that does not answer it.
+        advanceTimeBy(10_001)
+        r.pump.quietTo.clear()
+
+        val before = currentTime
+        assertEquals(CANCELED, r.phone.cancel("x1", r.sentAt(), "b1").outcome)
+        assertTrue(currentTime - before < 1_000)
+    }
+
+    @Test
+    fun aCancelStillReachesThePumpWhenTheLogCannotBeWritten() = rig { r ->
+        r.phone.bolus("b1", r.sentAt(), 45, 0)
+        val file = File(r.dir, "requests.log")
+        file.setWritable(false)
+
+        assertEquals(CANCEL_NO_ANSWER, r.phone.cancel("x1", r.sentAt(), "b1").outcome)
+
+        file.setWritable(true)
+        assertNull(r.pump.running)
     }
 }

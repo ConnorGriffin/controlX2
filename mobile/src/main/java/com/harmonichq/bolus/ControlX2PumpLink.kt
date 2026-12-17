@@ -26,6 +26,7 @@ object ControlX2PumpLink : PumpLink {
         val isConnected: () -> Boolean,
         val sendMessages: (ByteArray) -> Unit,
         val sendSignedBolus: (ByteArray) -> Unit,
+        val pumpSid: () -> Int?,
     )
 
     @Volatile
@@ -36,8 +37,9 @@ object ControlX2PumpLink : PumpLink {
         isConnected: () -> Boolean,
         sendMessages: (ByteArray) -> Unit,
         sendSignedBolus: (ByteArray) -> Unit,
+        pumpSid: () -> Int?,
     ) {
-        service = Service(context, isConnected, sendMessages, sendSignedBolus)
+        service = Service(context, isConnected, sendMessages, sendSignedBolus, pumpSid)
     }
 
     fun detach() {
@@ -55,8 +57,10 @@ object ControlX2PumpLink : PumpLink {
         val prefs = context.getSharedPreferences("WearX2", Context.MODE_PRIVATE)
         if (prefs.getString("initiateBolusRequest", null).isNullOrEmpty()) return@let false
         val age = System.currentTimeMillis() - prefs.getLong("initiateBolusTime", 0L)
-        age in 0 until HarmonicBolus.controlX2WindowMs(context)
+        // As ControlX2 judges expiry: a time ahead of the clock (the clock moved back) still counts.
+        age < HarmonicBolus.controlX2WindowMs(context)
     } == true
+    override val pumpSid get() = service?.pumpSid?.invoke()
     override val apiVersion get() = PumpState.getPumpAPIVersion() ?: KnownApiVersion.API_V2_5.get()
 
     override fun send(message: Message) {
