@@ -1,0 +1,71 @@
+package com.harmonichq.ui.components
+
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import com.harmonichq.ui.theme.HarmonicColors
+import com.harmonichq.ui.theme.HarmonicType
+
+/** How a button is filled. Its words always name the job. */
+enum class ButtonKind(internal val container: Color, internal val content: Color) {
+    /** The one most important action on a screen: Bolus, Next, Deliver. Blue. */
+    Primary(HarmonicColors.Primary, HarmonicColors.OnPrimary),
+    /** An action beside the primary one: Log carbs. */
+    Secondary(HarmonicColors.Rail, HarmonicColors.Ink),
+    /** Food: the Log button in Log carbs. Teal. */
+    Meal(HarmonicColors.Meal, Color(0xFF071C1C)),
+    /** Stopping something under way: Cancel bolus. Red. */
+    Stop(HarmonicColors.GlucoseLow, HarmonicColors.OnLow),
+}
+
+/**
+ * Harmonic's button: 56 dp tall, 16 dp corners, Inter 17 semibold, an optional
+ * 22 dp icon before the words. A disabled button goes dark and cannot be tapped.
+ */
+@Composable
+fun HarmonicButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    kind: ButtonKind = ButtonKind.Primary,
+    icon: ImageVector? = null,
+    iconTint: Color? = null,
+    enabled: Boolean = true,
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.height(56.dp),
+        enabled = enabled,
+        shape = RoundedCornerShape(16.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = kind.container,
+            contentColor = kind.content,
+            disabledContainerColor = HarmonicColors.Rail,
+            disabledContentColor = HarmonicColors.Meta,
+        ),
+        contentPadding = PaddingValues(horizontal = 12.dp),
+    ) {
+        if (icon != null) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (enabled) iconTint ?: kind.content else HarmonicColors.Meta,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(text, style = HarmonicType.Button, maxLines = 1)
+    }
+}

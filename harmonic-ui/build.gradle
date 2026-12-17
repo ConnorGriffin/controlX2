@@ -1,0 +1,69 @@
+// Harmonic's screens: the theme, the shared parts and the shell with its five tabs.
+// It knows nothing about ControlX2; the mobile app hands it ControlX2's screens as a slot.
+plugins {
+    id 'com.android.library'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+    id 'io.github.takahirom.roborazzi'
+}
+
+android {
+    namespace 'com.harmonichq.ui'
+    compileSdk 36
+
+    defaultConfig {
+        minSdk 26
+        targetSdk 35
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+    kotlinOptions {
+        jvmTarget = '11'
+    }
+    buildFeatures {
+        compose true
+    }
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+            all {
+                def isRoborazziTask = project.gradle.startParameter.taskNames.any { it.toLowerCase().contains('roborazzi') }
+                maxHeapSize = '4g'
+                systemProperty 'robolectric.pixelCopyRenderMode', 'hardware'
+                // Picture tests run only under the Roborazzi tasks, as in :mobile.
+                if (!isRoborazziTask) {
+                    exclude '**/snapshots/**'
+                } else {
+                    include '**/snapshots/**'
+                }
+                if (System.getenv('CI') == 'true') {
+                    systemProperty 'robolectric.offline', 'true'
+                    systemProperty 'robolectric.dependency.dir', "${System.getProperty('user.home')}/.robolectric"
+                }
+            }
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation "androidx.compose.ui:ui:$compose_version"
+    implementation "androidx.compose.ui:ui-tooling-preview:$compose_version"
+    implementation "androidx.compose.foundation:foundation:$compose_version"
+    implementation 'androidx.compose.material3:material3:1.3.1'
+    implementation 'androidx.navigation:navigation-compose:2.8.8'
+    debugImplementation "androidx.compose.ui:ui-tooling:$compose_version"
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.16.1'
+    testImplementation 'androidx.test:core:1.6.1'
+    testImplementation 'androidx.test.ext:junit:1.2.1'
+    testImplementation "androidx.compose.ui:ui-test-junit4:$compose_version"
+    debugImplementation "androidx.compose.ui:ui-test-manifest:$compose_version"
+    testImplementation 'io.github.takahirom.roborazzi:roborazzi:1.58.0'
+    testImplementation 'io.github.takahirom.roborazzi:roborazzi-compose:1.58.0'
+    testImplementation 'io.github.takahirom.roborazzi:roborazzi-junit-rule:1.58.0'
+}

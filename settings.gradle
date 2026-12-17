@@ -27,6 +27,7 @@ include ':clientcomm'
 include ':db'
 include ':harmonic-glucose'
 include ':harmonic-dexcom-test'
+include ':harmonic-ui'
 // Harmonic: the engine-on-the-phone test (issue #10), built only when asked for
 // with -Pharmonic.engineBench=true, so the normal build never configures it.
 if (providers.gradleProperty('harmonic.engineBench').getOrElse('false') == 'true') {
