@@ -1,8 +1,6 @@
 package com.harmonichq.android
 
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.LifecycleRegistry
+import android.os.Looper
 import androidx.lifecycle.MutableLiveData
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -12,8 +10,11 @@ import com.harmonichq.ui.pump.PumpProfile
 import com.jwoglom.controlx2.Prefs
 import com.jwoglom.controlx2.db.historylog.HistoryLogItem
 import com.jwoglom.controlx2.presentation.DataStore
+import com.jwoglom.controlx2.presentation.PumpCriticalErrorState
 import com.jwoglom.controlx2.presentation.screens.PumpSetupStage
 import com.jwoglom.controlx2.shared.MessagePaths
+import com.jwoglom.controlx2.pump.ErrorPresentation
+import com.jwoglom.controlx2.pump.Severity
 import com.jwoglom.controlx2.shared.util.SendType
 import com.jwoglom.pumpx2.pump.PumpState
 import com.jwoglom.pumpx2.pump.messages.Message
@@ -26,14 +27,21 @@ import com.jwoglom.pumpx2.pump.messages.response.currentStatus.IDPSettingsRespon
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.ProfileStatusResponse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
+import java.time.Instant
 
 /**
  * Harmonic's pump link over ControlX2's state, with a fake message bus: nothing here reaches a
  * pump or the comm service. Every value is made up.
+ *
+ * "The process dies" is a new link over a new [DataStore], with ControlX2's stored preferences
+ * and pump state kept, as Android leaves them.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
@@ -42,23 +50,48 @@ class ControlX2PumpLinkTest {
     private val prefs = Prefs(context)
     private val ds = DataStore()
     private val sent = mutableListOf<Pair<String, String>>()
-    private val asked = mutableListOf<List<Message>>()
-    private val owner = object : LifecycleOwner {
-        val registry = LifecycleRegistry(this).apply { currentState = Lifecycle.State.RESUMED }
-        override val lifecycle: Lifecycle get() = registry
-    }
+    private val asked = mutableListOf<Pair<SendType, List<Message>>>()
+    private var clock = Instant.parse("2026-01-05T21:10:00Z")
 
-    private fun link() = ControlX2PumpLink(
-        context, ds, owner,
+    private fun link(store: DataStore = ds) = ControlX2PumpLink(
+        context, store,
         sendMessage = { path, bytes -> sent += path to String(bytes) },
-        sendPumpCommands = { _: SendType, msgs -> asked += msgs },
+        sendPumpCommands = { type, msgs -> asked += type to msgs },
         cartridgeFills = MutableLiveData(emptyList<HistoryLogItem>()),
+        now = { clock },
     )
 
     /** Mid-pairing in ControlX2: the pump finder running, the pump not yet set up. */
     private fun finderRunning() {
         prefs.setPumpSetupComplete(false)
         prefs.setPumpFinderServiceEnabled(true)
+    }
+
+    /** ControlX2's pump finder has found one t:slim X2 and waits to be told which pump and what code. */
+    private fun found(store: DataStore = ds, name: String = "tslim X2 ***000") {
+        store.pumpFinderPumps.value = listOf(name to "00:00:00:00:00:01")
+        store.pumpSetupStage.value = PumpSetupStage.PUMP_FINDER_SELECT_PUMP
+    }
+
+    /** A paired pump that dropped its connection; ControlX2 keeps trying to reach it. */
+    private fun pairedButNotConnected() {
+        prefs.setPumpSetupComplete(true)
+        prefs.setPumpFinderServiceEnabled(false)
+        ds.pumpConnected.value = false
+        ds.pumpSetupStage.value = PumpSetupStage.PUMPX2_PUMP_DISCONNECTED
+    }
+
+    private fun waitOut() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ControlX2PumpLink.CONNECT_TIMEOUT_MS))
+
+    private fun profile(name: String, basal: Int): IDPManager {
+        val idp = IDPManager()
+            .processMessage(ProfileStatusResponse(1, 0, -1, -1, -1, -1, -1, 0))
+            .processMessage(IDPSettingsResponse(0, name, 2, 300, 10000, true))
+        return IDPManager(
+            IDPManager(idp)
+                .processMessage(IDPSegmentResponse(0, 1, 240, 1800, 8000L, 110, 30, 0))
+                .processMessage(IDPSegmentResponse(0, 0, 0, basal, 10000L, 110, 34, 0)),
+        )
     }
 
     @Test
@@ -84,13 +117,7 @@ class ControlX2PumpLinkTest {
     @Test
     fun readsTheActiveProfileInThePumpsOwnUnits() {
         val link = link()
-        var idp = IDPManager()
-            .processMessage(ProfileStatusResponse(1, 0, -1, -1, -1, -1, -1, 0))
-            .processMessage(IDPSettingsResponse(0, "Weekday", 2, 300, 10000, true))
-        idp = IDPManager(idp)
-            .processMessage(IDPSegmentResponse(0, 1, 240, 1800, 8000L, 110, 30, 0))
-            .processMessage(IDPSegmentResponse(0, 0, 0, 800, 10000L, 110, 34, 0))
-        ds.idpManager.value = IDPManager(idp)
+        ds.idpManager.value = profile("Weekday", 800)
 
         assertEquals(
             PumpProfile("Weekday", listOf(ProfileSegment(0, 800, 10000L, 34), ProfileSegment(240, 1800, 8000L, 30))),
@@ -109,11 +136,30 @@ class ControlX2PumpLinkTest {
     }
 
     @Test
+    fun eachRefreshReadsTheProfileAgainAndKeepsTheLastUntilItArrives() {
+        val link = link()
+        ds.pumpConnected.value = true
+        ds.idpManager.value = profile("Weekday", 800)
+        asked.clear()
+
+        link.refresh()
+
+        // As ControlX2's Profiles pull-to-refresh: its profile reader starts over, past the cache.
+        assertEquals(null, ds.idpManager.value)
+        val firstRound = IDPManager().nextMessages().map { it.cargo.contentToString() }
+        assertEquals(firstRound, asked.single { it.first == SendType.BUST_CACHE }.second.map { it.cargo.contentToString() })
+        assertEquals("Weekday", link.status.profile?.name)
+
+        ds.idpManager.value = profile("Weekend", 950)
+        assertEquals("Weekend", link.status.profile?.name)
+        assertEquals(950, link.status.profile?.segments?.first()?.basalMilliunits)
+    }
+
+    @Test
     fun aCodeGoesToThePumpTheFinderFound() {
         finderRunning()
         val link = link()
-        ds.pumpFinderPumps.value = listOf("tslim X2 ***000" to "00:00:00:00:00:01")
-        ds.pumpSetupStage.value = PumpSetupStage.PUMP_FINDER_SELECT_PUMP
+        found()
 
         link.pair("417256", long = false)
 
@@ -133,14 +179,26 @@ class ControlX2PumpLinkTest {
         link.pair("417256", long = false)
         assertTrue(sent.isEmpty())
 
-        ds.pumpFinderPumps.value = listOf("tslim X2 ***000" to "00:00:00:00:00:01")
-        ds.pumpSetupStage.value = PumpSetupStage.PUMP_FINDER_SELECT_PUMP
+        found()
         assertEquals(listOf(MessagePaths.TO_SERVER_SET_PAIRING_CODE to "417256"), sent)
     }
 
     @Test
+    fun withNoTslimFoundNothingIsSentAndItCouldNotConnect() {
+        finderRunning()
+        val link = link()
+        found(name = "Tandem Mobi ***000")
+
+        link.pair("417256", long = false)
+
+        assertTrue(sent.isEmpty())
+        assertEquals("", prefs.pumpFinderPumpMac().orEmpty())
+        assertEquals(Pairing.CouldNotConnect, link.pairing)
+    }
+
+    @Test
     fun aPumpAskingForACodeGetsItStraightAway() {
-        prefs.setPumpSetupComplete(true)
+        pairedButNotConnected()
         val link = link()
         ds.pumpSetupStage.value = PumpSetupStage.PUMPX2_WAITING_FOR_PAIRING_CODE
         link.pair("417256", long = false)
@@ -148,49 +206,219 @@ class ControlX2PumpLinkTest {
     }
 
     @Test
-    fun pairingAgainForgetsThePumpAndResumesAfterTheRestart() {
+    fun aConnectedPairedPumpIsNeverForgottenByTypingACode() {
         prefs.setPumpSetupComplete(true)
         prefs.setPumpFinderServiceEnabled(false)
+        prefs.setPumpFinderPumpMac("00:00:00:00:00:01")
+        ds.pumpConnected.value = true
         ds.pumpSetupStage.value = PumpSetupStage.PUMPX2_PUMP_CONNECTED
-        link().pair("a1b2c3d4e5f6g7h8", long = true)
+        val link = link()
+
+        link.pair("a1b2c3d4e5f6g7h8", long = true)
+
+        assertTrue(sent.isEmpty())
+        assertTrue(prefs.pumpSetupComplete())
+        assertEquals("00:00:00:00:00:01", prefs.pumpFinderPumpMac())
+        assertEquals(Pairing.Paired, link.pairing)
+    }
+
+    @Test
+    fun aCodeForAPumpThatDroppedWaitsAndNeverForgetsIt() {
+        pairedButNotConnected()
+        val link = link()
+
+        link.pair("417256", long = false)
+
+        assertTrue(sent.isEmpty())
+        assertTrue(prefs.pumpSetupComplete())
+        assertEquals(Pairing.Connecting, link.pairing)
+        waitOut()
+        assertEquals(Pairing.CouldNotConnect, link.pairing)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun afterCouldNotConnectANewCodeStartsOver() {
+        pairedButNotConnected()
+        val link = link()
+        link.pair("417256", long = false)
+        waitOut()
+
+        link.pair("123456", long = false)
 
         assertEquals(listOf(MessagePaths.TO_SERVER_APP_RELOAD to ""), sent)
         assertFalse(prefs.pumpSetupComplete())
         assertTrue(prefs.pumpFinderServiceEnabled())
-        assertEquals("a1b2c3d4e5f6g7h8", PumpState.getPairingCode(context))
-        assertEquals(PairingCodeType.LONG_16CHAR.label, prefs.pumpFinderPairingCodeType())
-
-        // The app restarts: a fresh DataStore, and the finder finds the pump.
-        sent.clear()
-        val fresh = DataStore()
-        val after = ControlX2PumpLink(context, fresh, owner, { p, b -> sent += p to String(b) }, { _, _ -> }, MutableLiveData(emptyList()))
-        assertEquals(Pairing.Connecting, after.pairing)
-        fresh.pumpFinderPumps.value = listOf("tslim X2 ***000" to "00:00:00:00:00:01")
-        fresh.pumpSetupStage.value = PumpSetupStage.PUMP_FINDER_SELECT_PUMP
-        assertEquals(listOf(MessagePaths.TO_SERVER_SET_PAIRING_CODE to "a1b2c3d4e5f6g7h8"), sent)
+        assertEquals("123456", PumpState.getPairingCode(context))
     }
 
     @Test
-    fun aRejectedCodeIsCodeDidNotWork() {
+    fun tryAgainStartsOverWithTheLastCode() {
+        pairedButNotConnected()
+        val link = link()
+        link.pair("417256", long = false)
+        waitOut()
+
+        link.tryAgain()
+
+        assertEquals(listOf(MessagePaths.TO_SERVER_APP_RELOAD to ""), sent)
+        assertEquals("417256", PumpState.getPairingCode(context))
+        assertEquals(Pairing.Connecting, link.pairing)
+    }
+
+    @Test
+    fun backPutsCouldNotConnectBehindHim() {
+        pairedButNotConnected()
+        val link = link()
+        link.pair("417256", long = false)
+        waitOut()
+
+        link.leave()
+        assertEquals(Pairing.Ready, link.pairing)
+
+        // A code typed after coming back waits for the pump again; nothing is forgotten.
+        link.pair("417256", long = false)
+        assertTrue(sent.isEmpty())
+        assertTrue(prefs.pumpSetupComplete())
+    }
+
+    @Test
+    fun anErrorControlX2WouldShowIsCouldNotConnect() {
         finderRunning()
         val link = link()
-        ds.pumpFinderPumps.value = listOf("tslim X2 ***000" to "00:00:00:00:00:01")
-        ds.pumpSetupStage.value = PumpSetupStage.PUMP_FINDER_SELECT_PUMP
+        ds.pumpSetupStage.value = PumpSetupStage.PUMP_FINDER_SEARCHING_FOR_PUMPS
+        link.pair("417256", long = false)
+
+        // A passing error, but seen often enough and for long enough that ControlX2's Pump Setup shows it.
+        val presentation = ErrorPresentation(
+            Severity.TRANSIENT, "made-up", "Made up", "", "", "", emptyList(),
+            occurrenceThreshold = 3, timeThresholdMs = 30_000,
+        )
+        val longAgo = Instant.now().minusSeconds(60)
+        ds.pumpCriticalError.value = PumpCriticalErrorState(presentation, longAgo, Instant.now(), 3, PumpSetupStage.PUMP_FINDER_SEARCHING_FOR_PUMPS)
+
+        assertEquals(Pairing.CouldNotConnect, link.pairing)
+    }
+
+    @Test
+    fun aRejectedCodeIsCodeDidNotWorkAndTheNextCodeStartsOver() {
+        finderRunning()
+        val link = link()
+        found()
         link.pair("417256", long = false)
         ds.pumpSetupStage.value = PumpSetupStage.PUMPX2_INVALID_PAIRING_CODE
         assertEquals(Pairing.CodeDidNotWork, link.pairing)
+
+        sent.clear()
+        link.pair("123456", long = false)
+        assertEquals(listOf(MessagePaths.TO_SERVER_APP_RELOAD to ""), sent)
+        assertEquals("123456", PumpState.getPairingCode(context))
     }
 
     @Test
     fun anAcceptedCodeFinishesSetUp() {
         finderRunning()
         val link = link()
-        ds.pumpFinderPumps.value = listOf("tslim X2 ***000" to "00:00:00:00:00:01")
-        ds.pumpSetupStage.value = PumpSetupStage.PUMP_FINDER_SELECT_PUMP
+        found()
         link.pair("417256", long = false)
         ds.pumpSetupStage.value = PumpSetupStage.PUMPX2_PUMP_CONNECTED
         assertEquals(Pairing.Paired, link.pairing)
         assertTrue(prefs.pumpSetupComplete())
+    }
+
+    @Test
+    fun theLinkOutlivesRotationWithItsAttemptAndAlertTimes() {
+        finderRunning()
+        val before = ControlX2PumpLink.of { link() }
+        ds.notificationBundle.value = NotificationBundle().add(AlertStatusResponse(AlertStatusResponse.AlertResponseType.LOW_INSULIN_ALERT.withBit()))
+        val seen = clock
+        found()
+        before.pair("417256", long = false)
+
+        // The activity is created again; the pump accepts the code while it is.
+        clock = clock.plusSeconds(600)
+        val after = ControlX2PumpLink.of { error("a second link") }
+        assertSame(before, after)
+        ds.pumpSetupStage.value = PumpSetupStage.PUMPX2_PUMP_CONNECTED
+
+        assertEquals(Pairing.Paired, after.pairing)
+        assertTrue(prefs.pumpSetupComplete())
+        assertEquals(seen, after.status.alerts.single().seen)
+    }
+
+    @Test
+    fun theProcessDiesBeforeTheCodeIsSent() {
+        finderRunning()
+        ds.pumpSetupStage.value = PumpSetupStage.PUMP_FINDER_SEARCHING_FOR_PUMPS
+        link().pair("417256", long = false)
+
+        val fresh = DataStore()
+        val after = link(fresh)
+        assertEquals(Pairing.Ready, after.pairing)
+        found(fresh)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun theProcessDiesAfterTheCodeIsSentAndThePumpAcceptsIt() {
+        finderRunning()
+        found()
+        link().pair("417256", long = false)
+        sent.clear()
+
+        val fresh = DataStore()
+        val after = link(fresh)
+        assertEquals(Pairing.Ready, after.pairing)
+        fresh.pumpSetupStage.value = PumpSetupStage.WAITING_PUMPX2_INIT
+        fresh.pumpSetupStage.value = PumpSetupStage.PUMPX2_PUMP_CONNECTED
+
+        assertTrue(prefs.pumpSetupComplete())
+        assertEquals(Pairing.Paired, after.pairing)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun theProcessDiesAfterThePumpAcceptedTheCode() {
+        finderRunning()
+        found()
+        link().pair("417256", long = false)
+        ds.pumpSetupStage.value = PumpSetupStage.PUMPX2_PUMP_CONNECTED
+        sent.clear()
+
+        val fresh = DataStore()
+        val after = link(fresh)
+        fresh.pumpConnected.value = true
+        fresh.pumpSetupStage.value = PumpSetupStage.PUMPX2_PUMP_CONNECTED
+        after.pair("123456", long = false)
+
+        assertTrue(prefs.pumpSetupComplete())
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun startingOverResumesAfterItsOwnRestartAndNeverOnALaterColdStart() {
+        finderRunning()
+        found()
+        link().pair("417256", long = false)
+        ds.pumpSetupStage.value = PumpSetupStage.PUMPX2_INVALID_PAIRING_CODE
+        sent.clear()
+        link().pair("a1b2c3d4e5f6g7h8", long = true)
+        assertEquals(listOf(MessagePaths.TO_SERVER_APP_RELOAD to ""), sent)
+        assertEquals(PairingCodeType.LONG_16CHAR.label, prefs.pumpFinderPairingCodeType())
+
+        // The restart starting over asked for: the finder finds the pump and the code goes.
+        sent.clear()
+        val restarted = DataStore()
+        assertEquals(Pairing.Connecting, link(restarted).pairing)
+        found(restarted)
+        assertEquals(listOf(MessagePaths.TO_SERVER_SET_PAIRING_CODE to "a1b2c3d4e5f6g7h8"), sent)
+
+        // Killed before the pump answered, then opened again later: the code is not sent by itself.
+        sent.clear()
+        val later = DataStore()
+        assertEquals(Pairing.Ready, link(later).pairing)
+        found(later)
+        assertTrue(sent.isEmpty())
     }
 
     @Test

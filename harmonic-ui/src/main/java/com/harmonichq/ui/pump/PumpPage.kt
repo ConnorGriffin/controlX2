@@ -35,6 +35,9 @@ import com.harmonichq.ui.components.TopBar
 import com.harmonichq.ui.theme.HarmonicColors
 import com.harmonichq.ui.theme.HarmonicIcons
 import com.harmonichq.ui.theme.HarmonicType
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import java.math.BigDecimal
 import java.time.Duration
@@ -62,10 +65,14 @@ fun PumpPage(
     onPair: () -> Unit,
     now: Instant = Instant.now(),
 ) {
-    LaunchedEffect(pump) {
-        while (true) {
-            pump.refresh()
-            delay(60_000)
+    // Each minute while the app is in front, as ControlX2's Dashboard reads; not in the background.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(pump, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                pump.refresh()
+                delay(60_000)
+            }
         }
     }
     val s = pump.status
@@ -107,7 +114,7 @@ fun PumpPage(
             )
             if (rows.isNotEmpty()) {
                 HarmonicCard {
-                    rows.forEachIndexed { i, (name, value) -> InfoRow(name, value, divider = i > 0) }
+                    rows.forEachIndexed { i, (name, value) -> InfoRow(name, value, live, divider = i > 0) }
                 }
             }
             s.profile?.let { Profile(it, live) }
@@ -213,15 +220,15 @@ private fun Meter(
     }
 }
 
-/** A row that opens nothing: its name and its value. */
+/** A row that opens nothing: its name and its value. Grey when not connected. */
 @Composable
-private fun InfoRow(name: String, value: String, divider: Boolean) {
+private fun InfoRow(name: String, value: String, live: Boolean, divider: Boolean) {
     if (divider) HorizontalDivider(Modifier.padding(horizontal = 16.dp), thickness = 1.dp, color = HarmonicColors.Rule)
     Row(
         Modifier.fillMaxWidth().height(50.dp).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(name, style = HarmonicType.Body, modifier = Modifier.weight(1f))
+        Text(name, style = if (live) HarmonicType.Body else HarmonicType.Body.copy(color = HarmonicColors.Meta), modifier = Modifier.weight(1f))
         Text(value, style = HarmonicType.Secondary)
     }
 }

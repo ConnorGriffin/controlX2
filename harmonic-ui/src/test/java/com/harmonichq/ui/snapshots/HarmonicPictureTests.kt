@@ -42,6 +42,7 @@ import com.harmonichq.ui.pump.Made
 import com.harmonichq.ui.pump.PairPumpPage
 import com.harmonichq.ui.pump.Pairing
 import com.harmonichq.ui.pump.PumpStatus
+import com.harmonichq.ui.settings.GlossaryPage
 import com.harmonichq.ui.settings.ServiceState
 import com.harmonichq.ui.settings.SettingsStatus
 import com.harmonichq.ui.shell.HarmonicApp
@@ -99,10 +100,12 @@ class HarmonicPictureTests {
     @Test fun pair_couldNotConnect() = pair(Pairing.CouldNotConnect)
     @Test fun pair_longCode() = pair(Pairing.Ready, "A1B2C3D4E5", long = true)
 
-    // Settings, as s1-settings.png draws it, when one stops, and as the app shows it today.
+    // Settings, as s1-settings.png draws it, when one stops, and as the app shows it today: Dexcom
+    // and Watch hidden until A2 and A6 wire them up.
     @Test fun settings_working() = settings(SettingsStatus(ServiceState.Working("3 min ago"), ServiceState.Working("Connected"), ServiceState.Working("Synced 2:05 PM")))
     @Test fun settings_stopped() = settings(SettingsStatus(ServiceState.Working("3 min ago"), ServiceState.Working("Connected"), ServiceState.Stopped("Not synced")))
     @Test fun settings_today() = settings(SettingsStatus(tandemSource = ServiceState.Working("Off")))
+    @Test fun settings_glossary() = page { GlossaryPage(onBack = {}) }
 
     // The shared parts, each on a 360 x 780 dark screen where it sits.
     @Test fun part_topBars() = part {
@@ -201,7 +204,7 @@ class HarmonicPictureTests {
     }
 
     private fun settings(status: SettingsStatus) {
-        rule.setContent { HarmonicApp(pump = FakePump(Made.connected), settings = status) { Text("ControlX2") } }
+        rule.setContent { HarmonicApp(pump = FakePump(Made.connected), settings = { status }) { Text("ControlX2") } }
         rule.onNodeWithContentDescription("Settings").performClick()
         save()
     }

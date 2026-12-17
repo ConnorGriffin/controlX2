@@ -14,41 +14,48 @@ import com.harmonichq.ui.theme.HarmonicColors
 
 /** What a connected service is doing, as Settings shows it on its row. */
 sealed interface ServiceState {
-    /** Harmonic has no part for it yet. Its row says so and opens nothing. */
-    data object NotBuilt : ServiceState
     /** Working, or off by choice: grey. */
     data class Working(val text: String) : ServiceState
     /** It stopped: amber. */
     data class Stopped(val text: String) : ServiceState
 }
 
-/** The state of each service Settings lists. */
+/** The state of each service Settings lists. A service left null is not wired up yet, and its row is hidden. */
 data class SettingsStatus(
-    val dexcom: ServiceState = ServiceState.NotBuilt,
-    val watch: ServiceState = ServiceState.NotBuilt,
-    val tandemSource: ServiceState = ServiceState.NotBuilt,
+    val dexcom: ServiceState? = null,
+    val watch: ServiceState? = null,
+    val tandemSource: ServiceState? = null,
 )
-
-private const val NotBuiltYet = "Not built yet"
 
 /**
  * Settings, opened from the gear over any tab. Dexcom, Watch and Tandem Source with their state,
- * amber when one stops; Glossary; Send a problem report. None of them has a screen yet, so they
- * open nothing. ControlX2 stays until each of its screens is replaced.
+ * amber when one stops; Glossary; Send a problem report. ControlX2 stays until each of its
+ * screens is replaced.
  */
 @Composable
-fun SettingsPage(status: SettingsStatus, onBack: () -> Unit, onControlX2: () -> Unit) {
+fun SettingsPage(
+    status: SettingsStatus,
+    onBack: () -> Unit,
+    onGlossary: () -> Unit,
+    onProblemReport: () -> Unit,
+    onControlX2: () -> Unit,
+) {
     Column(Modifier.fillMaxSize()) {
         BackTopBar("Settings", onBack)
         Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            HarmonicCard {
-                Service("Dexcom", status.dexcom)
-                Service("Watch", status.watch, divider = true)
-                Service("Tandem Source", status.tandemSource, divider = true)
+            val services = listOfNotNull(
+                status.dexcom?.let { "Dexcom" to it },
+                status.watch?.let { "Watch" to it },
+                status.tandemSource?.let { "Tandem Source" to it },
+            )
+            if (services.isNotEmpty()) {
+                HarmonicCard {
+                    services.forEachIndexed { i, (name, state) -> Service(name, state, divider = i > 0) }
+                }
             }
             HarmonicCard {
-                CardRow("Glossary", onClick = null, value = NotBuiltYet)
-                CardRow("Send a problem report", onClick = null, value = NotBuiltYet, divider = true)
+                CardRow("Glossary", onClick = onGlossary)
+                CardRow("Send a problem report", onClick = onProblemReport, divider = true)
             }
             HarmonicCard {
                 CardRow("ControlX2", onClick = onControlX2)
@@ -58,8 +65,7 @@ fun SettingsPage(status: SettingsStatus, onBack: () -> Unit, onControlX2: () -> 
 }
 
 @Composable
-private fun Service(name: String, state: ServiceState, divider: Boolean = false) = when (state) {
-    ServiceState.NotBuilt -> CardRow(name, onClick = null, value = NotBuiltYet, divider = divider)
+private fun Service(name: String, state: ServiceState, divider: Boolean) = when (state) {
     is ServiceState.Working -> CardRow(name, onClick = null, value = state.text, divider = divider)
     is ServiceState.Stopped -> CardRow(name, onClick = null, value = state.text, valueColor = HarmonicColors.Amber, divider = divider)
 }

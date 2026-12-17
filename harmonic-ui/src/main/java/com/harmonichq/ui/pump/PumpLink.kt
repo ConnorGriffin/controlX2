@@ -23,6 +23,9 @@ interface PumpLink {
     /** After [Pairing.CouldNotConnect]: tries the last code again. */
     fun tryAgain()
 
+    /** He left Pair pump: a Couldn't connect, Code didn't work or Paired is put behind him. */
+    fun leave()
+
     /** No pump: nothing reported, never paired. */
     object None : PumpLink {
         override val status = PumpStatus()
@@ -30,6 +33,7 @@ interface PumpLink {
         override fun refresh() {}
         override fun pair(code: String, long: Boolean) {}
         override fun tryAgain() {}
+        override fun leave() {}
     }
 }
 

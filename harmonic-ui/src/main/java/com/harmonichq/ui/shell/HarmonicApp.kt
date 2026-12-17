@@ -2,6 +2,7 @@ package com.harmonichq.ui.shell
 
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -34,6 +36,7 @@ import com.harmonichq.ui.pump.PairPumpPage
 import com.harmonichq.ui.pump.Pairing
 import com.harmonichq.ui.pump.PumpLink
 import com.harmonichq.ui.pump.PumpPage
+import com.harmonichq.ui.settings.GlossaryPage
 import com.harmonichq.ui.settings.SettingsPage
 import com.harmonichq.ui.settings.SettingsStatus
 import com.harmonichq.ui.theme.HarmonicColors
@@ -43,6 +46,7 @@ private const val SETTINGS = "settings"
 private const val CONTROLX2 = "controlx2"
 private const val BEFORE_YOU_PAIR = "before-you-pair"
 private const val PAIR_PUMP = "pair-pump"
+private const val GLOSSARY = "glossary"
 
 /**
  * Harmonic's phone app: five tabs with Now first, and Settings behind the gear.
@@ -53,7 +57,11 @@ private const val PAIR_PUMP = "pair-pump"
  *
  * [pump] feeds the Pump tab and pairing; the Pump tab's "!" badge follows it. Pump's
  * Connection opens Before you pair, then Pair pump, which returns to Pump once paired.
- * [openPairing] opens Pair pump directly, for a pairing that restarted the app part way.
+ * Leaving Pair pump, by Back or by pairing, tells [pump] so. [openPairing] opens Pair pump
+ * directly, for a pairing that restarted the app part way.
+ *
+ * Settings reads [settings] when it opens and each time the app comes back to it. Its Glossary
+ * opens the glossary; Send a problem report calls [onProblemReport].
  *
  * [controlX2] is ControlX2's own app, shown full screen from Settings until each of its
  * screens is replaced. [openControlX2] opens it directly, for ControlX2's launcher shortcuts.
@@ -64,7 +72,8 @@ fun HarmonicApp(
     openPairing: Boolean = false,
     badges: Map<Tab, Badge> = emptyMap(),
     pump: PumpLink = PumpLink.None,
-    settings: SettingsStatus = SettingsStatus(),
+    settings: () -> SettingsStatus = { SettingsStatus() },
+    onProblemReport: () -> Unit = {},
     navController: NavHostController = rememberNavController(),
     controlX2: @Composable () -> Unit,
 ) {
@@ -109,26 +118,41 @@ fun HarmonicApp(
                         }
                         composable(PAIR_PUMP) {
                             val pairing = pump.pairing
+                            val leave = { pump.leave(); navController.popBackStack() }
+                            BackHandler { leave() }
                             // Return to Pump when pairing succeeds while this page is open, not when it opens on an
                             // earlier success.
                             var was by remember { mutableStateOf(pairing) }
                             LaunchedEffect(pairing) {
-                                if (pairing == Pairing.Paired && was != Pairing.Paired) navController.popBackStack(Tab.Pump.name, inclusive = false)
+                                if (pairing == Pairing.Paired && was != Pairing.Paired) {
+                                    pump.leave()
+                                    navController.popBackStack(Tab.Pump.name, inclusive = false)
+                                }
                                 was = pairing
                             }
                             PairPumpPage(
                                 pairing = pairing,
-                                onBack = { navController.popBackStack() },
+                                onBack = { leave() },
                                 onCode = pump::pair,
                                 onTryAgain = pump::tryAgain,
                             )
                         }
                         composable(SETTINGS) {
+                            var status by remember { mutableStateOf(settings()) }
+                            LifecycleResumeEffect(Unit) {
+                                status = settings()
+                                onPauseOrDispose {}
+                            }
                             SettingsPage(
-                                status = settings,
+                                status = status,
                                 onBack = { navController.popBackStack() },
+                                onGlossary = { navController.navigate(GLOSSARY) },
+                                onProblemReport = onProblemReport,
                                 onControlX2 = { navController.navigate(CONTROLX2) },
                             )
+                        }
+                        composable(GLOSSARY) {
+                            GlossaryPage(onBack = { navController.popBackStack() })
                         }
                         composable(CONTROLX2) {
                             controlX2()

@@ -92,7 +92,8 @@ fun BeforeYouPairPage(onBack: () -> Unit, onNext: () -> Unit) {
  * Pair pump: the steps on the pump, then the code. Six boxes take the 6-digit code; the link
  * under them swaps to one wide field for the 16-character code, split in fours as he types.
  * The last character sends the code: "Connecting" takes the boxes' place until [pairing] moves on.
- * "Code didn't work" clears the boxes for another try. "Couldn't connect" offers Try again.
+ * "Code didn't work" clears the boxes for another try. "Couldn't connect" clears them too, for a
+ * new code of either kind, and offers Try again with the last one.
  */
 @Composable
 fun PairPumpPage(
@@ -104,7 +105,7 @@ fun PairPumpPage(
     var long by rememberSaveable { mutableStateOf(false) }
     var code by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(pairing) {
-        if (pairing == Pairing.CodeDidNotWork) code = ""
+        if (pairing == Pairing.CodeDidNotWork || pairing == Pairing.CouldNotConnect) code = ""
     }
     Column(Modifier.fillMaxSize()) {
         BackTopBar("Pair pump", onBack)
@@ -127,7 +128,6 @@ fun PairPumpPage(
             )
             when (pairing) {
                 Pairing.Connecting -> Connecting()
-                Pairing.CouldNotConnect -> HarmonicButton("Try again", onClick = onTryAgain, modifier = Modifier.fillMaxWidth())
                 else -> {
                     CodeField(code, long, onChange = {
                         code = it
@@ -141,6 +141,9 @@ fun PairPumpPage(
                             if (long) "6-digit code" else "16-character code",
                             style = HarmonicType.Secondary.copy(color = HarmonicColors.Primary, fontWeight = FontWeight.SemiBold),
                         )
+                    }
+                    if (pairing == Pairing.CouldNotConnect) {
+                        HarmonicButton("Try again", onClick = onTryAgain, modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 20.dp))
                     }
                 }
             }

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.harmonichq.ui.settings.ServiceState
 import com.harmonichq.ui.settings.SettingsStatus
@@ -28,9 +29,13 @@ class PumpScreensTest {
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
-    private fun open(pump: FakePump, settings: SettingsStatus = SettingsStatus()) = rule.setContent {
-        HarmonicApp(pump = pump, settings = settings) { Text("ControlX2 screens") }
+    private fun open(pump: FakePump, settings: () -> SettingsStatus = { SettingsStatus() }, onProblemReport: () -> Unit = {}) = rule.setContent {
+        HarmonicApp(pump = pump, settings = settings, onProblemReport = onProblemReport) { Text("ControlX2 screens") }
     }
+
+    /** The app goes to the background, and later comes back. */
+    private fun background() = rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+    private fun foreground() = rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
 
     private fun openPairPump(pump: FakePump) {
         open(pump)
@@ -154,12 +159,102 @@ class PumpScreensTest {
     }
 
     @Test
-    fun settingsRowsNotBuiltOpenNothingAndControlX2StillOpens() {
-        open(FakePump(), SettingsStatus(tandemSource = ServiceState.Stopped("Not synced")))
+    fun theMinuteReadStopsInTheBackground() {
+        val pump = FakePump(Made.connected)
+        open(pump)
+        rule.onNodeWithContentDescription("Pump").performClick()
+        rule.waitForIdle()
+        val opened = pump.refreshes
+        rule.mainClock.advanceTimeBy(60_000)
+        assertEquals(opened + 1, pump.refreshes)
+
+        background()
+        rule.mainClock.advanceTimeBy(180_000)
+        assertEquals(opened + 1, pump.refreshes)
+
+        foreground()
+        rule.waitForIdle()
+        assertEquals(opened + 2, pump.refreshes)
+    }
+
+    @Test
+    fun couldNotConnectTakesANewCodeOfEitherKind() {
+        val pump = FakePump(Made.notConnected)
+        openPairPump(pump)
+        rule.onNodeWithContentDescription("Code").performTextInput("417256")
+        pump.pairing = Pairing.CouldNotConnect
+        rule.onNodeWithText("Couldn't connect").assertExists()
+        rule.onNodeWithText("Try again").assertExists()
+        assertEquals("", typed())
+        rule.onNodeWithText("16-character code").performClick()
+        rule.onNodeWithContentDescription("Code").performTextInput("a1b2c3d4e5f6g7h8")
+        assertEquals(listOf("417256" to false, "a1b2c3d4e5f6g7h8" to true), pump.codes)
+    }
+
+    @Test
+    fun leavingPairPumpPutsCouldNotConnectBehindHim() {
+        val pump = FakePump(Made.notConnected)
+        openPairPump(pump)
+        pump.pairing = Pairing.CouldNotConnect
+        rule.onNodeWithContentDescription("Back").performClick()
+        assertEquals(1, pump.left)
+
+        rule.onNodeWithText("Next").performClick()
+        rule.onNodeWithText("Pair pump").assertExists()
+        rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+        assertEquals(2, pump.left)
+        rule.onNodeWithText("Before you pair").assertExists()
+    }
+
+    @Test
+    fun settingsShowsWhatIsWiredAndRereadsItOnReturn() {
+        var tandemSource = ServiceState.Working("Off")
+        open(FakePump(), settings = { SettingsStatus(tandemSource = tandemSource) })
         rule.onNodeWithContentDescription("Settings").performClick()
+        rule.onNodeWithText("Off").assertExists()
+        rule.onNodeWithText("Dexcom").assertDoesNotExist()
+        rule.onNodeWithText("Watch").assertDoesNotExist()
+        rule.onNodeWithText("Not built yet").assertDoesNotExist()
+
+        tandemSource = ServiceState.Working("On")
+        background()
+        foreground()
+        rule.onNodeWithText("On").assertExists()
+    }
+
+    @Test
+    fun aStoppedServiceShowsItsState() {
+        open(FakePump(), settings = { SettingsStatus(dexcom = ServiceState.Working("3 min ago"), tandemSource = ServiceState.Stopped("Not synced")) })
+        rule.onNodeWithContentDescription("Settings").performClick()
+        rule.onNodeWithText("Dexcom").assertHasNoClickAction()
         rule.onNodeWithText("Not synced").assertExists()
-        rule.onNodeWithText("Glossary").assertHasNoClickAction()
-        rule.onNodeWithText("Send a problem report").assertHasNoClickAction()
+    }
+
+    @Test
+    fun theGlossaryListsTheTermsWithTheirMeaning() {
+        open(FakePump())
+        rule.onNodeWithContentDescription("Settings").performClick()
+        rule.onNodeWithText("Glossary").performClick()
+        rule.onNodeWithText("Control-IQ").assertExists()
+        rule.onNodeWithText("Grams of carb covered by one unit of insulin.").assertExists()
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("Send a problem report").assertExists()
+    }
+
+    @Test
+    fun sendAProblemReportAsksTheAppForIt() {
+        var asked = 0
+        open(FakePump(), onProblemReport = { asked++ })
+        rule.onNodeWithContentDescription("Settings").performClick()
+        rule.onNodeWithText("Send a problem report").performClick()
+        assertEquals(1, asked)
+    }
+
+    @Test
+    fun controlX2StillOpensFromSettings() {
+        open(FakePump())
+        rule.onNodeWithContentDescription("Settings").performClick()
         rule.onNodeWithText("ControlX2").performClick()
         rule.onNodeWithText("ControlX2 screens").assertExists()
     }
