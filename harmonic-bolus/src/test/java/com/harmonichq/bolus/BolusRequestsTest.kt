@@ -21,6 +21,8 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -40,13 +42,18 @@ class BolusRequestsTest {
         val pump = FakePump(scope)
         /** Seconds the watch's clock runs ahead of the phone's (negative: behind). */
         var watchAhead = 0L
+        var owner = BolusOwner { scope.currentTime }
         var phone = start()
 
         fun phoneNow() = 1_800_000_000L + scope.currentTime / 1000
         /** The watch's `sentAt` for a request it sent [ago] seconds ago. */
         fun sentAt(ago: Long = 0) = phoneNow() + watchAhead - ago
-        fun restart() { phone = start() }
-        private fun start() = BolusRequests(dir, pump, ::phoneNow).also { pump.phone = it }
+        /** A new process: a new phone and a new owner record, over the same storage. */
+        fun restart() {
+            owner = BolusOwner { scope.currentTime }
+            phone = start()
+        }
+        private fun start() = BolusRequests(dir, pump, ::phoneNow, owner).also { pump.phone = it }
     }
 
     private fun rig(test: suspend TestScope.(Rig) -> Unit) = runTest { test(Rig(this)) }
@@ -147,7 +154,7 @@ class BolusRequestsTest {
 
         assertEquals(NOT_SENT, answer.outcome)
         assertTrue(r.pump.boluses.isEmpty())
-        // The permission the pump gave is handed back, as ControlX2's Bolus window does.
+        // The permission the pump gave is cancelled, so the pump does not hold it open.
         assertTrue(r.pump.received.any { it is CancelBolusRequest })
     }
 
@@ -207,7 +214,7 @@ class BolusRequestsTest {
     }
 
     @Test
-    fun aRestartAfterAskingAPumpThatNeverGotItChecksAsNotSent() = rig { r ->
+    fun aRestartAfterAskingAPumpThatNeverGotItStaysNoAnswer() = rig { r ->
         r.pump.losesBolus = true
         r.pump.quietTo += InitiateBolusRequest::class.java
         val request = launch { r.phone.bolus("b1", r.sentAt(), 45, 0) }
@@ -219,8 +226,12 @@ class BolusRequestsTest {
         r.restart()
 
         assertEquals(NO_ANSWER, r.phone.bolus("b1", r.sentAt(), 45, 0).outcome)
-        assertEquals(NOT_SENT, r.phone.check("c1", r.sentAt(), "b1").outcome)
-        assertEquals(SENT, r.phone.bolus("b2", r.sentAt(), 45, 0).outcome)
+        // The pump shows nothing of it, but a finished bolus can look the same for a moment.
+        assertEquals(NO_ANSWER, r.phone.check("c1", r.sentAt(), "b1").outcome)
+        assertEquals(NOT_SENT, r.phone.bolus("b2", r.sentAt(), 45, 0).outcome)
+        advanceTimeBy(10_000)
+        assertEquals(SENT, r.phone.bolus("b3", r.sentAt(), 45, 0).outcome)
+        assertEquals(NO_ANSWER, r.phone.check("c2", r.sentAt(), "b1").outcome)
     }
 
     @Test
@@ -313,8 +324,9 @@ class BolusRequestsTest {
         val request = async { r.phone.bolus("b1", r.sentAt(), 45, 30) }
         advanceTimeBy(1_000)
 
+        val before = r.pump.received.size
         assertEquals(Answer("c1", SENDING, carbs = 30), r.phone.check("c1", r.sentAt(), "b1"))
-        assertEquals(1, r.pump.received.size)
+        assertEquals(before, r.pump.received.size)
 
         assertEquals(SENT, request.await().outcome)
         val actions = r.pump.actions.size
@@ -395,10 +407,7 @@ class BolusRequestsTest {
         val request = async { r.phone.bolus("b1", r.sentAt(), 45, 0) }
         advanceTimeBy(1_000)
 
-        assertEquals(
-            Answer("x1", CANCELED, carbs = 0, deliveredMilliunits = 0),
-            r.phone.cancel("x1", r.sentAt(), "b1"),
-        )
+        assertEquals(Answer("x1", CANCELED, carbs = 0), r.phone.cancel("x1", r.sentAt(), "b1"))
         assertEquals(NOT_SENT, request.await().outcome)
         advanceUntilIdle()
         assertTrue(r.pump.boluses.isEmpty())
@@ -406,10 +415,7 @@ class BolusRequestsTest {
 
     @Test
     fun cancellingABolusThePhoneNeverGotMeansItNeverWill() = rig { r ->
-        assertEquals(
-            Answer("x1", CANCELED, carbs = 0, deliveredMilliunits = 0),
-            r.phone.cancel("x1", r.sentAt(), "b1"),
-        )
+        assertEquals(Answer("x1", CANCELED, carbs = 0), r.phone.cancel("x1", r.sentAt(), "b1"))
         assertEquals(NOT_SENT, r.phone.bolus("b1", r.sentAt(), 45, 0).outcome)
         assertTrue(r.pump.received.isEmpty())
     }
@@ -434,5 +440,163 @@ class BolusRequestsTest {
         r.pump.finish()
         assertEquals(SENT, r.phone.bolus("b3", r.sentAt(), 20, 0).outcome)
         assertEquals(listOf(4500L, 2000L), r.pump.boluses.map { it.totalVolume })
+    }
+
+    // --- The pump's last-bolus report can lag behind a stopped bolus ---
+
+    @Test
+    fun aFinishedBolusWhoseLastReportLagsIsNeverNotSent() = rig { r ->
+        r.pump.quietTo += InitiateBolusRequest::class.java
+        assertEquals(NO_ANSWER, r.phone.bolus("b1", r.sentAt(), 45, 0).outcome)
+        r.pump.lastCatchesUpAfterMs = 30_000
+        r.pump.finish()
+
+        assertEquals(NO_ANSWER, r.phone.check("c1", r.sentAt(), "b1").outcome)
+        advanceTimeBy(31_000)
+        assertEquals(
+            Answer("c2", SENT, carbs = 0, deliveredMilliunits = 4500),
+            r.phone.check("c2", r.sentAt(), "b1"),
+        )
+    }
+
+    @Test
+    fun cancelWaitsForALaggingLastReport() = rig { r ->
+        r.phone.bolus("b1", r.sentAt(), 45, 0)
+        r.pump.running!!.delivered = 1234
+        r.pump.lastCatchesUpAfterMs = 5_000
+
+        assertEquals(
+            Answer("x1", CANCELED, carbs = 0, deliveredMilliunits = 1234),
+            r.phone.cancel("x1", r.sentAt(), "b1"),
+        )
+    }
+
+    @Test
+    fun cancelNeverGuessesWhatWasDelivered() = rig { r ->
+        r.phone.bolus("b1", r.sentAt(), 45, 0)
+        r.pump.running!!.delivered = 1234
+        r.pump.lastCatchesUpAfterMs = 60_000
+
+        assertEquals(Answer("x1", CANCELED, carbs = 0), r.phone.cancel("x1", r.sentAt(), "b1"))
+    }
+
+    @Test
+    fun aCheckAfterAnUnansweredCancelNeverSaysNotSent() = rig { r ->
+        r.phone.bolus("b1", r.sentAt(), 45, 0)
+        r.pump.connected = false
+        assertEquals(CANCEL_NO_ANSWER, r.phone.cancel("x1", r.sentAt(), "b1").outcome)
+        r.pump.connected = true
+        r.pump.lastCatchesUpAfterMs = 30_000
+        r.pump.finish()
+
+        assertEquals(CANCEL_NO_ANSWER, r.phone.check("c1", r.sentAt(), "b1").outcome)
+        advanceTimeBy(31_000)
+        assertEquals(
+            Answer("c2", CANCELED, carbs = 0, deliveredMilliunits = 4500),
+            r.phone.check("c2", r.sentAt(), "b1"),
+        )
+    }
+
+    // --- An unanswered bolus does not block for ever ---
+
+    @Test
+    fun anUnansweredBolusStopsBlockingOnceThePumpIsIdleTwiceTenSecondsApart() = rig { r ->
+        r.pump.losesBolus = true
+        r.pump.quietTo += InitiateBolusRequest::class.java
+        assertEquals(NO_ANSWER, r.phone.bolus("b1", r.sentAt(), 45, 0).outcome)
+        r.pump.losesBolus = false
+        r.pump.quietTo.clear()
+
+        r.pump.outsideBolus(2000)
+        assertEquals(NOT_SENT, r.phone.bolus("b2", r.sentAt(), 45, 0).outcome)
+        r.pump.finish()
+        assertEquals(NOT_SENT, r.phone.bolus("b3", r.sentAt(), 45, 0).outcome)
+        advanceTimeBy(10_000)
+
+        assertEquals(SENT, r.phone.bolus("b4", r.sentAt(), 45, 0).outcome)
+        assertEquals(NO_ANSWER, r.phone.check("c1", r.sentAt(), "b1").outcome)
+    }
+
+    // --- One bolus in flight across Harmonic and ControlX2 ---
+
+    @Test
+    fun harmonicRefusesWhileControlX2OwnsABolus() = rig { r ->
+        assertTrue(r.owner.controlX2Acts(90_000))
+
+        assertEquals(NOT_SENT, r.phone.bolus("b1", r.sentAt(), 45, 0).outcome)
+        assertTrue(r.pump.received.isEmpty())
+        advanceTimeBy(90_001)
+        assertEquals(SENT, r.phone.bolus("b2", r.sentAt(), 45, 0).outcome)
+    }
+
+    @Test
+    fun controlX2IsRefusedWhileHarmonicOwnsABolus() = rig { r ->
+        r.pump.answerAfterMs = 1_000
+        val request = async { r.phone.bolus("b1", r.sentAt(), 45, 0) }
+        runCurrent()
+
+        assertEquals(BolusOwner.Who.HARMONIC, r.owner.who())
+        assertFalse(r.owner.controlX2Acts(90_000))
+        assertEquals(SENT, request.await().outcome)
+        assertFalse(r.owner.controlX2Acts(90_000))
+
+        r.pump.answerAfterMs = 0
+        r.pump.finish()
+        r.phone.check("c1", r.sentAt(), "b1")
+        assertEquals(BolusOwner.Who.NONE, r.owner.who())
+        assertTrue(r.owner.controlX2Acts(90_000))
+    }
+
+    @Test
+    fun harmonicRefusesWhileThePumpRunsABolusFromElsewhere() = rig { r ->
+        r.pump.outsideBolus(1000)
+
+        assertEquals(NOT_SENT, r.phone.bolus("b1", r.sentAt(), 45, 0).outcome)
+        assertTrue(r.pump.boluses.isEmpty())
+    }
+
+    // --- Storage ---
+
+    @Test
+    fun aBadBolusIdIsAnsweredAndNotStored() = rig { r ->
+        assertEquals(NOT_SENT, r.phone.check("c1", r.sentAt(), "bad\tid").outcome)
+        assertEquals(CANCEL_NO_ANSWER, r.phone.cancel("x1", r.sentAt(), "bad\nid").outcome)
+
+        r.restart()
+
+        assertEquals(SENT, r.phone.bolus("b1", r.sentAt(), 45, 0).outcome)
+    }
+
+    @Test
+    fun aFailedWriteStopsHarmonicBoluses() = rig { r ->
+        assertEquals(SENT, r.phone.bolus("b1", r.sentAt(), 45, 0).outcome)
+        r.pump.finish()
+        val file = File(r.dir, "requests.log")
+        file.setWritable(false)
+
+        assertEquals(NOT_SENT, r.phone.bolus("b2", r.sentAt(), 45, 0).outcome)
+        file.setWritable(true)
+        assertEquals(NOT_SENT, r.phone.bolus("b3", r.sentAt(), 45, 0).outcome)
+        assertEquals(NOT_LOGGED, r.phone.logCarbs("l1", r.sentAt(), 25).outcome)
+        assertFalse(r.phone.available)
+        assertEquals(1, r.pump.boluses.size)
+    }
+
+    @Test
+    fun oneProcessHasOneInstancePerFolder() = runTest {
+        val dir = tmp.newFolder()
+        assertSame(BolusRequests.open(dir, FakePump(this)), BolusRequests.open(dir, FakePump(this)))
+    }
+
+    @Test
+    fun theFolderIsSyncedWhenTheLogIsCreated() = runTest {
+        val dir = File(tmp.newFolder(), "harmonic-bolus")
+        val synced = mutableListOf<File>()
+        BolusRequests(dir, FakePump(this), owner = BolusOwner { 0 }, syncDir = { synced += it })
+
+        assertEquals(listOf(dir), synced)
+        assertTrue(File(dir, "requests.log").exists())
+        BolusRequests(dir, FakePump(this), owner = BolusOwner { 0 }, syncDir = { synced += it })
+        assertEquals(1, synced.size)
     }
 }

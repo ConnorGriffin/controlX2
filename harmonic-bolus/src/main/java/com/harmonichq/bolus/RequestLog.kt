@@ -2,7 +2,21 @@ package com.harmonichq.bolus
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.RandomAccessFile
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
+
+/** An id the log can hold: printable, no spaces, at most 64 characters. */
+internal val REQUEST_ID = Regex("[\\x21-\\x7E]{1,64}")
+
+/** The log could not be written; nothing more is written to it in this process. */
+internal class RequestLogBroken(cause: Throwable?) : IOException("the request log cannot be written", cause)
+
+/** Makes a new file's entry in [dir] survive a crash. */
+internal fun syncFolder(dir: File) {
+    FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
+}
 
 internal enum class Kind { BOLUS, CHECK, CANCEL, CARBS }
 
@@ -28,6 +42,10 @@ internal data class Record(
     val asked: Boolean = false,
     val delivered: Long? = null,
     val running: Boolean = false,
+    /** When the pump first read idle while this bolus was unresolved (phone clock, Unix seconds). */
+    val idleSince: Long? = null,
+    /** An unresolved bolus the pump has since read idle twice, 10 seconds apart: no longer in progress. */
+    val released: Boolean = false,
 )
 
 /**
@@ -35,15 +53,25 @@ internal data class Record(
  * reaches the disk (fsync) before it returns, so a record is never lost to a
  * restart once the code after it runs. A later line for an id replaces an
  * earlier one. A line cut short by a crash mid-write is dropped on load: its
- * write never returned, so nothing acted on it.
+ * write never returned, so nothing acted on it. After a failed write the log
+ * is [broken] and takes no more writes, rather than add to a broken line.
  */
-internal class RequestLog(dir: File) {
+internal class RequestLog(dir: File, syncDir: (File) -> Unit) {
     private val file = File(dir, "requests.log")
     private val records = LinkedHashMap<String, Record>()
 
+    @Volatile
+    var broken = false
+        private set
+
     init {
         dir.mkdirs()
-        if (file.exists()) load()
+        if (file.exists()) {
+            load()
+        } else {
+            file.createNewFile()
+            syncDir(dir)
+        }
     }
 
     @Synchronized
@@ -54,9 +82,19 @@ internal class RequestLog(dir: File) {
 
     @Synchronized
     fun write(record: Record): Record {
-        FileOutputStream(file, true).use {
-            it.write((encode(record) + "\n").toByteArray())
-            it.fd.sync()
+        require(REQUEST_ID.matches(record.id) && (record.target == null || REQUEST_ID.matches(record.target))) {
+            "a request record the log cannot hold: $record"
+        }
+        if (broken) throw RequestLogBroken(null)
+        val line = (encode(record) + "\n").toByteArray()
+        try {
+            FileOutputStream(file, true).use {
+                it.write(line)
+                it.fd.sync()
+            }
+        } catch (e: IOException) {
+            broken = true
+            throw RequestLogBroken(e)
         }
         records[record.id] = record
         return record
@@ -75,11 +113,12 @@ internal class RequestLog(dir: File) {
     private fun encode(r: Record) = listOf(
         VERSION, r.id, r.kind.name, r.sentAt, r.outcome.name, r.tenths, r.grams,
         r.target ?: "", r.pumpBolusId ?: "", r.asked, r.delivered ?: "", r.running,
+        r.idleSince ?: "", r.released,
     ).joinToString("\t")
 
     private fun decode(line: String): Record {
         val f = line.split("\t")
-        check(f.size == 12 && f[0] == VERSION) { "unreadable request record: $line" }
+        check(f.size == 14 && f[0] == VERSION) { "unreadable request record: $line" }
         return Record(
             id = f[1],
             kind = Kind.valueOf(f[2]),
@@ -92,10 +131,12 @@ internal class RequestLog(dir: File) {
             asked = f[9].toBoolean(),
             delivered = f[10].ifEmpty { null }?.toLong(),
             running = f[11].toBoolean(),
+            idleSince = f[12].ifEmpty { null }?.toLong(),
+            released = f[13].toBoolean(),
         )
     }
 
     private companion object {
-        const val VERSION = "1"
+        const val VERSION = "2"
     }
 }

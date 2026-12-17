@@ -61,10 +61,27 @@ class FakePump(private val scope: TestScope) : PumpLink {
     var last = Bolus(id = 199, requested = 1000, delivered = 1000)
     private var nextBolusId = 200
 
+    /** Milliseconds after a bolus stops before the pump's last-bolus report shows it. */
+    var lastCatchesUpAfterMs = 0L
+
     /** The running bolus finishes, all of it delivered. */
-    fun finish() {
-        last = running!!.also { it.delivered = it.requested }
+    fun finish() = stop(running!!.also { it.delivered = it.requested })
+
+    /** A bolus started on the pump itself, or by another app. */
+    fun outsideBolus(requested: Long) {
+        running = Bolus(nextBolusId++, requested, 0)
+    }
+
+    private fun stop(bolus: Bolus) {
         running = null
+        if (lastCatchesUpAfterMs == 0L) {
+            last = bolus
+        } else {
+            scope.launch {
+                delay(lastCatchesUpAfterMs)
+                last = bolus
+            }
+        }
     }
 
     override fun send(message: Message) = receive(message)
@@ -88,8 +105,7 @@ class FakePump(private val scope: TestScope) : PumpLink {
             is CancelBolusRequest -> {
                 val r = running
                 if (r != null && r.id == message.bolusId) {
-                    last = r
-                    running = null
+                    stop(r)
                     CancelBolusResponse(0, message.bolusId, 0)
                 } else {
                     CancelBolusResponse(1, message.bolusId, 2)

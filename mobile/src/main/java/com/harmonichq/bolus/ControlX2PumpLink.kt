@@ -16,25 +16,49 @@ import com.jwoglom.pumpx2.shared.Hex
  * through CommService's own handler, and a bolus through ControlX2's signed
  * bolus path, so ControlX2's connection check and its insulin-delivery setting
  * still stand in front of the pump. Only the phone confirmation is skipped.
+ *
+ * One per process, like the bolus layer: CommService attaches itself while it
+ * runs. Detached, the pump reads as not connected and nothing is sent.
  */
-class ControlX2PumpLink(
-    private val context: Context,
-    private val isConnected: () -> Boolean,
-    private val sendMessages: (ByteArray) -> Unit,
-    private val sendSignedBolus: (ByteArray) -> Unit,
-) : PumpLink {
-    override val connected get() = isConnected()
-    override val bolusAllowed get() = Prefs(context).insulinDeliveryActions()
+object ControlX2PumpLink : PumpLink {
+    private class Service(
+        val context: Context,
+        val isConnected: () -> Boolean,
+        val sendMessages: (ByteArray) -> Unit,
+        val sendSignedBolus: (ByteArray) -> Unit,
+    )
+
+    @Volatile
+    private var service: Service? = null
+
+    fun attach(
+        context: Context,
+        isConnected: () -> Boolean,
+        sendMessages: (ByteArray) -> Unit,
+        sendSignedBolus: (ByteArray) -> Unit,
+    ) {
+        service = Service(context, isConnected, sendMessages, sendSignedBolus)
+    }
+
+    fun detach() {
+        service = null
+    }
+
+    override val connected get() = service?.isConnected?.invoke() == true
+    override val bolusAllowed get() = service?.let { Prefs(it.context).insulinDeliveryActions() } == true
     override val apiVersion get() = PumpState.getPumpAPIVersion() ?: KnownApiVersion.API_V2_5.get()
 
-    override fun send(message: Message) = sendMessages(PumpMessageSerializer.toBulkBytes(listOf(message)))
+    override fun send(message: Message) {
+        service?.sendMessages?.invoke(PumpMessageSerializer.toBulkBytes(listOf(message)))
+    }
 
     override fun sendBolus(request: InitiateBolusRequest) {
+        val s = service ?: return
         // PumpCommHandler sends a bolus only when it is signed with this secret,
         // which ControlX2's confirmation writes the same way (BolusManager).
         val secret = Hex.encodeHexString(Bytes.getSecureRandom10Bytes())
-        context.getSharedPreferences("WearX2", Context.MODE_PRIVATE).edit()
+        s.context.getSharedPreferences("WearX2", Context.MODE_PRIVATE).edit()
             .putString("initiateBolusSecret", secret).commit()
-        sendSignedBolus(InitiateConfirmedBolusSerializer.toBytes(secret, request))
+        s.sendSignedBolus(InitiateConfirmedBolusSerializer.toBytes(secret, request))
     }
 }

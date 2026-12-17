@@ -5,8 +5,8 @@
 ## What can happen to a bolus
 
 - A bolus goes to the pump at most once per request id, in tenths of a unit exactly as asked.
-- `sent` only when the pump said it accepted the bolus. `notSent` only when the pump certainly did not get it. Anything else is `noAnswer`.
-- One bolus at a time. A new bolus is refused while one is sending, running, unanswered, canceling or cancel-unanswered.
+- `sent` only when the pump said it accepted the bolus, or later shows its number running or as its last bolus. `notSent` only for a request that stopped before the bolus message could leave. Anything else is `noAnswer`, and it never becomes `notSent`.
+- One bolus at a time, on the whole pump. A new Harmonic bolus is refused while another is sending, running, unanswered, canceling or cancel-unanswered, while ControlX2 has a bolus of its own in flight, and while the pump reports any bolus running.
 - A check reads the pump and never sends anything.
 
 ## Decisions
@@ -14,27 +14,33 @@
 1. **Sixty seconds on two clocks.** A request's age is the phone's clock minus its `sentAt`. It is late when its age is over 60 seconds, or when `sentAt` is more than 10 seconds ahead of the phone's clock. A late bolus answers `notSent`, late carbs `notLogged`, a late cancel `cancelNoAnswer`.
    - Why 10 seconds ahead: the watch gives up after 70 seconds (rule 8). If its clock runs ahead of the phone's by up to 10 seconds, a request the phone still takes is at most 70 seconds old, so the phone never starts a bolus the watch has already shown as No answer.
    - A watch clock ahead by more than 10 seconds makes fresh requests refused, which shows at once as Not sent. A watch clock behind the phone's only shortens the 60 seconds. Garmin Connect sets the watch's clock from the phone, so in practice they agree within a second or two.
-   - The phone judges the age twice: when the request arrives, and again just before the message that delivers insulin. A bolus that turns late while the pump grants permission is not sent, and the permission is handed back.
-2. **Storage.** One append-only file, `files/harmonic-bolus/requests.log`, one line per write, flushed to disk before the next step runs. Every id is kept for good. A line cut off by a crash is dropped when the file is read again; its write never finished, so nothing acted on it. If the file cannot be read, Harmonic boluses stay off.
+   - The phone judges the age twice: when the request arrives, and again just before the message that delivers insulin. A bolus that turns late while the pump grants permission is not sent, and the phone cancels that permission (decision 6).
+2. **Storage.** One append-only file, `files/harmonic-bolus/requests.log`, one line per write, flushed to disk before the next step runs. Every id is kept for good. A line cut off by a crash is dropped when the file is read again; its write never finished, so nothing acted on it.
+   - When the file is created, its folder is flushed to disk too, so the file itself survives a crash.
+   - Every field is checked before a line is written, and each line goes out in one write. An id the log cannot hold is never written.
+   - If the file cannot be read, Harmonic boluses stay off.
+   - If a write fails, the log takes no more writes in this process, rather than add a line after a broken one. Harmonic boluses stop: a bolus answers `notSent`, or `noAnswer` if its bolus message may have gone; carbs answer `notLogged`; a check `noAnswer`; a cancel `cancelNoAnswer`. `available` reads false, so a screen can say so. A restart reads the file again.
 3. **The steps of a bolus, and a restart at each.**
    1. The request is stored as `sending` before the pump is asked anything.
-   2. The pump grants permission and gives the bolus a number. With carbs, the carbs entry is sent first, as ControlX2's Bolus window does.
-   3. The phone stores the pump's number and marks that the bolus message may now reach the pump, then sends it.
-   4. The pump's answer is stored: `sent`, or `notSent` if it refused.
+   2. The phone reads the pump's current and last bolus. It goes no further if the pump does not answer, is running any bolus, or an earlier Harmonic bolus is still unresolved (decision 12).
+   3. The pump grants permission and gives the bolus a number. With carbs, the carbs entry is sent first, as ControlX2's Bolus window does.
+   4. The phone stores the pump's number and marks that the bolus message may now reach the pump, then sends it.
+   5. The pump's answer is stored: `sent`, or `notSent` if it refused.
 
-   A restart before step 3 leaves the bolus `notSent`: the message that delivers insulin was never sent. A restart after step 3 leaves it `noAnswer` until a check finds out. A restart after step 4 keeps the answer.
+   A restart before step 4 leaves the bolus `notSent`: the message that delivers insulin was never sent. A restart after step 4 leaves it `noAnswer` until a check finds out. A restart after step 5 keeps the answer.
 4. **Waiting for the pump.** Each message waits up to 10 seconds for its answer. A dropped connection ends the wait within a fifth of a second. Either way the answer is `noAnswer` once the bolus message may have gone, and `notSent` before.
-5. **Check.** It reads the pump's current bolus and its last finished bolus.
-   - A `noAnswer` bolus becomes `sent` if the pump is running it or finished it.
-   - It becomes `notSent` if it is not running and the pump's last bolus has a lower number. The pump numbers boluses in order, so a bolus that had run would be the last one.
-   - Otherwise it stays `noAnswer`.
-   - A `sent` bolus reports `running`, and when it has finished, what was delivered. If the pump cannot be read, a sent bolus counts as still running, so Cancel stays offered and a new bolus waits.
+5. **Check.** It reads the pump's current bolus and its last finished bolus. Every read, whoever makes it, moves every unresolved Harmonic bolus on the same way.
+   - A `noAnswer` bolus becomes `sent` only when the pump shows its number running, or as its last bolus.
+   - A `cancelNoAnswer` bolus becomes `canceled` only when the pump shows its number as its last bolus, with what that report says was delivered.
+   - Otherwise it stays as it was. It never becomes `notSent`. The pump's last-bolus report can lag a bolus that has just finished, so a bolus that is not running and not yet the last one may still have delivered insulin. (The first version inferred `notSent` from a lower last-bolus number; review found that lag could make a delivered bolus read as never sent.)
+   - A `sent` bolus reports `running` while the pump runs it, and what was delivered once the last-bolus report shows it. If the pump cannot be read, nothing changes.
 6. **Cancel.**
-   - A bolus the pump was never asked for is stopped on the phone and answers `canceled`, delivered 0.
-   - Otherwise the phone asks the pump to cancel it, then reads the pump. `canceled` needs the pump to show the bolus stopped. Delivered is what the pump's last-bolus report says, in thousandths of a unit, exactly as the pump reports it.
-   - If the pump has not reported it, delivered is left empty rather than guessed. The one exception is 0 for a bolus the pump shows never ran.
-   - With no answer, or the bolus still running, the answer is `cancelNoAnswer`, and a cancel can be tried again.
+   - A bolus the pump was never asked for is stopped on the phone and answers `canceled`, with delivered empty: only the pump reports a number.
+   - Otherwise the phone asks the pump to cancel it, then reads the pump. Delivered is reported only from the pump's last-bolus report for this bolus's number, in thousandths of a unit, exactly as the pump reports it. It is never 0, or any other number, by inference.
+   - If the pump shows the bolus not running but its last-bolus report has not caught up, the phone reads again every second for up to 10 seconds.
+   - Then: the last-bolus report shows it, `canceled` with that number; the pump shows it not running, `canceled` with delivered empty; no answer, or the bolus still running, `cancelNoAnswer`, and a cancel can be tried again.
    - A bolus the pump finished before the cancel answers `canceled` with everything delivered.
+   - A permission the bolus will not use (carbs refused, or the bolus late or stopped before its message) is cancelled with the pump's cancel message. This is Harmonic's own choice: ControlX2's Bolus window never hands back an unused permission. (The first version of this record said it followed ControlX2 here; it does not.)
 7. **A check or cancel naming a bolus the phone never got** records that bolus as `notSent`. If the bolus arrives later, it is not sent.
 8. **The message the pump gets.**
    - Total = tenths × 100 milliunits.
@@ -47,6 +53,14 @@
    - ControlX2's phone confirmation is skipped for these requests, as decided. It stays for ControlX2's own screens.
 10. **Ids** are any printable characters without spaces, up to 64. A request with another id is answered (`notSent`, `noAnswer`, `cancelNoAnswer` or `notLogged`) and not stored.
 11. **Logged carbs** are stored in the same file, timed at their `sentAt`, for the engine's carb log to read.
+12. **An unresolved bolus stops holding the pump once the pump is idle.** A `noAnswer` or `cancelNoAnswer` bolus counts as in progress until the pump reports no bolus running on two reads at least 10 seconds apart. A read showing any bolus running starts the count again. After that it is no longer the phone's current bolus, and a new one may be sent. Its stored outcome stays as it was, and a later read can still move it to `sent` or `canceled` if the pump shows its number. Without this, one unanswered bolus would block every Harmonic bolus for good.
+13. **One bolus in flight between Harmonic and ControlX2.** Pump replies carry no request id, so the two must never wait on bolus replies at once. One record per process (`BolusOwner.process`) says who owns the bolus in flight: nobody, ControlX2 or Harmonic.
+    - Harmonic owns it from the moment a bolus is accepted for sending until none of its boluses is in progress. While ControlX2 owns it, a Harmonic bolus answers `notSent` before the pump is asked anything.
+    - ControlX2 owns it for each of its own bolus steps: a bolus request from its phone or watch screens, a confirmed bolus, and a pump message carrying a bolus permission, carbs entry or bolus. Each step holds it for ControlX2's confirmation time (60 seconds, or its watch auto-approve time plus 30 seconds) plus 30 seconds. While Harmonic owns it, those steps are dropped before CommService handles them.
+    - While Harmonic owns it, ControlX2's screens and confirm dialog ignore bolus replies (permission, carbs entry, bolus, cancel and current-bolus status), and its bolus notification receiver gets none.
+    - The pump's own "a bolus is running" covers boluses started anywhere else, on the pump or by another app (decision 3, step 2).
+    - ControlX2 files changed for this: `CommService.kt` (one gate before its message switch, one guard in each of its two bolus broadcasts) and `MainActivity.kt` (one guard before its reply switch). `PumpCommHandler` still records the permission's bolus number in `PumpStateSupplier.inProgressBolusId` for Harmonic's boluses too. Nothing in ControlX2 reads that value, so it is left unchanged.
+14. **One instance per process.** `BolusRequests.open` returns the same instance for a folder for the life of the process, and the pump link is one object that CommService attaches while it runs. A recreated service reuses both, so there are never two instances, each with its own idea of what is in flight, over one file. If the log cannot be read, `open` fails the same way until the process restarts.
 
 ## Open, for A6
 

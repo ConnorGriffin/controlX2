@@ -46,15 +46,20 @@ import java.io.File
  *
  * [dir] holds the request log; [now] is the phone's clock, in Unix seconds.
  */
-class BolusRequests(
+class BolusRequests internal constructor(
     dir: File,
     private val pump: PumpLink,
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
+    private val owner: BolusOwner = BolusOwner.process,
+    syncDir: (File) -> Unit = {},
 ) {
-    private val log = RequestLog(dir)
+    private val log = RequestLog(dir, syncDir)
     private val exchange = PumpExchange(pump)
     /** Held for every decision and every write, never while waiting on the pump. */
     private val state = Mutex()
+
+    /** False once the request log could not be written: Harmonic boluses are off until a restart. */
+    val available get() = !log.broken
 
     init {
         // A restart mid-request: what was asked of the pump is unknown, what was not is not sent.
@@ -69,112 +74,130 @@ class BolusRequests(
                 log.write(r.copy(outcome = settled))
             }
         }
+        if (log.all().any { it.inProgress() }) owner.harmonicTakes()
     }
 
     /** Sends a bolus of [tenths] tenths of a unit, with [carbs] grams, once. */
     suspend fun bolus(id: String, sentAt: Long, tenths: Int, carbs: Int): Answer {
-        if (!ID.matches(id)) return Answer(id, NOT_SENT)
-        state.withLock { log[id]?.let { return answer(it) } }
-        refreshRunning()
-        val record = state.withLock {
-            log[id]?.let { return answer(it) }
-            val refusal = when {
-                tenths <= 0 || carbs < 0 -> "nothing to send"
-                late(sentAt) -> "late"
-                !pump.connected -> "pump not connected"
-                !pump.bolusAllowed -> "insulin delivery actions are off"
-                log.all().any { it.kind == Kind.BOLUS && it.inProgress() } -> "another bolus is in progress"
-                else -> null
+        if (!REQUEST_ID.matches(id)) return Answer(id, NOT_SENT)
+        return guarded({ Answer(id, if (log[id]?.asked == true) NO_ANSWER else NOT_SENT) }) {
+            val record = state.withLock {
+                log[id]?.let { return answer(it) }
+                val refusal = when {
+                    log.broken -> "the request log cannot be written"
+                    tenths <= 0 || carbs < 0 -> "nothing to send"
+                    late(sentAt) -> "late"
+                    !pump.connected -> "pump not connected"
+                    !pump.bolusAllowed -> "insulin delivery actions are off"
+                    log.all().any { it.outcome == SENDING || it.outcome == CANCELING } -> "another bolus is being sent or cancelled"
+                    !owner.harmonicTakes() -> "ControlX2 has a bolus in flight"
+                    else -> null
+                }
+                refusal?.let { Timber.i("BolusRequests: $id not sent: $it") }
+                log.write(Record(id, Kind.BOLUS, sentAt, if (refusal == null) SENDING else NOT_SENT, tenths, carbs))
             }
-            refusal?.let { Timber.i("BolusRequests: $id not sent: $it") }
-            log.write(Record(id, Kind.BOLUS, sentAt, if (refusal == null) SENDING else NOT_SENT, tenths, carbs))
+            if (record.outcome == SENDING) deliver(record)
+            state.withLock {
+                releaseOwner()
+                answer(log[id]!!)
+            }
         }
-        if (record.outcome == SENDING) deliver(record)
-        return state.withLock { answer(log[id]!!) }
     }
 
     /** Reads the pump for the bolus [bolusId] names. It never sends a bolus. */
     suspend fun check(id: String, sentAt: Long, bolusId: String): Answer {
-        if (!ID.matches(id)) return Answer(id, NO_ANSWER)
-        val target = state.withLock {
-            log[id]?.let { return answer(it) }
-            val bolus = bolusFor(bolusId, sentAt)
-            if (bolus == null || bolus.outcome !in setOf(SENT, NO_ANSWER, CANCEL_NO_ANSWER)) {
-                return answer(log.write(report(id, Kind.CHECK, sentAt, bolusId, bolus)))
+        if (!REQUEST_ID.matches(id)) return Answer(id, NO_ANSWER)
+        // No bolus is ever sent under an id the log cannot hold.
+        if (!REQUEST_ID.matches(bolusId)) return Answer(id, NOT_SENT)
+        return guarded({ Answer(id, NO_ANSWER) }) {
+            val target = state.withLock {
+                log[id]?.let { return answer(it) }
+                val bolus = bolusFor(bolusId, sentAt)
+                if (bolus == null || bolus.outcome !in setOf(SENT, NO_ANSWER, CANCEL_NO_ANSWER)) {
+                    return answer(log.write(report(id, Kind.CHECK, sentAt, bolusId, bolus)))
+                }
+                log.write(report(id, Kind.CHECK, sentAt, bolusId, bolus))
+                bolus
             }
-            log.write(report(id, Kind.CHECK, sentAt, bolusId, bolus))
-            bolus
-        }
-        val seen = exchange.session { read(target.pumpBolusId!!) }
-        return state.withLock {
-            val bolus = settle(log[target.id]!!, target.outcome, seen)
-            answer(log.write(report(id, Kind.CHECK, sentAt, bolusId, bolus)))
+            val seen = exchange.session { read() }
+            state.withLock {
+                settleAll(seen)
+                releaseOwner()
+                answer(log.write(report(id, Kind.CHECK, sentAt, bolusId, log[target.id]!!)))
+            }
         }
     }
 
     /** Stops the bolus [bolusId] names and reports what the pump delivered. */
     suspend fun cancel(id: String, sentAt: Long, bolusId: String): Answer {
-        if (!ID.matches(id)) return Answer(id, CANCEL_NO_ANSWER)
-        val target = state.withLock {
-            log[id]?.let { return answer(it) }
-            if (late(sentAt)) {
-                Timber.i("BolusRequests: cancel $id late")
-                return answer(log.write(Record(id, Kind.CANCEL, sentAt, CANCEL_NO_ANSWER, target = bolusId)))
-            }
-            val bolus = bolusFor(bolusId, sentAt)
-            when {
-                // Nothing was asked of the pump, so nothing was delivered.
-                bolus == null || bolus.outcome == NOT_SENT -> return answer(
-                    log.write(Record(id, Kind.CANCEL, sentAt, CANCELED, grams = bolus?.grams ?: 0, target = bolusId, delivered = 0)),
-                )
-                bolus.outcome == CANCELED ->
-                    return answer(log.write(report(id, Kind.CANCEL, sentAt, bolusId, bolus)))
-                bolus.outcome == SENDING && !bolus.asked -> {
-                    // Still before the bolus message: the sender sees this and never sends it.
-                    val stopped = log.write(bolus.copy(outcome = NOT_SENT))
-                    return answer(log.write(report(id, Kind.CANCEL, sentAt, bolusId, stopped).copy(outcome = CANCELED, delivered = 0)))
+        if (!REQUEST_ID.matches(id) || !REQUEST_ID.matches(bolusId)) return Answer(id, CANCEL_NO_ANSWER)
+        return guarded({ Answer(id, CANCEL_NO_ANSWER) }) {
+            val target = state.withLock {
+                log[id]?.let { return answer(it) }
+                if (late(sentAt)) {
+                    Timber.i("BolusRequests: cancel $id late")
+                    return answer(log.write(Record(id, Kind.CANCEL, sentAt, CANCEL_NO_ANSWER, target = bolusId)))
                 }
+                val bolus = bolusFor(bolusId, sentAt)
+                when {
+                    // Nothing was asked of the pump. Nothing was delivered, but only the pump reports a number.
+                    bolus == null || bolus.outcome == NOT_SENT -> return answer(
+                        log.write(Record(id, Kind.CANCEL, sentAt, CANCELED, grams = bolus?.grams ?: 0, target = bolusId)),
+                    )
+                    bolus.outcome == CANCELED ->
+                        return answer(log.write(report(id, Kind.CANCEL, sentAt, bolusId, bolus)))
+                    bolus.outcome == SENDING && !bolus.asked -> {
+                        // Still before the bolus message: the sender sees this and never sends it.
+                        val stopped = log.write(bolus.copy(outcome = NOT_SENT))
+                        releaseOwner()
+                        return answer(log.write(report(id, Kind.CANCEL, sentAt, bolusId, stopped).copy(outcome = CANCELED)))
+                    }
+                }
+                val canceling = log.write(bolus!!.copy(outcome = CANCELING))
+                log.write(report(id, Kind.CANCEL, sentAt, bolusId, canceling))
+                canceling
             }
-            val canceling = log.write(bolus!!.copy(outcome = CANCELING))
-            log.write(report(id, Kind.CANCEL, sentAt, bolusId, canceling))
-            canceling
-        }
-        val x = target.pumpBolusId!!
-        val (reply, seen) = exchange.session {
-            val reply = ask(CancelBolusRequest(x), CancelBolusResponse::class.java) { it.bolusId == x }
-            var seen = read(x)
-            // The pump can report a stopped bolus a moment after it says it stopped it.
-            repeat(3) {
-                if (reply?.wasCancelled() != true || seen.current == null || seen.runs(x) || seen.stopped(x)) return@repeat
-                delay(500)
-                seen = read(x)
+            val x = target.pumpBolusId!!
+            val (reply, seen) = exchange.session {
+                val reply = ask(CancelBolusRequest(x), CancelBolusResponse::class.java) { it.bolusId == x }
+                var seen = read()
+                // The pump's last-bolus report can lag a stopped bolus: wait for it rather than guess.
+                var waited = 0L
+                while (seen.current != null && !seen.runs(x) && !seen.stopped(x) && waited < LAST_CATCHES_UP_MS) {
+                    delay(REREAD_MS)
+                    waited += REREAD_MS
+                    seen = read()
+                }
+                reply to seen
             }
-            reply to seen
-        }
-        return state.withLock {
-            val (outcome, delivered) = when {
-                seen.stopped(x) -> CANCELED to seen.last!!.deliveredVolume
-                seen.current == null || seen.runs(x) -> CANCEL_NO_ANSWER to null
-                seen.never(x) -> CANCELED to 0L
-                reply?.wasCancelled() == true -> CANCELED to null
-                else -> CANCEL_NO_ANSWER to null
+            state.withLock {
+                val (outcome, delivered) = when {
+                    seen.stopped(x) -> CANCELED to seen.last!!.deliveredVolume
+                    seen.current == null || seen.runs(x) -> CANCEL_NO_ANSWER to null
+                    // The pump shows it stopped but has not said how much went in.
+                    else -> CANCELED to null
+                }
+                Timber.i("BolusRequests: cancel $id of ${target.id}: $outcome, delivered $delivered, pump said $reply")
+                var bolus = log[target.id]!!
+                if (bolus.outcome == CANCELING) {
+                    bolus = log.write(bolus.copy(outcome = outcome, delivered = delivered, running = outcome == CANCEL_NO_ANSWER))
+                }
+                settleAll(seen)
+                releaseOwner()
+                answer(log.write(report(id, Kind.CANCEL, sentAt, bolusId, bolus).copy(outcome = outcome, delivered = delivered)))
             }
-            Timber.i("BolusRequests: cancel $id of ${target.id}: $outcome, delivered $delivered, pump said $reply")
-            var bolus = log[target.id]!!
-            if (bolus.outcome == CANCELING) {
-                bolus = log.write(bolus.copy(outcome = outcome, delivered = delivered, running = outcome == CANCEL_NO_ANSWER))
-            }
-            answer(log.write(report(id, Kind.CANCEL, sentAt, bolusId, bolus).copy(outcome = outcome, delivered = delivered)))
         }
     }
 
     /** Logs [grams] of carbs eaten without a bolus, at [sentAt]. */
     suspend fun logCarbs(id: String, sentAt: Long, grams: Int): Answer {
-        if (!ID.matches(id)) return Answer(id, NOT_LOGGED)
-        return state.withLock {
-            log[id]?.let { return answer(it) }
-            val outcome = if (grams <= 0 || late(sentAt)) NOT_LOGGED else LOGGED
-            answer(log.write(Record(id, Kind.CARBS, sentAt, outcome, grams = grams)))
+        if (!REQUEST_ID.matches(id)) return Answer(id, NOT_LOGGED)
+        return guarded({ Answer(id, NOT_LOGGED) }) {
+            state.withLock {
+                log[id]?.let { return answer(it) }
+                val outcome = if (grams <= 0 || late(sentAt)) NOT_LOGGED else LOGGED
+                answer(log.write(Record(id, Kind.CARBS, sentAt, outcome, grams = grams)))
+            }
         }
     }
 
@@ -186,7 +209,32 @@ class BolusRequests(
     /** Every message the pump sends, from any asker; the ones this layer waits for are taken. */
     fun onPumpMessage(message: Message) = exchange.receive(message)
 
+    /** Runs [block]; if the request log cannot be written, answers [fail] and takes no more boluses. */
+    private inline fun guarded(fail: () -> Answer, block: () -> Answer): Answer = try {
+        block()
+    } catch (e: RequestLogBroken) {
+        Timber.e(e, "BolusRequests: the request log cannot be written; Harmonic boluses are off")
+        releaseOwner()
+        fail()
+    }
+
     private suspend fun deliver(record: Record) = exchange.session {
+        // One bolus at a time on the pump, whoever started it.
+        val seen = read()
+        val busy = state.withLock {
+            settleAll(seen)
+            when {
+                log[record.id]!!.outcome != SENDING -> "stopped"
+                seen.current == null -> "the pump did not say whether a bolus is running"
+                seen.running -> "the pump is running a bolus"
+                log.all().any { it.id != record.id && it.inProgress() } -> "an earlier bolus is unresolved"
+                else -> null
+            }
+        }
+        if (busy != null) {
+            Timber.i("BolusRequests: ${record.id} not sent: $busy")
+            return@session finish(record.id, NOT_SENT)
+        }
         val permission = ask(BolusPermissionRequest(), BolusPermissionResponse::class.java)
         if (permission == null || !permission.isPermissionGranted) {
             Timber.i("BolusRequests: ${record.id} not sent: no permission ($permission)")
@@ -232,7 +280,7 @@ class BolusRequests(
         return ask(entry, RemoteCarbEntryResponse::class.java)?.status == 0
     }
 
-    /** Hands back a permission the bolus will not use, the way ControlX2's Bolus window does. */
+    /** Cancels a permission the bolus will not use, so the pump does not hold it open. */
     private suspend fun PumpExchange.Session.giveBack(x: Int, id: String) {
         ask(CancelBolusRequest(x), CancelBolusResponse::class.java) { it.bolusId == x }
         finish(id, NOT_SENT)
@@ -244,53 +292,61 @@ class BolusRequests(
         if (r.outcome == SENDING) log.write(r.copy(outcome = outcome, running = outcome == SENT))
     }
 
-    /** Before a new bolus: has the last sent one finished? */
-    private suspend fun refreshRunning() {
-        val runner = state.withLock { log.all().lastOrNull { it.kind == Kind.BOLUS && it.outcome == SENT && it.running } } ?: return
-        val seen = exchange.session { read(runner.pumpBolusId!!) }
-        state.withLock { settle(log[runner.id]!!, SENT, seen) }
-    }
-
-    /** What the pump says about its current and last bolus. */
+    /** What the pump says about its current and last bolus; null where it did not answer. */
     private class Seen(val current: CurrentBolusStatusResponse?, val last: LastBolusStatusAbstractResponse?) {
-        fun runs(x: Int) = current != null && current.bolusId == x &&
-            current.status != CurrentBolusStatus.ALREADY_DELIVERED_OR_INVALID
+        /** The pump is delivering some bolus, or about to. */
+        val running get() = current != null && current.status != CurrentBolusStatus.ALREADY_DELIVERED_OR_INVALID
+        fun runs(x: Int) = running && current!!.bolusId == x
         /** The pump's last finished bolus is this one. */
         fun stopped(x: Int) = last != null && last.bolusId == x
-        /**
-         * The pump never delivered it: it is not running, and the pump's last
-         * bolus is older. The pump numbers boluses in order, so this one
-         * would be the last if it had run.
-         */
-        fun never(x: Int) = current != null && !runs(x) && last != null && last.bolusId < x
     }
 
-    private suspend fun PumpExchange.Session.read(x: Int) = Seen(
+    private suspend fun PumpExchange.Session.read() = Seen(
         ask(CurrentBolusStatusRequest(), CurrentBolusStatusResponse::class.java),
         ask(LastBolusStatusRequestBuilder.create(pump.apiVersion), LastBolusStatusAbstractResponse::class.java),
-    ).also { Timber.i("BolusRequests: bolus $x on the pump: current ${it.current}, last ${it.last}") }
+    ).also { Timber.i("BolusRequests: on the pump: current ${it.current}, last ${it.last}") }
 
-    /** Moves a bolus on by what the pump said, unless something else moved it while the pump was read. */
-    private fun settle(bolus: Record, was: Outcome, seen: Seen): Record {
-        if (bolus.outcome != was) return bolus
-        val x = bolus.pumpBolusId!!
-        val delivered = if (seen.stopped(x)) seen.last!!.deliveredVolume else bolus.delivered
-        val next = when (bolus.outcome) {
-            SENT -> bolus.copy(running = seen.runs(x) || seen.current == null, delivered = delivered)
-            NO_ANSWER -> when {
-                seen.runs(x) -> bolus.copy(outcome = SENT, running = true)
-                seen.stopped(x) -> bolus.copy(outcome = SENT, running = false, delivered = delivered)
-                seen.never(x) -> bolus.copy(outcome = NOT_SENT)
-                else -> bolus
+    /**
+     * Moves every Harmonic bolus the pump has news of on by what it said.
+     * A bolus becomes sent or canceled only when the pump shows its id running
+     * or as its last bolus; it is never inferred unsent, since the last-bolus
+     * report can lag a finished bolus. An unresolved one stops counting as in
+     * progress once the pump reads idle twice, [IDLE_RELEASE_S] seconds apart.
+     */
+    private fun settleAll(seen: Seen) {
+        if (seen.current == null) return
+        for (r in log.all()) {
+            val x = r.pumpBolusId ?: continue
+            if (r.kind != Kind.BOLUS) continue
+            val delivered = if (seen.stopped(x)) seen.last!!.deliveredVolume else r.delivered
+            var next = when (r.outcome) {
+                SENT -> r.copy(running = seen.runs(x), delivered = delivered)
+                NO_ANSWER -> when {
+                    seen.runs(x) -> r.copy(outcome = SENT, running = true)
+                    seen.stopped(x) -> r.copy(outcome = SENT, running = false, delivered = delivered)
+                    else -> r
+                }
+                CANCEL_NO_ANSWER -> if (seen.stopped(x)) r.copy(outcome = CANCELED, running = false, delivered = delivered) else r
+                else -> r
             }
-            CANCEL_NO_ANSWER -> when {
-                seen.stopped(x) -> bolus.copy(outcome = CANCELED, running = false, delivered = delivered)
-                seen.never(x) -> bolus.copy(outcome = NOT_SENT, running = false)
-                else -> bolus
+            if (next.unresolved() && !next.released) {
+                val since = next.idleSince
+                next = when {
+                    seen.running -> next.copy(idleSince = null)
+                    since == null -> next.copy(idleSince = now())
+                    now() - since >= IDLE_RELEASE_S -> next.copy(released = true).also {
+                        Timber.i("BolusRequests: ${r.id} stays ${r.outcome} but no longer holds the pump")
+                    }
+                    else -> next
+                }
             }
-            else -> bolus
+            if (next != r) log.write(next)
         }
-        return if (next == bolus) bolus else log.write(next)
+    }
+
+    /** Hands the bolus in flight back once no Harmonic bolus is in progress. */
+    private fun releaseOwner() {
+        if (log.all().none { it.inProgress() }) owner.harmonicDone()
     }
 
     /**
@@ -298,12 +354,8 @@ class BolusRequests(
      * sent now, so that if it arrives later it is never sent.
      */
     private fun bolusFor(bolusId: String, sentAt: Long): Record? {
-        val known = log[bolusId]
-        return when {
-            known != null -> known.takeIf { it.kind == Kind.BOLUS }
-            ID.matches(bolusId) -> log.write(Record(bolusId, Kind.BOLUS, sentAt, NOT_SENT))
-            else -> null
-        }
+        val known = log[bolusId] ?: return log.write(Record(bolusId, Kind.BOLUS, sentAt, NOT_SENT))
+        return known.takeIf { it.kind == Kind.BOLUS }
     }
 
     /** A check's or cancel's record, reporting the bolus it names. */
@@ -329,17 +381,33 @@ class BolusRequests(
         return age > LATE_AFTER_S || age < -AHEAD_UP_TO_S
     }
 
-    private fun Record.inProgress() = outcome in setOf(SENDING, NO_ANSWER, CANCELING, CANCEL_NO_ANSWER) ||
-        (outcome == SENT && running)
+    private fun Record.unresolved() = outcome == NO_ANSWER || outcome == CANCEL_NO_ANSWER
+
+    /** A Harmonic bolus that may still be on its way or running. */
+    private fun Record.inProgress() = kind == Kind.BOLUS && (
+        outcome == SENDING || outcome == CANCELING || (unresolved() && !released) || (outcome == SENT && running)
+    )
 
     companion object {
         const val LATE_AFTER_S = 60L
         const val AHEAD_UP_TO_S = 10L
-        /** An id the log can hold: printable, no spaces, at most 64 characters. */
-        private val ID = Regex("[\\x21-\\x7E]{1,64}")
+        /** How far apart two idle reads must be before an unresolved bolus stops holding the pump. */
+        const val IDLE_RELEASE_S = 10L
+        /** How long a cancel waits for the pump's last-bolus report to show the stopped bolus. */
+        private const val LAST_CATCHES_UP_MS = 10_000L
+        private const val REREAD_MS = 1_000L
 
-        /** The app's one instance while the pump service runs; null before and after. */
-        @Volatile
-        var current: BolusRequests? = null
+        private val opened = HashMap<String, Result<BolusRequests>>()
+
+        /**
+         * The one instance for [dir] in this process, so a recreated service
+         * reuses it. If its log cannot be read, it throws, now and on every
+         * later call: Harmonic boluses stay off until the process restarts.
+         */
+        @Synchronized
+        fun open(dir: File, pump: PumpLink): BolusRequests = opened.getOrPut(dir.canonicalPath) {
+            runCatching { BolusRequests(dir, pump, syncDir = ::syncFolder) }
+                .onFailure { Timber.e(it, "BolusRequests: off, the request log cannot be read") }
+        }.getOrThrow()
     }
 }
