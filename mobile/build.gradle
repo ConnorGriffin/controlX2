@@ -1,6 +1,5 @@
 plugins {
     id 'com.android.application'
-    id 'org.jetbrains.kotlin.android'
     id 'org.jetbrains.kotlin.plugin.compose'
     id 'hu.supercluster.paperwork'
     id 'io.github.takahirom.roborazzi'
@@ -16,7 +15,7 @@ android {
         }
     }
     namespace 'com.jwoglom.controlx2'
-    compileSdk 36
+    compileSdk 37
 
     defaultConfig {
         applicationId "com.harmonichq.android"
@@ -41,9 +40,6 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
-    }
-    kotlinOptions {
-        jvmTarget = '11'
     }
     buildFeatures {
         compose true
@@ -233,7 +229,7 @@ dependencies {
 }
 
 // The smoke test opens the app on the engine's synthetic database, which harmonic-data extracts.
-android.sourceSets.androidTest.assets.srcDir(project(':harmonic-data').layout.buildDirectory.dir('harmonic-engine/assets'))
+android.sourceSets.androidTest.assets.srcDir(project(':harmonic-data').layout.buildDirectory.dir('harmonic-engine/assets').get().asFile)
 tasks.configureEach { task ->
     if (task.name.contains('AndroidTestAssets')) task.dependsOn ':harmonic-data:fetchHarmonicEngine'
 }

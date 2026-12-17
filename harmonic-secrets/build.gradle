@@ -2,12 +2,11 @@
 // The Dexcom sign-in (harmonic-glucose) and the Tandem Source sign-in (mobile) both use it.
 plugins {
     id 'com.android.library'
-    id 'org.jetbrains.kotlin.android'
 }
 
 android {
     namespace 'com.harmonichq.secrets'
-    compileSdk 36
+    compileSdk 37
 
     defaultConfig {
         minSdk 26
@@ -16,9 +15,6 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
-    }
-    kotlinOptions {
-        jvmTarget = '11'
     }
 }
 

@@ -2,7 +2,6 @@
 // ControlX2 under its own application ID and holds no pump code.
 plugins {
     id 'com.android.application'
-    id 'org.jetbrains.kotlin.android'
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
@@ -23,7 +22,7 @@ android {
         }
     }
     namespace 'com.harmonichq.dexcomtest'
-    compileSdk 36
+    compileSdk 37
 
     defaultConfig {
         applicationId 'com.harmonichq.dexcomtest'
@@ -47,9 +46,6 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
-    }
-    kotlinOptions {
-        jvmTarget = '11'
     }
     buildFeatures {
         compose true

@@ -15,23 +15,24 @@ buildscript {
         // build when any module resolves a Compose library at a different version than :mobile,
         // because a call compiled against a newer Compose is missing at run time on an older one
         // (FlowRow crashed Overview on the S22).
-        compose_bom = 'androidx.compose:compose-bom:2026.06.01'
+        compose_bom = 'androidx.compose:compose-bom:2026.12.00'
         androidx_watchface_version = '1.2.1'
-        kotlin_version = "2.2.0"
+        kotlin_version = "2.5.0"
         vico_version = "2.3.6"
     }
     dependencies {
         classpath 'hu.supercluster:paperwork-plugin:1.2.7'
+        // AGP 9 compiles Kotlin itself (built-in Kotlin); this picks the Kotlin it compiles with.
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
     }
 }
 
 plugins {
-    id 'com.android.application' version '8.13.2' apply false
-    id 'com.android.library' version '8.13.2' apply false
-    id 'org.jetbrains.kotlin.android' version '2.2.0' apply false
-    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.0' apply false
-    id 'com.google.devtools.ksp' version '2.2.0-2.0.2' apply false
-    id 'io.github.takahirom.roborazzi' version '1.58.0' apply false
+    id 'com.android.application' version '9.1.1' apply false
+    id 'com.android.library' version '9.1.1' apply false
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.5.0' apply false
+    id 'com.google.devtools.ksp' version '2.3.16' apply false
+    id 'io.github.takahirom.roborazzi' version '1.82.0' apply false
     id 'com.chaquo.python' version '17.2.0' apply false // Harmonic: the engine on the phone
 }
 
