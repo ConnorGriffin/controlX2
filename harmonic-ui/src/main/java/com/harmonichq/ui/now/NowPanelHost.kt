@@ -110,7 +110,7 @@ private fun ColumnScope.Enter(panels: NowPanels, link: NowLink) {
     val (carbs, bloodSugar) = panels.asked
     LaunchedEffect(carbs, bloodSugar) {
         delay(150)
-        panels.quote = link.quote(carbs, bloodSugar)
+        panels.quoted(link.quote(carbs, bloodSugar))
     }
     // The reading as it stands now: its age moves on, and at 30 minutes it is no reading.
     val reading = panels.model
@@ -133,8 +133,7 @@ private fun ColumnScope.Enter(panels: NowPanels, link: NowLink) {
             Text("Bolus", style = HarmonicType.Secondary)
             Text(units(panels.quote?.tenths, 40.sp), style = hero(40.sp), maxLines = 1)
         }
-        val q = panels.currentQuote
-        HarmonicButton("Next", onClick = panels::next, enabled = q != null && q.tenths > 0, modifier = Modifier.width(154.dp))
+        HarmonicButton("Next", onClick = panels::next, enabled = panels.offersNext, modifier = Modifier.width(154.dp))
     }
 }
 

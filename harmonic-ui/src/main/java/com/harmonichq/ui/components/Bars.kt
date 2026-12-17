@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.selection.selectable
@@ -90,6 +91,8 @@ fun BackTopBar(title: String, onBack: () -> Unit) {
 /**
  * The bottom bar: five equal tabs, the selected one's icon on a blue-grey pill.
  * A tab can carry a [Badge]. The bar's colour runs down behind the system navigation bar.
+ * Below the labels it keeps 20 dp, or the system navigation bar's height when that is more:
+ * the 20 dp is room for the gesture handle, so it is never added on top of the buttons' bar.
  */
 @Composable
 fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit, badges: Map<Tab, Badge> = emptyMap()) {
@@ -97,7 +100,7 @@ fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit, badges: Map<Tab, Badge> = 
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(80.dp)
+                .height(60.dp)
                 .selectableGroup(),
         ) {
             Tab.entries.forEach { tab ->
@@ -126,7 +129,7 @@ fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit, badges: Map<Tab, Badge> = 
                 }
             }
         }
-        Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+        Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars.union(WindowInsets(bottom = 20.dp))))
     }
 }
 

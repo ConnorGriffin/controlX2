@@ -128,7 +128,7 @@ fun HarmonicApp(
                             Tab.entries.forEach { t ->
                                 composable(t.name) {
                                     when (t) {
-                                        Tab.Now -> NowPage(now, pump, panels, onSettings)
+                                        Tab.Now -> NowPage(now, pump, panels, onSettings, onPump = { navController.selectTab(Tab.Pump) })
                                         Tab.Pump -> PumpPage(pump, onSettings, onPair = { navController.navigate(BEFORE_YOU_PAIR) })
                                         else -> TabPage(t, onSettings)
                                     }

@@ -146,6 +146,22 @@ class ControlX2PumpLinkTest {
     }
 
     @Test
+    fun theActiveProfileIsTheOneInSlotZeroWhateverItsId() {
+        // As the pump reports it: slot 0 holds the active profile's id, here 2; the others follow.
+        // Reading that id as a slot index picks the profile in slot 2, "Travel".
+        var idp = IDPManager().processMessage(ProfileStatusResponse(3, 2, 0, 1, -1, -1, -1, 0))
+        listOf(2 to "Weekend", 0 to "Weekday", 1 to "Travel").forEach { (id, name) ->
+            idp = IDPManager(idp.processMessage(IDPSettingsResponse(id, name, 1, 300, 10000, true)))
+            idp = IDPManager(idp.processMessage(IDPSegmentResponse(id, 0, 0, 800 + id, 10000L, 110, 34, 0)))
+        }
+        val link = link()
+        ds.idpManager.value = idp
+
+        assertEquals("Weekend", link.status.profile?.name)
+        assertEquals(802, link.status.profile?.segments?.single()?.basalMilliunits)
+    }
+
+    @Test
     fun refreshAsksOnlyAConnectedPump() {
         val link = link()
         link.refresh(profile = true)
