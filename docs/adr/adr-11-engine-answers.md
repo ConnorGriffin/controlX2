@@ -34,3 +34,11 @@ Day, Overview and Insights show the answers of Harmonic's engine, computed on th
 - **The order is fixed, not by the tab on screen.** Insights waits behind the Overview and Day even while it is the tab open.
 - **Focus is not drawn.** The screens have no Focus yet, so the read skips the active Focus's tracking.
 - **The watch's Log carbs** still goes through the bolus layer, so its carbs are not in Harmonic's carb log yet.
+
+## Amendment, 2026-12-17 (#51): Insights' read gives way
+
+On Connor's store, Insights' first read held the engine for 25 s on the emulator at every launch. It asks first, when the engine is idle, so the Overview's light pieces waited behind it. It also held the writer the whole time, so a carb log or sync waited too. That broke decision 4's order and its promise that writes never wait for a computation.
+
+- **Insights' read comes in parts, and gives the engine away between them** (`Turns.handOver`). The parts are one per server read, and one per case file. At each boundary, a waiting piece that goes first under decision 4's order computes before the read goes on. With Overview open, that is the Overview's pieces. While Insights is the open tab, it keeps the engine. One computation still runs at a time, so a piece now waits for one part of the read at most, not all of it.
+- **Only the opening of Insights' read holds the writer.** Opening it runs the follow-up reconcile and the server's start, which write (`server.Read`). Its parts only read, so they run off the writer, as the server's GET handlers run beside its fetch loop. A write now waits for the reconcile at most. A write that lands between parts makes the read older than the store, and the read after it counts the write (decision 8).
+

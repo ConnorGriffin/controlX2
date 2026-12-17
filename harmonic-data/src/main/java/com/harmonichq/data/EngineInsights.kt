@@ -18,7 +18,8 @@ import java.time.LocalDateTime
  * Insights from the harmonic server's own routes on the phone (`harmonic_data/server.py`). It
  * opens on the answers it last read, saved beside the store, then reads again in the background:
  * when Insights asks ([refresh]), and after each write to the store while Harmonic is on screen.
- * Its read takes its turn after the Overview's and Day's ([Turns]); [updating] says while the
+ * Its read takes its turn after the Overview's and Day's, and hands the engine to any piece that
+ * goes first between its parts ([Turns.handOver]); [updating] says while the
  * answers shown are older than the store.
  *
  * Each write goes through the server's own route, which keeps the follow-up rules: Snooze and
@@ -48,7 +49,9 @@ class EngineInsights internal constructor(
         read.asked(since)
         // A read a write crossed is from before it: the read the write asks for lands instead.
         val made = writesMade
-        val json = Turns.take(Turns.INSIGHTS) { HarmonicData.insights(app) } ?: return@Asks
+        val json = Turns.take(Turns.INSIGHTS) {
+            HarmonicData.insights(app) { Turns.handOver(Turns.INSIGHTS) }
+        } ?: return@Asks
         if (writesMade != made) return@Asks
         read.land(Engine.Answer(json, current = true), since) { InsightsJson.read(it) }
         withContext(Dispatchers.IO) { saved.writeText(json) }

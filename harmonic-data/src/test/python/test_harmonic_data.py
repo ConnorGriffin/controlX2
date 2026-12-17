@@ -463,6 +463,21 @@ class Server(Folder):
             server.read(path)
         self.assertEqual((1, 1, 1), (len(reconciles), whole["cgm_readings"], whole["basal_events"]))
 
+    def test_a_write_lands_between_the_parts_of_a_read(self):
+        # The app runs a read's parts off the store's writer: between them a write
+        # goes through, and the next read counts it.
+        path = self.store()
+        insights = server.Read(path)
+        try:
+            self.assertIsNone(insights.step())
+            feed.log_carbs(path, TZ, "2024-06-30 15:00:00", 30.0)
+            while insights.step() is None:
+                pass
+        finally:
+            insights.close()
+        with Store.open(path) as store:
+            self.assertIn(30.0, [c.grams for c in store.carb_entries()])
+
     def candidate_row(self, insights, row_id):
         return next(r for r in insights["findings"]["rows"] if r["id"] == row_id)
 

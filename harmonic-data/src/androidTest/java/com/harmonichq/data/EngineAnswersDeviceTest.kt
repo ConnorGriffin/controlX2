@@ -4,13 +4,16 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.harmonichq.ui.components.Tab
 import com.harmonichq.ui.day.DayState
 import com.harmonichq.ui.day.Prompt
 import com.harmonichq.ui.day.PromptAnswer
 import com.harmonichq.ui.overview.Window
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,8 +25,8 @@ import java.time.ZoneId
 /**
  * Day, Overview and Insights from the engine on Android's own Python, on a copy of the
  * engine's synthetic database as the phone's store: the answers, a restart opening on the
- * saved ones, new answers after carbs are logged and a prompt is answered, and Insights'
- * writes through the server's own routes.
+ * saved ones, new answers after carbs are logged and a prompt is answered, Insights'
+ * writes through the server's own routes, and carbs logged while Insights reads.
  */
 @RunWith(AndroidJUnit4::class)
 class EngineAnswersDeviceTest {
@@ -42,7 +45,10 @@ class EngineAnswersDeviceTest {
     }
 
     @After
-    fun offScreen() = HarmonicData.onScreen(false)
+    fun offScreen() {
+        HarmonicData.open(null)
+        HarmonicData.onScreen(false)
+    }
 
     private fun <T> onMain(read: () -> T): T {
         var value: Any? = null
@@ -62,6 +68,8 @@ class EngineAnswersDeviceTest {
 
     @Test
     fun overviewAnswersEveryWindowAndARestartOpensOnThem() {
+        // Overview is the tab on screen: its 90-day analysis computes only while it is.
+        HarmonicData.open(Tab.Overview)
         val overview = onMain { EngineOverview(context) }
         waitFor("every piece") { overview.takeIf { !it.updating } }
         val answers = Window.entries.associateWith { w -> onMain { overview.answer(w)!! } }
@@ -85,7 +93,8 @@ class EngineAnswersDeviceTest {
 
         main.runOnMainSync { day.open(june30); day.month(YearMonth.of(2024, 6)) }
         val answered = waitFor("Sun 30 June") { day.state.days[june30] }
-        assertEquals(288, answered.timeline.cgm.size)
+        // 288 readings, one of them disputed (its records disagree): it is drawn as a gap.
+        assertEquals(287, answered.timeline.cgm.size)
         assertEquals(3, answered.timeline.boluses.size)
         waitFor("June's picker") { day.state.navigator[YearMonth.of(2024, 6)] }
 
@@ -103,6 +112,16 @@ class EngineAnswersDeviceTest {
         assertEquals(DayState(today = LocalDate.of(2024, 7, 2)).targetRange, onMain { day.state.targetRange })
         waitFor("Day caught up") { day.takeIf { !it.updating } }
         Unit
+    }
+
+    @Test
+    fun carbsAreLoggedWhileInsightsReads() = runBlocking {
+        // Between the parts of Insights' read, carbs are logged at once: the read holds no writer there.
+        var logged = 0
+        HarmonicData.insights(context) {
+            if (logged++ == 0) withTimeout(10_000) { HarmonicData.logCarbs(context, System.currentTimeMillis(), 30.0) }
+        }
+        assertTrue(logged > 0)
     }
 
     @Test
