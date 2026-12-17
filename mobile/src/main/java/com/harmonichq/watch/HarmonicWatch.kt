@@ -47,7 +47,7 @@ object HarmonicWatch {
         val lifecycle = ServiceLifecycle()
         val pump = Pump(sendPumpMessages, history)
         val quotes = ControlX2Quotes(lifecycle, pump.ds, { _, messages -> sendPumpMessages(PumpMessageSerializer.toBulkBytes(messages)) })
-        val watch = ConnectIqWatch(app, { HarmonicBolus.requests(app) }, quotes, Glucose.feed(app), pump)
+        val watch = ConnectIqWatch(SdkGarminConnect(app), { HarmonicBolus.requests(app) }, quotes, Glucose.feed(app), pump)
         running = Running(watch, lifecycle, pump)
         watch.start()
     } catch (e: Exception) {

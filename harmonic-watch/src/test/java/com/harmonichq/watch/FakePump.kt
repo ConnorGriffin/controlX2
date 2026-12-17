@@ -40,7 +40,13 @@ class FakePump : PumpLink, WatchPump {
     var history = listOf(PastBolus(1_800_000_000L, 3215))
     var asked = 0
 
-    override suspend fun boluses(sinceSec: Long) = history.filter { it.time >= sinceSec }
+    /** The history cannot be read, as a broken database might fail. */
+    var historyFails = false
+
+    override suspend fun boluses(sinceSec: Long): List<PastBolus> {
+        if (historyFails) throw IllegalStateException("history cannot be read")
+        return history.filter { it.time >= sinceSec }
+    }
     override fun ask() { asked++ }
 
     val boluses = mutableListOf<InitiateBolusRequest>()
