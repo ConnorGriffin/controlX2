@@ -55,8 +55,15 @@ class OverviewPictureTests {
     @Test fun overview_insulin() = overview(scrollTo = "Insulin summary")
 
     // States the design carries over from the website (2026-12-17).
-    /** Before the engine's first answer: the window switch over three empty cards. */
-    @Test fun overview_waiting() = overview(overview = FakeOverview(emptyMap()))
+    /** No answer and nothing being worked out (an empty store): the window switch over three empty cards. */
+    @Test fun overview_empty() = overview(overview = FakeOverview(emptyMap()))
+
+    // The working mark, w1-working.png (2026-12-17).
+    /** Before the engine's first answer, while it works: the window switch over the ring and its words. */
+    @Test fun overview_waiting() = overview(overview = FakeOverview(emptyMap()).apply { updating = true })
+
+    /** w1-working.png, middle: older answers while newer ones are worked out, "Updating" beside the gear. */
+    @Test fun overview_updating() = overview(overview = FakeOverview().apply { updating = true })
 
     /** Nothing in the period before: each figure prints without ▲ or ▼. */
     @Test fun overview_noPrevious() = overview(overview = FakeOverview(mapOf(Window.Days14 to MadeOverview.noPrevious)))

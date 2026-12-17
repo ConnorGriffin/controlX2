@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.harmonichq.ui.components.HarmonicCard
 import com.harmonichq.ui.components.TopBar
+import com.harmonichq.ui.components.Working
 import com.harmonichq.ui.theme.HarmonicColors
 import com.harmonichq.ui.theme.HarmonicType
 
@@ -62,7 +63,9 @@ import com.harmonichq.ui.theme.HarmonicType
  * up to it; then Mean, GMI and CV; the glucose profile; Basal estimate; Climb by meal size; Insulin
  * summary; Bolus review. Every number is the engine's, printed as it serves it.
  *
- * Before the engine's first answer the window switch sits over three empty cards. A figure the
+ * Before the engine's first answer the window switch sits over [Working] while the engine works
+ * ([OverviewLink.updating]), and over three empty cards otherwise; over older answers the title bar
+ * shows [UpdatingMark]. A figure the
  * engine does not serve prints "–", with no ▲ or ▼; a card with nothing in it says "No data"
  * under its title. These three are the website's, carried over.
  *
@@ -78,13 +81,14 @@ fun OverviewPage(overview: OverviewLink, onSettings: () -> Unit, scroll: ScrollS
     }
     var window by rememberSaveable { mutableStateOf(Window.Days14) }
     val answer = overview.answer(window)
+    val working = answer == null && overview.updating
     Column(Modifier.fillMaxSize()) {
-        TopBar("Overview", onSettings)
+        TopBar("Overview", onSettings, updating = answer != null && overview.updating)
         Column(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(scroll)
-                .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                .then(if (working) Modifier else Modifier.verticalScroll(scroll))
+                .padding(start = 20.dp, end = 20.dp, bottom = if (working) 0.dp else 20.dp),
         ) {
             WindowSwitch(window, onSelect = { window = it })
             if (answer != null) {
@@ -103,6 +107,8 @@ fun OverviewPage(overview: OverviewLink, onSettings: () -> Unit, scroll: ScrollS
                 InsulinSummaryCard(answer.insulin)
                 Spacer(Modifier.height(12.dp))
                 BolusReviewCard(answer.insulin)
+            } else if (working) {
+                Working("Overview", above = 48.dp)
             } else {
                 // Before the first answer: the shapes of the first three cards, nothing in them.
                 listOf(233.dp, 87.dp, 230.dp).forEachIndexed { i, h ->
