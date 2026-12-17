@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Exact wake-ups just after each reading is due. Android 14 and later leave
+         this off for a new install; the test screen opens the page that allows it. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+
+    <application>
+        <receiver
+            android:name="com.harmonichq.glucose.PollReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

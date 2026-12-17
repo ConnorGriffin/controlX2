@@ -794,6 +794,77 @@ class CommServiceIntegrationTest {
     }
 
     // =========================================================================
+    // Harmonic (#7): a Harmonic bolus in flight beside ControlX2
+    // =========================================================================
+
+    /**
+     * Starts a Harmonic bolus and waits until it is asking the pump for its
+     * current bolus status, the first thing it asks. Returns the thread
+     * running it; [finishHarmonicBolus] ends it.
+     */
+    private fun startHarmonicBolus(): Thread {
+        // ControlX2's own bolus tests above leave its claim on the process's owner record; let it lapse.
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMinutes(5))
+        prefs.edit().putBoolean("insulin-delivery-actions", true).commit()
+        val requests = com.harmonichq.bolus.HarmonicBolus.requests(context)!!
+        val bolus = Thread {
+            kotlinx.coroutines.runBlocking {
+                requests.bolus("hb-${System.nanoTime()}", Instant.now().epochSecond, 5, 0)
+            }
+        }
+        bolus.start()
+        val until = System.currentTimeMillis() + 5_000
+        while (com.harmonichq.bolus.BolusOwner.process.who() != com.harmonichq.bolus.BolusOwner.Who.HARMONIC) {
+            assertTrue("Harmonic should own the bolus in flight", System.currentTimeMillis() < until)
+            Thread.sleep(10)
+        }
+        Thread.sleep(300)
+        return bolus
+    }
+
+    /** Ends the Harmonic bolus by dropping its link: every question it asks then has no answer. */
+    private fun finishHarmonicBolus(bolus: Thread) {
+        com.harmonichq.bolus.ControlX2PumpLink.detach()
+        bolus.join(5_000)
+    }
+
+    @Test
+    fun harmonicBolus_itsReplyIsNeitherCachedNorForwarded() {
+        startServiceAndConnectPump()
+        val bolus = startHarmonicBolus()
+        messageBus.clear()
+
+        val reply = com.jwoglom.pumpx2.pump.messages.response.currentStatus.CurrentBolusStatusResponse(0, 0, 0, 0, 0, 0)
+        capturedPump!!.onReceiveMessage(mockPeripheral, reply)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(getLastResponseMessageCache().containsKey(Pair(reply.characteristic, reply.opCode())))
+        assertFalse(messageBus.hasMessage(MessagePaths.FROM_PUMP_RECEIVE_MESSAGE))
+        finishHarmonicBolus(bolus)
+    }
+
+    @Test
+    fun harmonicBolus_controlX2sOwnStatusStillReachesItsNotification() {
+        startServiceAndConnectPump()
+        val bolus = startHarmonicBolus()
+        // Harmonic's own status read is answered; it now waits for the last-bolus report.
+        capturedPump!!.onReceiveMessage(mockPeripheral,
+            com.jwoglom.pumpx2.pump.messages.response.currentStatus.CurrentBolusStatusResponse(0, 0, 0, 0, 0, 0))
+        Thread.sleep(100)
+        messageBus.clear()
+
+        capturedPump!!.onReceiveMessage(mockPeripheral,
+            com.jwoglom.pumpx2.pump.messages.response.currentStatus.CurrentBolusStatusResponse(1, 777, 0, 1000, 0, 0))
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val statusUpdates = shadowOf(context as android.app.Application).broadcastIntents
+            .filter { it.getStringExtra("action") == "STATUS_UPDATE" }
+        assertEquals(1, statusUpdates.size)
+        assertTrue(messageBus.hasMessage(MessagePaths.FROM_PUMP_RECEIVE_MESSAGE))
+        finishHarmonicBolus(bolus)
+    }
+
+    // =========================================================================
     // Connected Pump — Bolus with Connection
     // =========================================================================
 

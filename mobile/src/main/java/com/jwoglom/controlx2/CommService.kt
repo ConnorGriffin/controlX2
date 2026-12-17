@@ -18,6 +18,8 @@ import android.os.Process
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.IconCompat
+import com.harmonichq.bolus.ControlX2PumpLink
+import com.harmonichq.bolus.HarmonicBolus
 import com.jwoglom.controlx2.db.historylog.HistoryLogDatabase
 import com.jwoglom.controlx2.db.historylog.HistoryLogItem
 import com.jwoglom.controlx2.shared.enums.DeviceRole
@@ -231,6 +233,8 @@ class CommService : Service(), CommServiceCallbacks {
             return
         }
 
+        com.harmonichq.glucose.Glucose.start(this) // Harmonic: Dexcom Share, kept alive by this service
+
         // Start up the thread running the service. Note that we create a
         // separate thread because the service normally runs in the process's
         // main thread, which we don't want to block. We also make it
@@ -250,6 +254,10 @@ class CommService : Service(), CommServiceCallbacks {
         })
 
         bolusManager = BolusManager(applicationContext, ::sendWearCommMessage)
+        // Harmonic (#7): every Harmonic bolus request goes through one layer per process,
+        // which reaches the pump through this service while it runs.
+        ControlX2PumpLink.attach(applicationContext, ::isPumpReadyForHistoryFetch, ::sendPumpCommMessages, ::sendPumpCommBolusMessage) { pumpCommHandler?.getPumpSid() }
+        HarmonicBolus.requests(applicationContext)
 
         // Initialize and start HTTP Debug API service
         httpDebugApiService = HttpDebugApiService(applicationContext)
@@ -292,6 +300,7 @@ class CommService : Service(), CommServiceCallbacks {
             Timber.d("service messageReceived: $path ${String(data)} from $sourceNodeId")
         }
         httpDebugApiService?.onMessagingReceived(path, data, sourceNodeId)
+        if (!HarmonicBolus.controlX2MayRun(applicationContext, path, data)) return // Harmonic (#7)
         when (path) {
             MessagePaths.TO_SERVER_FORCE_RELOAD -> {
                 Timber.i("force-reload")
@@ -511,7 +520,10 @@ class CommService : Service(), CommServiceCallbacks {
     override fun onPumpMessageReceived(message: com.jwoglom.pumpx2.pump.messages.Message, source: SendType) {
         httpDebugApiService?.onPumpMessageReceived(message, source = source)
         tandemSourceUpload?.onPumpMessage(message)
+        HarmonicBolus.onPumpMessage(applicationContext, message) // Harmonic (#7)
     }
+
+    override fun isHarmonicReply(message: com.jwoglom.pumpx2.pump.messages.Message) = HarmonicBolus.isMarkedReply(message) // Harmonic (#7)
 
     override fun onPumpCriticalError(error: TandemError, source: SendType) {
         httpDebugApiService?.onPumpCriticalError(error, source = source)
@@ -834,6 +846,7 @@ class CommService : Service(), CommServiceCallbacks {
         TandemSourceUploadWorker.stopIfRunning()
         TandemSourceUploadRuntime.current = null
         tandemSourceUpload?.close()
+        ControlX2PumpLink.detach() // Harmonic (#7)
         Toast.makeText(this, "ControlX2 service destroyed", Toast.LENGTH_SHORT).show()
     }
 

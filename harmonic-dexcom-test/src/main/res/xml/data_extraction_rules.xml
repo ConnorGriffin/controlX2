@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and later still copy apps to a new phone when backup is off, so these rules matter. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="no_backup/dexcom-share-login.bin"/>
+        <exclude domain="database" path="harmonic-glucose.db"/>
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="no_backup/dexcom-share-login.bin"/>
+        <exclude domain="database" path="harmonic-glucose.db"/>
+    </device-transfer>
+</data-extraction-rules>

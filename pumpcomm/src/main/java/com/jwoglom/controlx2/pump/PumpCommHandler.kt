@@ -279,7 +279,6 @@ class PumpCommHandler(
             message: com.jwoglom.pumpx2.pump.messages.Message?
         ) {
             message?.let {
-                callbacks.pumpCommState.lastResponseMessage.put(Pair(it.characteristic, it.opCode()), Pair(it, Instant.now()))
                 val source = if (callbacks.pumpCommState.consumeDebugPromptResponse(it.characteristic, it.opCode())) {
                     com.jwoglom.controlx2.shared.util.SendType.DEBUG_PROMPT
                 } else {
@@ -287,7 +286,9 @@ class PumpCommHandler(
                 }
                 callbacks.onPumpMessageReceived(it, source = source)
             }
-            callbacks.sendWearCommMessage(MessagePaths.FROM_PUMP_RECEIVE_MESSAGE, PumpMessageSerializer.toBytes(message))
+            val harmonics = message != null && callbacks.isHarmonicReply(message) // Harmonic (#7)
+            if (message != null && !harmonics) callbacks.pumpCommState.lastResponseMessage.put(Pair(message.characteristic, message.opCode()), Pair(message, Instant.now()))
+            if (!harmonics) callbacks.sendWearCommMessage(MessagePaths.FROM_PUMP_RECEIVE_MESSAGE, PumpMessageSerializer.toBytes(message))
 
             message?.let {
                 if (it is CurrentBatteryAbstractResponse ||
@@ -300,10 +301,10 @@ class PumpCommHandler(
 
             when (message) {
                 is TimeSinceResetResponse -> onReceiveTimeSinceResetResponse(message)
-                is InitiateBolusResponse -> onReceiveInitiateBolusResponse(message)
-                is CurrentBolusStatusResponse -> onReceiveCurrentBolusStatusResponse(message)
+                is InitiateBolusResponse -> if (!harmonics) onReceiveInitiateBolusResponse(message)
+                is CurrentBolusStatusResponse -> if (!harmonics) onReceiveCurrentBolusStatusResponse(message)
                 is BolusPermissionResponse -> {
-                    PumpStateSupplier.inProgressBolusId = Supplier { message.bolusId }
+                    if (!harmonics) PumpStateSupplier.inProgressBolusId = Supplier { message.bolusId }
                 }
                 is CurrentBatteryAbstractResponse -> callbacks.updateComplicationData("pumpBattery", "${message.batteryPercent}", Instant.now())
                 is ControlIQIOBResponse -> callbacks.updateComplicationData("pumpIOB", "${InsulinUnit.from1000To1(message.pumpDisplayedIOB)}", Instant.now())
