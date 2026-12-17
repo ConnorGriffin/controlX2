@@ -474,3 +474,28 @@ def dexcom(state):
         body = msg + field("Username", "pat.example") + field("Password", "" if bad else "•"*10, on=bad, dots=True) + f'<div class="btn p" style="flex:none;margin-top:24px">Sign in</div>'
     return f'<div class="ph">{head}<div class="main">{body}</div></div>'
 shoot("dx1-dexcom", [("Signed out", dexcom("out")), ("Signed in", dexcom("in")), ("Password refused", dexcom("bad"))])
+I["snooze"] = '<circle cx="12" cy="13" r="7"/><path d="M12 9.5V13l2.5 1.5M5 4.5L3 6.5M19 4.5l2 2"/>'
+def more():
+    """A proposal, not locked: the bottom of Insights, Previous, Snoozed, and the swipe to snooze."""
+    nav = NAV("insights").replace(icon("day") + "</span>", icon("day") + CNT + "</span>")
+    head = lambda t: f'<div class="sb"><span>2:30</span><span>100%</span></div><div class="bar" style="padding-left:4px;justify-content:flex-start;gap:4px"><div class="ib">{icon("back", 24, INK)}</div><span>{t}</span></div>'
+    tri = lambda up: f'<svg width="9" height="8" style="margin-right:5px"><path d="{UPT if up else DNT}" fill="#e07a70"/></svg>'
+    def row(n, c, l="", v="", right=None, shift=0):
+        side = right if right is not None else (f'<div style="text-align:right;margin-right:8px;font-size:13px;color:{META}">{l}<div style="font-size:17px;font-weight:600">{v}</div></div>{icon("down", 18, META, 2)}' if l else icon("down", 18, META, 2))
+        body = f'<div style="display:flex;align-items:center;height:60px;border-bottom:1px solid {RULE};background:{CANVAS};transform:translateX({-shift}px)"><div style="flex:1"><div style="font-size:17px;font-weight:500">{n}</div><div style="font-size:13px;color:{META};margin-top:2px">{c}</div></div>{side}</div>'
+        if not shift: return body
+        return f'<div style="position:relative;flex:none"><div style="position:absolute;inset:0;background:{AMBER};display:flex;align-items:center;justify-content:flex-end;padding-right:18px;gap:8px;color:#1f1608;font-size:15px;font-weight:600">{icon("snooze", 22, "#1f1608", 2)}Snooze</div>{body}</div>'
+    lv = lambda lvl, d, up: f'{lvl} <span style="font-size:15px;font-weight:500;color:#e07a70">{tri(up)}{d}</span>'
+    links = (f'<div style="background:{SURF};border-radius:16px;margin-top:20px;flex:none">'
+        + "".join(f'<div style="display:flex;align-items:center;height:60px;padding:0 14px 0 16px;{"border-top:1px solid " + RULE if i else ""}"><span style="flex:1;font-size:17px">{n}</span><span style="font-size:15px;color:{META};margin-right:8px">{v}</span>{icon("next", 18, META, 2)}</div>' for i, (n, v) in enumerate((("Previous", "3"), ("Snoozed", "1")))) + '</div>')
+    rows = row("Highs after meals", "43 of 137 meals", "Peak", lv(231, 71, True)) + row("Highs after treating lows", "8 of 25 lows", "Peak", lv(247, 83, True)) + row("Lows after correcting highs", "2 of 25 lows")
+    bottom = f'<div class="ph"><div class="sb"><span>2:30</span><span>100%</span></div><div class="bar">Insights<div class="ib">{icon("gear")}</div></div><div class="main" style="overflow:hidden">{rows}{links}</div>{nav}</div>'
+    res = lambda t, c: f'<span style="font-size:15px;font-weight:500;color:{c}">{t}</span>'
+    prev = lambda n, b, mv, d, r: f'<div style="display:flex;align-items:center;height:68px;border-bottom:1px solid {RULE}"><div style="flex:1"><div style="font-size:17px;font-weight:500">{n} <span style="color:{META};font-weight:400">{b}</span></div><div style="font-size:13px;color:{META};margin-top:3px">{mv} · {d}</div></div>{r}</div>'
+    previous = f'<div class="ph">{head("Previous")}<div class="main" style="overflow:hidden">' + prev("Basal", "12 to 2 AM", "0.95 → 0.85 U/h", "14 Oct", res("Better", "#7fb78a")) + prev("I:C", "11 AM to 2 PM", "9.0 → 8.0 g/U", "20 Sep", res("Unclear", META)) + prev("Basal", "5 to 8 AM", "1.25 → 1.40 U/h", "2 Sep", res("Worse", "#e07a70")) + f'</div>{nav}</div>'
+    restore = f'<div style="color:{BLUE};font-size:15px;font-weight:600;height:48px;display:flex;align-items:center;padding-left:12px">Restore</div>'
+    snoozed = f'<div class="ph">{head("Snoozed")}<div class="main" style="overflow:hidden">' + row("Lows after meals", "Until 31 Dec", right=restore) + f'</div>{nav}</div>'
+    bar = f'<div style="position:absolute;left:12px;right:12px;bottom:92px;height:52px;border-radius:12px;background:#3a342f;display:flex;align-items:center;padding:0 8px 0 16px;box-shadow:0 4px 12px #000a"><span style="flex:1;font-size:15px">Snoozed until 31 Dec</span><span style="color:{BLUE};font-size:15px;font-weight:600;padding:0 10px">Undo</span></div>'
+    swipe = lambda shift: f'<div class="ph"><div class="sb"><span>2:30</span><span>100%</span></div><div class="bar">Insights<div class="ib">{icon("gear")}</div></div><div class="main" style="overflow:hidden">' + row("Highs after meals", "43 of 137 meals", "Peak", lv(231, 71, True)) + row("Highs after treating lows", "8 of 25 lows", "Peak", lv(247, 83, True)) + (row("Lows after meals", "6 of 137 meals", "Nadir", lv(62, 68, False), shift=150) if shift else "") + row("Lows after correcting highs", "2 of 25 lows") + links.replace('<span style="font-size:15px;color:#a49c90;margin-right:8px">1</span>', f'<span style="font-size:15px;color:{META};margin-right:8px">{2 if not shift else 1}</span>') + f'</div>{"" if shift else bar}{nav}</div>'
+    return [("The end of the list", bottom), ("Previous", previous), ("Snoozed", snoozed), ("Swipe a row left", swipe(True)), ("After the swipe", swipe(False))]
+shoot("u3-more", more())
