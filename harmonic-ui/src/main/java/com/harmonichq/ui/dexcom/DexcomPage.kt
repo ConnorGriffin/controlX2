@@ -55,8 +55,9 @@ import java.time.Instant
 
 /**
  * Dexcom, opened from Settings. Signed out: Username and Password, then Sign in. Signed in: the
- * account and the last reading's age, then Sign out. A wrong password puts amber "Wrong password"
- * over the boxes, keeps the username, and empties and highlights the password.
+ * account and the last reading's age, then Sign out. A refused sign-in puts its amber words over
+ * the boxes ("Wrong password", "Account locked", "Sign-in refused"), keeps the username, and
+ * empties and highlights the password.
  */
 @Composable
 fun DexcomPage(dexcom: DexcomLink, onBack: () -> Unit) {
@@ -86,7 +87,8 @@ fun DexcomPage(dexcom: DexcomLink, onBack: () -> Unit) {
 
 @Composable
 private fun SignInForm(dexcom: DexcomLink, account: DexcomAccount) {
-    val wrong = account is DexcomAccount.WrongPassword
+    val refused = account as? DexcomAccount.Refused
+    val stopped = refused != null
     var username by rememberSaveable { mutableStateOf(account.username) }
     // Never saved into the activity's state: the password lives only as long as this page.
     var password by remember { mutableStateOf("") }
@@ -94,9 +96,9 @@ private fun SignInForm(dexcom: DexcomLink, account: DexcomAccount) {
     // Set when he taps Sign in, so each refusal empties the password, even one Dexcom gives
     // again before the page has redrawn.
     var sent by remember { mutableStateOf(false) }
-    LaunchedEffect(wrong, dexcom.signingIn, sent) {
+    LaunchedEffect(stopped, dexcom.signingIn, sent) {
         if (dexcom.signingIn) return@LaunchedEffect
-        if (wrong) {
+        if (stopped) {
             password = ""
             runCatching { passwordFocus.requestFocus() }
         }
@@ -108,9 +110,9 @@ private fun SignInForm(dexcom: DexcomLink, account: DexcomAccount) {
             sent = true
         }
     }
-    if (wrong) {
+    if (refused != null) {
         Text(
-            "Wrong password",
+            refused.words,
             style = HarmonicType.Secondary.copy(color = HarmonicColors.Amber, fontWeight = FontWeight.Medium),
             modifier = Modifier.padding(top = 4.dp),
         )
@@ -123,7 +125,7 @@ private fun SignInForm(dexcom: DexcomLink, account: DexcomAccount) {
         keyboard = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Done),
         onDone = { signIn() },
         hidden = true,
-        highlight = wrong && password.isEmpty(),
+        highlight = stopped && password.isEmpty(),
         modifier = Modifier.focusRequester(passwordFocus),
     )
     HarmonicButton("Sign in", onClick = signIn, enabled = !dexcom.signingIn, modifier = Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 20.dp))
@@ -173,12 +175,12 @@ private fun lastReading(account: DexcomAccount.SignedIn, now: Instant) = account
     ?: Shown("No reading", HarmonicColors.Amber)
 
 /**
- * What Settings' Dexcom row says: the last reading's age, or "Not signed in"; amber when
- * readings have stopped coming.
+ * What Settings' Dexcom row says: the last reading's age, or "Not signed in"; amber, with the
+ * page's words, when Dexcom refused the sign-in or no reading has come.
  */
 internal fun DexcomAccount.settingsState(now: Instant): ServiceState = when (this) {
     is DexcomAccount.SignedOut -> ServiceState.Working("Not signed in")
-    is DexcomAccount.WrongPassword -> ServiceState.Stopped("Wrong password")
+    is DexcomAccount.Refused -> ServiceState.Stopped(words)
     is DexcomAccount.SignedIn -> lastReading(this, now).let {
         if (lastReading == null) ServiceState.Stopped(it.text) else ServiceState.Working(it.text)
     }

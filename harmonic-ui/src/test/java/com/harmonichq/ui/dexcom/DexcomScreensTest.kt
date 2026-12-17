@@ -131,6 +131,28 @@ class DexcomScreensTest {
     }
 
     @Test
+    fun aLockedAccountSaysSoOnThePageAndInSettings() = refusal(DexcomAccount.AccountLocked(FakeDexcom.USERNAME), "Account locked")
+
+    @Test
+    fun anotherRefusalSaysSignInRefused() = refusal(DexcomAccount.SignInRefused(FakeDexcom.USERNAME), "Sign-in refused")
+
+    /** Dexcom refuses the sign-in: its words in Settings and over the boxes, the username kept, the password emptied. */
+    private fun refusal(answer: DexcomAccount, words: String) {
+        val dexcom = FakeDexcom()
+        openDexcom(dexcom)
+        rule.onNodeWithContentDescription("Username").performTextInput(FakeDexcom.USERNAME)
+        rule.onNodeWithContentDescription("Password").performTextInput("made-up-1")
+        rule.onNodeWithText("Sign in").performClick()
+        dexcom.answer(answer)
+        rule.onNodeWithText(words).assertExists()
+        rule.onNodeWithText("Wrong password").assertDoesNotExist()
+        assertEquals(FakeDexcom.USERNAME, typed("Username"))
+        assertEquals("", typed("Password"))
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText(words).assertExists()
+    }
+
+    @Test
     fun aRefusalFoundLaterOpensWithTheUsernameFilledIn() {
         openDexcom(FakeDexcom(DexcomAccount.WrongPassword(FakeDexcom.USERNAME)))
         rule.onNodeWithText("Wrong password").assertExists()

@@ -57,8 +57,8 @@ class GlucoseDexcomLink internal constructor(
         return when (feed.state.value) {
             FeedState.SIGNED_OUT -> DexcomAccount.SignedOut()
             FeedState.WRONG_PASSWORD -> DexcomAccount.WrongPassword(username)
-            // Pending Connor's words: the design has none for a locked account or another refusal.
-            FeedState.ACCOUNT_LOCKED, FeedState.SIGN_IN_REFUSED -> DexcomAccount.SignedOut(username)
+            FeedState.ACCOUNT_LOCKED -> DexcomAccount.AccountLocked(username)
+            FeedState.SIGN_IN_REFUSED -> DexcomAccount.SignInRefused(username)
             FeedState.WORKING, FeedState.NO_INTERNET, FeedState.DEXCOM_NOT_ANSWERING, FeedState.NO_READINGS ->
                 DexcomAccount.SignedIn(username, feed.changes.value?.let { Instant.ofEpochMilli(it.timeMs) })
         }

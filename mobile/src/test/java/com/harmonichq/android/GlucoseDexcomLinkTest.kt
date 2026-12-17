@@ -75,6 +75,16 @@ class GlucoseDexcomLinkTest {
     }
 
     @Test
+    fun aLockedAccountAndAnotherRefusalKeepTheUsername() {
+        stored = "pat.example"
+        feed.state.value = FeedState.ACCOUNT_LOCKED
+        val link = link()
+        assertEquals(DexcomAccount.AccountLocked("pat.example"), link.account)
+        feed.state.value = FeedState.SIGN_IN_REFUSED
+        assertEquals(DexcomAccount.SignInRefused("pat.example"), link.account)
+    }
+
+    @Test
     fun noInternetAtSignInIsStillSignedIn() {
         stored = "pat.example"
         feed.state.value = FeedState.NO_INTERNET

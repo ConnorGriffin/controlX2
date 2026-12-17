@@ -34,6 +34,23 @@ sealed interface DexcomAccount {
     /** Signed in. [lastReading] is when the sensor took the newest reading, or null when there is none yet. */
     data class SignedIn(override val username: String, val lastReading: Instant?) : DexcomAccount
 
-    /** Dexcom refused the username or password. Nothing is asked of Dexcom until the next sign-in. */
-    data class WrongPassword(override val username: String) : DexcomAccount
+    /** Dexcom refused the sign-in. Nothing is asked of Dexcom until the next sign-in. [words] say why, in amber. */
+    sealed interface Refused : DexcomAccount {
+        val words: String
+    }
+
+    /** Dexcom refused the username or password. */
+    data class WrongPassword(override val username: String) : Refused {
+        override val words get() = "Wrong password"
+    }
+
+    /** Dexcom refused the sign-in after too many attempts. */
+    data class AccountLocked(override val username: String) : Refused {
+        override val words get() = "Account locked"
+    }
+
+    /** Dexcom answered the sign-in some other way than success. */
+    data class SignInRefused(override val username: String) : Refused {
+        override val words get() = "Sign-in refused"
+    }
 }

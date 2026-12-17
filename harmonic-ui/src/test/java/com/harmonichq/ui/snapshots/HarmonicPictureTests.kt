@@ -119,6 +119,11 @@ class HarmonicPictureTests {
     }
     @Test fun dexcom_signedIn() = dexcom(FakeDexcom(FakeDexcom.signedIn()))
     @Test fun dexcom_wrongPassword() = dexcom(FakeDexcom(DexcomAccount.WrongPassword(FakeDexcom.USERNAME)))
+    // The two other refusals, in the place of "Wrong password".
+    @Test fun dexcom_accountLocked() = dexcom(FakeDexcom(DexcomAccount.AccountLocked(FakeDexcom.USERNAME)))
+    @Test fun dexcom_signInRefused() = dexcom(FakeDexcom(DexcomAccount.SignInRefused(FakeDexcom.USERNAME)))
+    @Test fun settings_dexcomAccountLocked() = settings(SettingsStatus(tandemSource = ServiceState.Working("Off")), DexcomAccount.AccountLocked(FakeDexcom.USERNAME))
+    @Test fun settings_dexcomSignInRefused() = settings(SettingsStatus(tandemSource = ServiceState.Working("Off")), DexcomAccount.SignInRefused(FakeDexcom.USERNAME))
     @Test fun settings_glossary() = page { GlossaryPage(onBack = {}) }
 
     // The shared parts, each on a 360 x 780 dark screen where it sits.
