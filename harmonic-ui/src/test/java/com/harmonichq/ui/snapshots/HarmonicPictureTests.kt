@@ -19,7 +19,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -34,6 +36,14 @@ import com.harmonichq.ui.components.HarmonicCard
 import com.harmonichq.ui.components.HarmonicPanel
 import com.harmonichq.ui.components.Tab
 import com.harmonichq.ui.components.TopBar
+import com.harmonichq.ui.pump.BeforeYouPairPage
+import com.harmonichq.ui.pump.FakePump
+import com.harmonichq.ui.pump.Made
+import com.harmonichq.ui.pump.PairPumpPage
+import com.harmonichq.ui.pump.Pairing
+import com.harmonichq.ui.pump.PumpStatus
+import com.harmonichq.ui.settings.ServiceState
+import com.harmonichq.ui.settings.SettingsStatus
 import com.harmonichq.ui.shell.HarmonicApp
 import com.harmonichq.ui.theme.HarmonicColors
 import com.harmonichq.ui.theme.HarmonicIcons
@@ -71,8 +81,28 @@ class HarmonicPictureTests {
     @Config(qualifiers = "w800dp-h360dp-land-night-xhdpi")
     @Test fun shell_wide() = shell("Day, 1 waiting")
     @Test fun shell_noBadges() = picture {
-        HarmonicApp { Text("ControlX2") }
+        HarmonicApp(pump = FakePump(Made.connected)) { Text("ControlX2") }
     }
+
+    // Pump, as m1-pump.png draws it, and when not connected.
+    @Test fun pump_connected() = pump(Made.connected, "Pump")
+    @Test fun pump_alert() = pump(Made.lowInsulin, "Pump, needs attention")
+    @Test fun pump_notConnected() = pump(Made.notConnected, "Pump, needs attention")
+    /** Never paired: nothing reported yet. */
+    @Test fun pump_neverPaired() = pump(PumpStatus(), "Pump, needs attention")
+
+    // Before you pair and Pair pump, as m3-before.png and m2-pair.png draw them, and the settled states.
+    @Test fun pair_before() = page { BeforeYouPairPage(onBack = {}, onNext = {}) }
+    @Test fun pair_code() = pair(Pairing.Ready, "417")
+    @Test fun pair_codeDidNotWork() = pair(Pairing.CodeDidNotWork)
+    @Test fun pair_connecting() = pair(Pairing.Connecting)
+    @Test fun pair_couldNotConnect() = pair(Pairing.CouldNotConnect)
+    @Test fun pair_longCode() = pair(Pairing.Ready, "A1B2C3D4E5", long = true)
+
+    // Settings, as s1-settings.png draws it, when one stops, and as the app shows it today.
+    @Test fun settings_working() = settings(SettingsStatus(ServiceState.Working("3 min ago"), ServiceState.Working("Connected"), ServiceState.Working("Synced 2:05 PM")))
+    @Test fun settings_stopped() = settings(SettingsStatus(ServiceState.Working("3 min ago"), ServiceState.Working("Connected"), ServiceState.Stopped("Not synced")))
+    @Test fun settings_today() = settings(SettingsStatus(tandemSource = ServiceState.Working("Off")))
 
     // The shared parts, each on a 360 x 780 dark screen where it sits.
     @Test fun part_topBars() = part {
@@ -151,6 +181,37 @@ class HarmonicPictureTests {
         }
     }
 
+    private fun pump(status: PumpStatus, tab: String) {
+        rule.setContent { HarmonicApp(badges = mapOf(Tab.Day to Badge.Count(1)), pump = FakePump(status)) { Text("ControlX2") } }
+        rule.onNodeWithContentDescription(tab).performClick()
+        save()
+    }
+
+    private fun pair(pairing: Pairing, typed: String = "", long: Boolean = false) {
+        rule.setContent {
+            HarmonicTheme {
+                Box(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) {
+                    PairPumpPage(pairing, onBack = {}, onCode = { _, _ -> }, onTryAgain = {})
+                }
+            }
+        }
+        if (long) rule.onNodeWithText("16-character code").performClick()
+        if (typed.isNotEmpty()) rule.onNodeWithContentDescription("Code").performTextInput(typed)
+        save()
+    }
+
+    private fun settings(status: SettingsStatus) {
+        rule.setContent { HarmonicApp(pump = FakePump(Made.connected), settings = status) { Text("ControlX2") } }
+        rule.onNodeWithContentDescription("Settings").performClick()
+        save()
+    }
+
+    private fun page(content: @Composable () -> Unit) = picture {
+        HarmonicTheme {
+            Box(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) { content() }
+        }
+    }
+
     /** Opens the shell, taps one tab or the gear, and takes its picture. */
     private fun shell(tap: String? = null) {
         rule.setContent { HarmonicApp(badges = badges) { Text("ControlX2") } }
@@ -169,9 +230,11 @@ class HarmonicPictureTests {
         save()
     }
 
+    private val Prefixes = listOf("shell_", "part_", "pump_", "pair_", "settings_")
+
     private fun save() {
         rule.waitForIdle()
-        val name = Throwable().stackTrace.first { it.className == javaClass.name && (it.methodName.startsWith("shell_") || it.methodName.startsWith("part_")) }.methodName
+        val name = Throwable().stackTrace.first { it.className == javaClass.name && Prefixes.any(it.methodName::startsWith) }.methodName
         val path = "src/test/snapshots/roborazzi/HarmonicPictureTests/$name.png"
         File(path).parentFile?.mkdirs()
         rule.onRoot().captureRoboImage(filePath = path)

@@ -8,6 +8,10 @@ and colours come from [`mockups/now.py`](../mockups/now.py).
 This module knows nothing about ControlX2. `MainActivity` hands ControlX2's screens to
 `HarmonicApp` as a slot, and Settings opens them until each is replaced.
 
+The Pump tab and pairing read a `PumpLink` (`pump/PumpLink.kt`). The app's one is
+`com.harmonichq.android.ControlX2PumpLink` in `:mobile`, which reads and pairs through ControlX2's
+own code; the tests use `FakePump`.
+
 ## Pictures
 
     ./gradlew :harmonic-ui:recordRoborazziDebug   # write src/test/snapshots/roborazzi/

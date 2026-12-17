@@ -37,18 +37,19 @@ fun HarmonicCard(modifier: Modifier = Modifier, content: @Composable ColumnScope
 }
 
 /**
- * One row of a card that opens something: its name, an optional state on the right
- * and a chevron. Rows after the first in a card take `divider = true`.
+ * One row of a card: its name, an optional state on the right and, when it opens something,
+ * a chevron. A row with no [onClick] opens nothing and has no chevron.
+ * Rows after the first in a card take `divider = true`.
  */
 @Composable
 fun CardRow(
     name: String,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     value: String? = null,
     valueColor: Color = HarmonicColors.Meta,
     divider: Boolean = false,
 ) {
-    Column(Modifier.clickable(onClick = onClick)) {
+    Column(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier) {
         if (divider) HorizontalDivider(Modifier.padding(start = 16.dp, end = 14.dp), thickness = 1.dp, color = HarmonicColors.Rule)
         Row(
             Modifier
@@ -58,11 +59,11 @@ fun CardRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(name, style = HarmonicType.Body, modifier = Modifier.weight(1f))
-            if (value != null) {
-                Text(value, style = HarmonicType.Secondary.copy(color = valueColor))
-                Spacer(Modifier.size(8.dp))
+            if (value != null) Text(value, style = HarmonicType.Secondary.copy(color = valueColor))
+            if (onClick != null) {
+                if (value != null) Spacer(Modifier.size(8.dp))
+                Icon(HarmonicIcons.Next, contentDescription = null, tint = HarmonicColors.Meta, modifier = Modifier.size(18.dp))
             }
-            Icon(HarmonicIcons.Next, contentDescription = null, tint = HarmonicColors.Meta, modifier = Modifier.size(18.dp))
         }
     }
 }

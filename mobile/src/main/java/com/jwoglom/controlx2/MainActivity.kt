@@ -22,6 +22,10 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import com.harmonichq.ui.shell.HarmonicApp
+import com.harmonichq.android.ControlX2PumpLink
+import com.harmonichq.android.harmonicSettings
+import com.harmonichq.ui.pump.Pairing
+import com.jwoglom.pumpx2.pump.messages.response.historyLog.CartridgeFilledHistoryLog
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.compositionLocalOf
@@ -175,7 +179,11 @@ class MainActivity : ComponentActivity() {
             sheetLaunchRequestState.value = parseSheetLaunchRequest(intent, "onCreate")
         }
 
-        setContent { HarmonicApp(openControlX2 = sheetLaunchRequestState.value != null) {
+        val pump = ControlX2PumpLink(applicationContext, dataStore, this, ::sendMessage, ::sendPumpCommands,
+            historyLogViewModel.latestItemsForType(CartridgeFilledHistoryLog::class.java, 1))
+        val resumePairing = savedInstanceState == null && pump.pairing == Pairing.Connecting
+        setContent { HarmonicApp(openControlX2 = sheetLaunchRequestState.value != null, openPairing = resumePairing,
+            pump = pump, settings = harmonicSettings(Prefs(applicationContext))) {
             MobileApp(
                 startDestination = startDestination,
                 sendMessage = { path, message -> sendMessage(path, message) },
@@ -967,6 +975,7 @@ class MainActivity : ComponentActivity() {
                 dataStore.tempRateDetails.value = message
             }
             is CGMStatusResponse -> {
+                dataStore.cgmStatusResponse.value = message
                 dataStore.cgmSessionState.value = when (message.sessionState) {
                     CGMStatusResponse.SessionState.SESSION_ACTIVE -> CGMSessionState.ACTIVE
                     CGMStatusResponse.SessionState.SESSION_STOPPED -> CGMSessionState.STOPPED
