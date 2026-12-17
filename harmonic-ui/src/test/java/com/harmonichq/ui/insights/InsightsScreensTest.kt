@@ -1,0 +1,104 @@
+package com.harmonichq.ui.insights
+
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.Text
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.harmonichq.ui.shell.HarmonicApp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/** Insights and the watched change, driven through the shell as he would use them. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35], qualifiers = "w360dp-h780dp-night-xhdpi")
+class InsightsScreensTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private fun open(link: FakeInsights) {
+        rule.setContent { HarmonicApp(insights = link) { Text("ControlX2") } }
+        rule.onNodeWithContentDescription("Insights").performClick()
+    }
+
+    @Test
+    fun theSuggestionsFollowTheEnginesOrderAndLeaveOutWhatItDidNotQueue() {
+        val titles = InsightsModel.of(Made.settingFirst).suggestions.map { it.title }
+        assertEquals(listOf("Basal", "Highs after meals", "Highs after treating lows", "Lows after meals", "Lows after correcting highs"), titles)
+        // The engine did not queue Basal here, so the pattern it ranks next leads.
+        assertEquals("Highs after meals", InsightsModel.of(Made.patternFirst).suggestions.first().title)
+    }
+
+    @Test
+    fun theFirstSuggestionIsOpenAndARowOpensInItsPlace() {
+        open(FakeInsights(Made.patternFirst))
+        rule.onNodeWithText("43 of 137 meals").assertExists()
+        rule.onNodeWithText("Lows after meals").performClick()
+        // The open one closes to its row; the tapped one shows its chart.
+        rule.onNodeWithContentDescription("Lows after meals, against Typical").assertExists()
+        rule.onNodeWithContentDescription("Highs after meals, against Typical").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Close").performClick()
+        rule.onNodeWithContentDescription("Lows after meals, against Typical").assertDoesNotExist()
+    }
+
+    @Test
+    fun aRowPrintsThePeakLevelWithItsRiseOverTypical() {
+        open(FakeInsights(Made.patternFirst))
+        // Highs after treating lows peaks at 247, 83 over Typical's 164.
+        rule.onNodeWithText("247").assertExists()
+        rule.onNodeWithText("▲ 83").assertExists()
+        rule.onNodeWithText("▼ 68").assertExists()
+    }
+
+    @Test
+    fun doneTellsTheEngineAndChangesNothingElse() {
+        val link = FakeInsights(Made.settingFirst)
+        open(link)
+        rule.onNodeWithText("Done").performClick()
+        assertEquals(listOf("done setting:basal_rate"), link.writes)
+    }
+
+    @Test
+    fun theWatchedCardOpensTheChangeAndBackReturns() {
+        open(FakeInsights(Made.patternFirst))
+        rule.onNodeWithContentDescription("Watched change").performClick()
+        rule.onNodeWithText("In range").assertExists()
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("Highs after meals").assertExists()
+    }
+
+    @Test
+    fun endTrialShowsOnlyOnceTheEngineAcceptsIt() {
+        val link = FakeInsights(Made.patternFirst)
+        open(link)
+        rule.onNodeWithContentDescription("Watched change").performClick()
+        rule.onNodeWithText("End Trial").assertDoesNotExist()
+        link.answers = Made.matured
+        rule.onNodeWithText("End Trial").performScrollTo().performClick()
+        assertEquals(listOf("end basal_rate-02-00-20261111000000"), link.writes)
+    }
+
+    @Test
+    fun nothingWatchedHasNoCard() {
+        open(FakeInsights(Made.settingFirst))
+        rule.onNodeWithContentDescription("Watched change").assertDoesNotExist()
+    }
+
+    @Test
+    fun theLastAnswersStayWhileNewOnesAreRead() {
+        val link = FakeInsights(Made.patternFirst)
+        open(link)
+        rule.waitForIdle()
+        assertTrue(link.refreshes > 0)
+        rule.onNodeWithText("Highs after meals").assertExists()
+        link.answers = Made.settingFirst
+        rule.onNodeWithText("Done").assertExists()
+    }
+}
