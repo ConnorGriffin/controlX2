@@ -99,8 +99,7 @@ class ConnectIqWatchTest {
 
     @Test fun `a message that fails leaves the link answering the next one`() = runTest {
         running {
-            garmin.ready()
-            runCurrent()
+            readied()
             pump.historyFails = true
             garmin.heard(listOf(request("bolus", "b1", "units" to 250, "carbs" to 30)))
             runCurrent()
@@ -131,6 +130,13 @@ class ConnectIqWatchTest {
     }
 
     private fun states() = garmin.sent.filter { it["type"] == "state" }
+
+    /** Ready, and the state it sends set aside. */
+    private fun TestScope.readied() {
+        garmin.ready()
+        runCurrent()
+        garmin.sent.clear()
+    }
 
     /** Ready, heard from, its first state sent and set aside. */
     private fun TestScope.heardFrom() {
@@ -167,6 +173,47 @@ class ConnectIqWatchTest {
         }
     }
 
+    // Connor's watch stayed on "No reading" after the phone's service started: the state sent
+    // before Garmin Connect was ready was dropped, and the pump connecting went to no watch
+    // app that had not spoken in this run.
+    @Test fun `the state goes to the watch as soon as Garmin Connect is ready, before the watch speaks`() = runTest {
+        running {
+            garmin.ready()
+            runCurrent()
+            assertEquals(1, states().size)
+        }
+    }
+
+    @Test fun `the pump connecting or not is sent to a watch app that has not spoken in 15 minutes`() = runTest {
+        running {
+            garmin.ready()
+            runCurrent()
+            advanceTimeBy(ConnectIqWatch.AWAKE_MS + ConnectIqWatch.STATE_EVERY_MS)
+            garmin.sent.clear()
+
+            pump.connected = false
+            advanceTimeBy(ConnectIqWatch.CHANGES_EVERY_MS + 1)
+            assertEquals(false, states().single()["pump"])
+
+            pump.connected = true
+            advanceTimeBy(ConnectIqWatch.CHANGES_EVERY_MS + 1)
+            assertEquals(listOf(false, true), states().map { it["pump"] })
+        }
+    }
+
+    @Test fun `other changes are not sent to a watch app that has not spoken in 15 minutes`() = runTest {
+        running {
+            garmin.ready()
+            runCurrent()
+            advanceTimeBy(ConnectIqWatch.AWAKE_MS + ConnectIqWatch.STATE_EVERY_MS)
+            garmin.sent.clear()
+
+            pump.onBoardMilliunits = 5120
+            advanceTimeBy(ConnectIqWatch.CHANGES_EVERY_MS * 3)
+            assertTrue(states().isEmpty())
+        }
+    }
+
     @Test fun `a bolus from the watch ending is sent at once`() = runTest {
         running {
             heardFrom()
@@ -193,8 +240,7 @@ class ConnectIqWatchTest {
 
     @Test fun `a state that does not reach the watch is sent again 5 seconds later, once`() = runTest {
         running {
-            garmin.ready()
-            runCurrent()
+            readied()
             garmin.fails = 2
             garmin.heard(listOf(request("refresh", "r1")))
             runCurrent()
@@ -211,8 +257,7 @@ class ConnectIqWatchTest {
 
     @Test fun `the state keeps being sent after a send fails`() = runTest {
         running {
-            garmin.ready()
-            runCurrent()
+            readied()
             pump.historyFails = true
             garmin.heard(listOf(request("refresh", "r1")))
             advanceTimeBy(ConnectIqWatch.STATE_EVERY_MS + 1)
@@ -226,8 +271,7 @@ class ConnectIqWatchTest {
 
     @Test fun `each new reading is sent, even long after the watch last spoke`() = runTest {
         running {
-            garmin.ready()
-            runCurrent()
+            readied()
             advanceTimeBy(ConnectIqWatch.AWAKE_MS + ConnectIqWatch.STATE_EVERY_MS)
             assertTrue("nothing on the minute without the watch", garmin.sent.none { it["type"] == "state" })
 
@@ -242,8 +286,7 @@ class ConnectIqWatchTest {
 
     @Test fun `a new reading that does not reach a closed watch app is sent again 5 seconds later`() = runTest {
         running {
-            garmin.ready()
-            runCurrent()
+            readied()
             advanceTimeBy(ConnectIqWatch.AWAKE_MS + ConnectIqWatch.STATE_EVERY_MS)
 
             garmin.fails = 1

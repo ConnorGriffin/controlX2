@@ -97,6 +97,9 @@ class WatchLink(
      */
     fun changed() = known() != sentKnown
 
+    /** True when the pump is connected, or not, unlike in the state last sent. */
+    fun pumpChanged() = pump.connected != sentKnown?.first()
+
     private fun known(): List<Any?> = listOf(pump.connected, pump.onBoardMilliunits, pump.lastBolus, requests()?.current())
     @Volatile private var sentKnown: List<Any?>? = null
 
