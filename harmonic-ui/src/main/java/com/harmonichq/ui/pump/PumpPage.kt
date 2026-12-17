@@ -291,7 +291,7 @@ private fun basal(milliunits: Int) = String.format(Locale.US, "%.2f", milliunits
 /** The carb ratio in grams per unit, with no trailing zeros: 10000 is 10, 7500 is 7.5. */
 private fun carbRatio(thousandths: Long) = BigDecimal.valueOf(thousandths, 3).stripTrailingZeros().toPlainString()
 
-private fun ago(d: Duration) = "${span(d)} ago"
+internal fun ago(d: Duration) = "${span(d)} ago"
 
 private fun left(d: Duration) = if (d.isNegative) "Ended" else "${span(d)} left"
 

@@ -31,6 +31,10 @@ import com.harmonichq.ui.components.BottomBar
 import com.harmonichq.ui.components.NavRail
 import com.harmonichq.ui.components.Tab
 import com.harmonichq.ui.components.TopBar
+import com.harmonichq.ui.dexcom.DexcomLink
+import com.harmonichq.ui.dexcom.DexcomPage
+import com.harmonichq.ui.dexcom.settingsState
+import com.harmonichq.ui.now.KeepNowCurrent
 import com.harmonichq.ui.now.NowLink
 import com.harmonichq.ui.now.NowPage
 import com.harmonichq.ui.now.NowPanelHost
@@ -45,12 +49,14 @@ import com.harmonichq.ui.settings.SettingsPage
 import com.harmonichq.ui.settings.SettingsStatus
 import com.harmonichq.ui.theme.HarmonicColors
 import com.harmonichq.ui.theme.HarmonicTheme
+import java.time.Instant
 
 private const val SETTINGS = "settings"
 private const val CONTROLX2 = "controlx2"
 private const val BEFORE_YOU_PAIR = "before-you-pair"
 private const val PAIR_PUMP = "pair-pump"
 private const val GLOSSARY = "glossary"
+private const val DEXCOM = "dexcom"
 
 /**
  * Harmonic's phone app: five tabs with Now first, and Settings behind the gear.
@@ -66,8 +72,10 @@ private const val GLOSSARY = "glossary"
  *
  * [now] feeds Now with [pump], and its Bolus and Log carbs panels, which slide up over the tabs too.
  *
- * Settings reads [settings] when it opens and each time the app comes back to it. Its Glossary
- * opens the glossary; Send a problem report calls [onProblemReport].
+ * Settings reads [settings] when it opens and each time the app comes back to it. Its Dexcom row
+ * follows [dexcom] and opens the Dexcom page; with no [dexcom] the row is hidden. Both tell a
+ * reading's age by Now's clock. Its Glossary opens the glossary; Send a problem report calls
+ * [onProblemReport].
  *
  * [controlX2] is ControlX2's own app, shown full screen from Settings until each of its
  * screens is replaced. [openControlX2] opens it directly, for ControlX2's launcher shortcuts.
@@ -79,6 +87,7 @@ fun HarmonicApp(
     badges: Map<Tab, Badge> = emptyMap(),
     pump: PumpLink = PumpLink.None,
     now: NowLink = NowLink.None,
+    dexcom: DexcomLink? = null,
     settings: () -> SettingsStatus = { SettingsStatus() },
     onProblemReport: () -> Unit = {},
     navController: NavHostController = rememberNavController(),
@@ -155,13 +164,22 @@ fun HarmonicApp(
                                     status = settings()
                                     onPauseOrDispose {}
                                 }
+                                KeepNowCurrent(now)
                                 SettingsPage(
                                     status = status,
                                     onBack = { navController.popBackStack() },
+                                    dexcom = dexcom?.account?.settingsState(Instant.ofEpochMilli(now.state.nowMs)),
+                                    onDexcom = { navController.navigate(DEXCOM) },
                                     onGlossary = { navController.navigate(GLOSSARY) },
                                     onProblemReport = onProblemReport,
                                     onControlX2 = { navController.navigate(CONTROLX2) },
                                 )
+                            }
+                            if (dexcom != null) {
+                                composable(DEXCOM) {
+                                    KeepNowCurrent(now)
+                                    DexcomPage(dexcom, Instant.ofEpochMilli(now.state.nowMs), onBack = { navController.popBackStack() })
+                                }
                             }
                             composable(GLOSSARY) {
                                 GlossaryPage(onBack = { navController.popBackStack() })

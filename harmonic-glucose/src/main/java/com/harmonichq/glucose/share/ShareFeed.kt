@@ -10,7 +10,8 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * Glucose from Dexcom Share. [signIn] and [poll] make network requests, so
  * call them off the main thread; the caller runs [poll] again after the delay
- * it returns.
+ * it returns. [signOut] never waits behind a request: an ask under way when it
+ * comes writes nothing.
  */
 class ShareFeed internal constructor(
     private val store: ReadingStore,
@@ -22,8 +23,13 @@ class ShareFeed internal constructor(
     private val latestFlow = MutableStateFlow(store.latest())
     override val changes: StateFlow<GlucoseReading?> = latestFlow
 
-    private val stateFlow = MutableStateFlow(initialState())
-    override val state: StateFlow<FeedState> = stateFlow
+    private val stateFlow: MutableStateFlow<FeedState>
+    override val state: StateFlow<FeedState>
+
+    private val usernameFlow: MutableStateFlow<String?>
+
+    /** The username signed in, or null. Kept here, so showing it never decrypts the stored sign-in. */
+    val username: StateFlow<String?>
 
     /** Failed polls in a row, for backing off. */
     private var failures = 0
@@ -32,7 +38,28 @@ class ShareFeed internal constructor(
      * Dexcom's refusal of the sign-in, kept here as well as in the stored
      * sign-in, so the feed stops even when saving the refusal fails.
      */
-    @Volatile private var refusal: Refusal? = logins.load()?.refused
+    @Volatile private var refusal: Refusal?
+
+    /**
+     * Held by every write, briefly and never across a request, so a sign-out
+     * can't be undone by an ask still under way.
+     */
+    private val writes = Any()
+
+    /** Moves on at each sign-in and sign-out; an ask begun before it moved writes nothing. Guarded by [writes]. */
+    private var epoch = 0L
+
+    /** The ask was overtaken by a sign-in or sign-out, and its answer is dropped. */
+    private class Overtaken : Exception()
+
+    init {
+        val login = logins.load()
+        refusal = login?.refused
+        stateFlow = MutableStateFlow(if (login == null) FeedState.SIGNED_OUT else login.refused?.state ?: FeedState.WORKING)
+        state = stateFlow
+        usernameFlow = MutableStateFlow(login?.username)
+        username = usernameFlow
+    }
 
     /** Dexcom's clock minus the phone's, from the last read; null until one is measured. */
     @Volatile private var clockOffsetMs: Long? = null
@@ -49,9 +76,6 @@ class ShareFeed internal constructor(
 
     override fun since(sinceMs: Long): List<GlucoseReading> = store.since(sinceMs)
 
-    /** The username signed in, or null. */
-    fun username(): String? = logins.load()?.username
-
     /** When this phone received its first reading, or null. */
     fun firstArrivedMs(): Long? = store.firstArrivedMs()
 
@@ -61,26 +85,44 @@ class ShareFeed internal constructor(
      */
     @Synchronized
     fun signIn(server: ShareServer, username: String, password: String): FeedState {
-        val previous = logins.load()
-        if (previous == null || previous.username != username || previous.server != server) {
-            store.clear()
-            latestFlow.value = null
+        synchronized(writes) {
+            epoch++
+            val previous = logins.load()
+            if (previous == null || previous.username != username || previous.server != server) {
+                store.clear()
+                latestFlow.value = null
+            }
+            logins.save(Login(server, username, password))
+            usernameFlow.value = username
+            refusal = null
+            failures = 0
         }
-        logins.save(Login(server, username, password))
-        refusal = null
-        failures = 0
         poll()
         return stateFlow.value
     }
 
-    /** Forgets the sign-in and the readings. */
-    @Synchronized
-    fun signOut() {
+    /** Forgets the sign-in and the readings, at once, even while an ask is under way. */
+    fun signOut() = forget(markSignedOut())
+
+    /**
+     * The first half of [signOut], which touches no file: from now the feed is
+     * signed out and an ask under way writes nothing. Returns the mark [forget] takes.
+     */
+    internal fun markSignedOut(): Long = synchronized(writes) {
+        epoch++
+        refusal = null
+        failures = 0
+        latestFlow.value = null
+        usernameFlow.value = null
+        stateFlow.value = FeedState.SIGNED_OUT
+        epoch
+    }
+
+    /** Deletes the sign-in and the readings, unless a sign-in has come since [markSignedOut]. */
+    internal fun forget(signedOut: Long) = synchronized(writes) {
+        if (epoch != signedOut) return@synchronized
         logins.clear()
         store.clear()
-        refusal = null
-        latestFlow.value = null
-        stateFlow.value = FeedState.SIGNED_OUT
     }
 
     /**
@@ -89,40 +131,55 @@ class ShareFeed internal constructor(
      * be asked until the next sign-in.
      */
     @Synchronized
-    fun poll(): Long? = askShare().also { nextAskMs = it }
-
-    private fun askShare(): Long? {
-        refusal?.let { return stop(it.state) }
-        var login = logins.load() ?: return stop(FeedState.SIGNED_OUT)
-        login.refused?.let { refusal = it; return stop(it.state) }
+    fun poll(): Long? {
+        val asked = synchronized(writes) { epoch }
         return try {
-            if (login.sessionId == null) login = openSession(login)
+            askShare(asked)
+        } catch (e: Overtaken) {
+            null
+        }.also { nextAskMs = it }
+    }
+
+    /** Runs [block] under [writes], unless a sign-in or sign-out has come since the ask began. */
+    private inline fun <T> write(asked: Long, block: () -> T): T = synchronized(writes) {
+        if (epoch != asked) throw Overtaken()
+        block()
+    }
+
+    private fun askShare(asked: Long): Long? {
+        refusal?.let { return stop(asked, it.state) }
+        var login = logins.load() ?: return stop(asked, FeedState.SIGNED_OUT)
+        login.refused?.let { why -> write(asked) { refusal = why }; return stop(asked, why.state) }
+        return try {
+            if (login.sessionId == null) login = openSession(asked, login)
             val fetched = try {
                 fetch(login)
             } catch (e: ShareError.SessionExpired) {
-                login = openSession(login.copy(sessionId = null))
+                login = openSession(asked, login.copy(sessionId = null))
                 fetch(login)
             }
-            val added = store.addAll(fetched)
-            if (added.isNotEmpty()) latestFlow.value = store.latest()
-            failures = 0
-            val latest = store.latest()
-            stateFlow.value = if (latest == null || clock() - latest.timeMs > NO_READINGS_AFTER_MS) {
-                FeedState.NO_READINGS
-            } else {
-                FeedState.WORKING
+            write(asked) {
+                val added = store.addAll(fetched)
+                if (added.isNotEmpty()) latestFlow.value = store.latest()
+                failures = 0
+                val latest = store.latest()
+                stateFlow.value = if (latest == null || clock() - latest.timeMs > NO_READINGS_AFTER_MS) {
+                    FeedState.NO_READINGS
+                } else {
+                    FeedState.WORKING
+                }
+                nextAsk(latest)
             }
-            nextAsk(latest)
         } catch (e: ShareError.WrongPassword) {
-            refuse(login, Refusal.WRONG_PASSWORD)
+            refuse(asked, login, Refusal.WRONG_PASSWORD)
         } catch (e: ShareError.AccountLocked) {
-            refuse(login, Refusal.ACCOUNT_LOCKED)
+            refuse(asked, login, Refusal.ACCOUNT_LOCKED)
         } catch (e: ShareError.SignInRefused) {
-            refuse(login, Refusal.SIGN_IN_REFUSED)
+            refuse(asked, login, Refusal.SIGN_IN_REFUSED)
         } catch (e: ShareError.NoInternet) {
-            fail(FeedState.NO_INTERNET)
+            fail(asked, FeedState.NO_INTERNET)
         } catch (e: ShareError) {
-            fail(FeedState.DEXCOM_NOT_ANSWERING)
+            fail(asked, FeedState.DEXCOM_NOT_ANSWERING)
         }
     }
 
@@ -130,25 +187,27 @@ class ShareFeed internal constructor(
      * Stops asking until the next sign-in. If the refusal cannot be saved, the
      * sign-in is deleted instead, so no later start can try the password again.
      */
-    private fun refuse(login: Login, why: Refusal): Long? {
+    private fun refuse(asked: Long, login: Login, why: Refusal): Long? = write(asked) {
         refusal = why
         try {
             logins.save(login.copy(sessionId = null, refused = why))
         } catch (e: Exception) {
             logins.clear()
+            usernameFlow.value = null
         }
-        return stop(why.state)
+        stateFlow.value = why.state
+        null
     }
 
     /** Opens a session, finding the account id first when it is not yet known. */
-    private fun openSession(login: Login): Login {
+    private fun openSession(asked: Long, login: Login): Login {
         val found = if (login.accountId != null) login else {
             // Saved before the next request, so a retry sends the password once, not twice.
             login.copy(accountId = client.accountId(login.server, login.username, login.password))
-                .also { logins.save(it) }
+                .also { write(asked) { logins.save(it) } }
         }
         val session = client.sessionId(found.server, found.accountId!!, found.password)
-        return found.copy(sessionId = session).also { logins.save(it) }
+        return found.copy(sessionId = session).also { write(asked) { logins.save(it) } }
     }
 
     /**
@@ -187,20 +246,15 @@ class ShareFeed internal constructor(
         }
     }
 
-    private fun fail(state: FeedState): Long {
+    private fun fail(asked: Long, state: FeedState): Long = write(asked) {
         stateFlow.value = state
         failures++
-        return BACKOFF_MS[(failures - 1).coerceAtMost(BACKOFF_MS.lastIndex)]
+        BACKOFF_MS[(failures - 1).coerceAtMost(BACKOFF_MS.lastIndex)]
     }
 
-    private fun stop(state: FeedState): Long? {
+    private fun stop(asked: Long, state: FeedState): Long? = write(asked) {
         stateFlow.value = state
-        return null
-    }
-
-    private fun initialState(): FeedState {
-        val login = logins.load() ?: return FeedState.SIGNED_OUT
-        return login.refused?.state ?: FeedState.WORKING
+        null
     }
 
     companion object {

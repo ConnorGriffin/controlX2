@@ -50,7 +50,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.harmonichq.ui.pump.PumpLink
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /** The chart's hours. */
 private val HOURS = listOf(3, 6, 12, 24)
@@ -65,18 +64,13 @@ private val HOURS = listOf(3, 6, 12, 24)
 internal fun NowPage(link: NowLink, pump: PumpLink, panels: NowPanels, onSettings: () -> Unit) {
     // While the app is in front, as the Pump tab reads; not in the background. The clock and the
     // bolus in progress each second, the pump's values each minute.
+    KeepNowCurrent(link)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(link, pump, lifecycle) {
+    LaunchedEffect(pump, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            launch {
-                while (true) {
-                    pump.refresh(profile = false)
-                    delay(60_000)
-                }
-            }
             while (true) {
-                link.refresh()
-                delay(1_000)
+                pump.refresh(profile = false)
+                delay(60_000)
             }
         }
     }
@@ -241,5 +235,22 @@ private fun Actions(model: NowModel, panels: NowPanels) {
             "Log carbs", onClick = panels::openLog, kind = ButtonKind.Secondary,
             icon = HarmonicIcons.Carbs, iconTint = HarmonicColors.Meal, modifier = wide,
         )
+    }
+}
+
+/**
+ * Moves Now's clock, and reads the bolus in progress again, each second while the app is in front.
+ * The app's one clock: every screen that shows an age reads [NowState.nowMs] and runs this.
+ */
+@Composable
+internal fun KeepNowCurrent(link: NowLink) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(link, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                link.refresh()
+                delay(1_000)
+            }
+        }
     }
 }

@@ -60,7 +60,7 @@ class ShareFeedTest {
         assertEquals(t0, feed.latest()!!.timeMs)
         assertEquals(t0, feed.changes.value!!.timeMs)
         assertEquals(listOf(1440), server.readMinutes)
-        assertEquals(server.username, feed.username())
+        assertEquals(server.username, feed.username.value)
     }
 
     @Test fun `a wrong password is asked once and then never again`() {
@@ -245,6 +245,51 @@ class ShareFeedTest {
         assertNull(feed.latest())
         assertEquals(FeedState.SIGNED_OUT, feed.state.value)
         assertNull(feed.poll())
+    }
+
+    @Test fun `signing out during a stuck ask takes effect at once and drops the ask's answer`() {
+        server.entries += day(t0, hours = 1)
+        signIn()
+        val held = java.util.concurrent.CountDownLatch(1)
+        server.holdReads = held
+        now += 5 * min
+        val reads = server.readCalls
+        val asking = kotlin.concurrent.thread { feed.poll() }
+        try {
+            while (server.readCalls == reads) Thread.sleep(5) // the ask is waiting on Share
+            val started = System.nanoTime()
+            feed.signOut()
+            assertTrue("sign-out waited behind the ask", System.nanoTime() - started < 500_000_000L)
+            assertEquals(FeedState.SIGNED_OUT, feed.state.value)
+            assertNull(feed.changes.value)
+            assertNull(feed.username.value)
+            assertFalse(loginFile.exists())
+            assertNull(feed.latest())
+        } finally {
+            held.countDown()
+            asking.join()
+        }
+        // The ask's answer came after the sign-out and changed nothing.
+        assertEquals(FeedState.SIGNED_OUT, feed.state.value)
+        assertNull(feed.latest())
+        assertNull(feed.changes.value)
+        assertFalse(loginFile.exists())
+        assertNull(feed.nextAskMs)
+    }
+
+    @Test fun `the username is known without decrypting the stored sign-in`() {
+        server.entries += day(t0, hours = 1)
+        signIn()
+        var decrypts = 0
+        val again = ShareFeed(ReadingStore(context, "test-readings.db") { now }, LoginStore(loginFile) { decrypts++; key },
+            ShareClient(server.baseUrl), { now })
+        val opened = decrypts
+        repeat(5) { assertEquals(server.username, again.username.value) }
+        assertEquals(opened, decrypts)
+        again.signOut()
+        assertNull(again.username.value)
+        again.signIn(ShareServer.US, server.username, server.password)
+        assertEquals(server.username, again.username.value)
     }
 
     @Test fun `an unknown answer to a sign-in stops and is never asked again`() {
