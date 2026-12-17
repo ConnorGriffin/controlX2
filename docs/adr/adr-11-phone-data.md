@@ -24,6 +24,12 @@ Dexcom Share readings go in through `upsert_cgm`. When the pump also logs the sa
 
 `HarmonicData.start`, called from `CommService`, writes both every five minutes. Pump history is written a week at a time, each week with the day before it, so a bolus always meets its request and a delivery's length is never cut at a week's edge. Each pass starts a day before the last event it stored.
 
+## The pump's settings (issue #58)
+
+The website's fetch also captured the pump's settings every hour: Tandem Source's `settings.details` (every profile with its segments, which profile is active, and the Control-IQ sleep schedules), parsed by the engine's `parse_pump_settings` into a `profile_settings` capture. The engine finds a change the person made on the pump by comparing consecutive captures, so Insights watches a change only when captures exist on both sides of it.
+
+The phone reads the same values from the pump over Bluetooth (`PumpSettingsDetails`, through the Tandem Source upload's read-only allowlist), builds the same shape in the pump's own units, and hands it to the same parser and capture write (`feed.record_settings`). It captures every hour, and at the next five-minute pass after ControlX2 stores a profile or sleep-schedule change record from the pump's history. The phone writes every table the website's fetch wrote; a test names them from the engine's own list.
+
 ## Moving the website's history
 
 `harmonic_data.move.move_history` copies the website's export (a `sqlite3 .backup` of its database) into the phone's store, table by table, after the engine's own `Store.open` brings a private copy of the export to the phone engine's schema.

@@ -260,7 +260,7 @@ class CommService : Service(), CommServiceCallbacks {
         ControlX2PumpLink.attach(applicationContext, ::isPumpReadyForHistoryFetch, ::sendPumpCommMessages, ::sendPumpCommBolusMessage) { pumpCommHandler?.getPumpSid() }
         HarmonicBolus.requests(applicationContext)
         com.harmonichq.watch.HarmonicWatch.start(applicationContext, historyLogRepo) // Harmonic (#8): the watch's messages
-        com.harmonichq.data.HarmonicData.start(applicationContext, historyLogRepo) { pumpCommHandler?.getPumpSid() ?: Prefs(applicationContext).currentPumpSid().takeIf { it >= 0 } } // Harmonic (#11): the engine's store
+        com.harmonichq.data.HarmonicData.start(applicationContext, historyLogRepo, readSettings = { tandemSourceUpload?.readSettings() ?: error("pump reads not ready") }) { pumpCommHandler?.getPumpSid() ?: Prefs(applicationContext).currentPumpSid().takeIf { it >= 0 } } // Harmonic (#11, #58): the engine's store, the pump's settings included
 
         // Initialize and start HTTP Debug API service
         httpDebugApiService = HttpDebugApiService(applicationContext)

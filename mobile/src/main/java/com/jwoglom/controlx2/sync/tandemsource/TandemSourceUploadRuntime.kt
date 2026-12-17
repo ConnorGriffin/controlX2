@@ -12,6 +12,7 @@ import com.jwoglom.controlx2.sync.tandemsource.upload.UploadHistory
 import com.jwoglom.controlx2.sync.tandemsource.upload.UploadProblem
 import com.jwoglom.controlx2.sync.tandemsource.upload.UploadPumpReads
 import com.jwoglom.controlx2.sync.tandemsource.upload.UploaderApi
+import com.jwoglom.controlx2.sync.tandemsource.upload.settings.PumpSettingsDetails
 import com.jwoglom.controlx2.util.HistoryLogFetcher
 import com.jwoglom.pumpx2.pump.TandemError
 import com.jwoglom.pumpx2.pump.messages.Message
@@ -44,6 +45,9 @@ class TandemSourceUploadRuntime(
     fun onPumpMessage(message: Message) = transport.onPumpMessage(message)
 
     fun onPumpError(error: TandemError) = transport.onPumpError(error)
+
+    /** The pump's profiles and sleep schedules, read through the same read-only allowlist. */
+    suspend fun readSettings(): String = PumpSettingsDetails.read(reads)
 
     fun newSession(api: UploaderApi): TandemSourceUploadSession {
         val sid = pumpSid() ?: throw TandemSourceUploadException("no pump paired", problem = UploadProblem.PUMP)

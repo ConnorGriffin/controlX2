@@ -1,4 +1,5 @@
-"""The phone's own feeds into Harmonic's store: pump history, Dexcom readings, carbs.
+"""The phone's own feeds into Harmonic's store: pump history, the pump's settings,
+Dexcom readings, carbs.
 
 Pump history arrives as plain records, one per pump event, named and shaped like
 the Tandem Source events the website's fetch reads (``LidBasalDelivery`` with
@@ -20,7 +21,8 @@ from datetime import datetime, timezone
 from functools import cache
 
 from ciq_autotune.events import CarbEntry
-from ciq_autotune.store import Store
+from ciq_autotune.settings import parse_pump_settings
+from ciq_autotune.store import Store, wall_clock_now
 from ciq_autotune.tandemsource_map import events_to_rows
 
 # Seconds from 1970 to the pump's 2008-01-01 epoch.
@@ -107,6 +109,22 @@ def record_glucose(store_path: str, tz: str, readings_json: str) -> int:
             for r in json.loads(readings_json)]
     with Store.open(store_path) as store:
         return store.upsert_cgm(rows)
+
+
+def record_settings(store_path: str, tz: str, settings_json: str) -> int:
+    """Write one capture of the pump's settings, read from the pump; returns profile rows written.
+
+    ``settings_json`` is the shape Tandem Source's ``settings.details`` has, which the
+    website's fetch captured hourly: ``profiles`` (``activeIdp`` and each ``profile`` with
+    its ``timeDependentSegments``) and ``controlIqSettings`` (the sleep schedules), in the
+    pump's own units. It goes through the engine's own parser and capture write, exactly as
+    a website fetch does, stamped now on the pump's wall clock after every earlier capture.
+    """
+    use_zone(tz)
+    settings = parse_pump_settings(json.loads(settings_json))
+    with Store.open(store_path) as store:
+        captured_at = wall_clock_now(after=store.latest_server_stamp())
+        return store.upsert_settings_snapshot(captured_at.strftime("%Y-%m-%d %H:%M:%S"), settings)
 
 
 def log_carbs(store_path: str, tz: str, wall_time: str, grams: float, note: str | None = None) -> int:
