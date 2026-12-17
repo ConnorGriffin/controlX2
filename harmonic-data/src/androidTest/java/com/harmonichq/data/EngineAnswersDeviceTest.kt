@@ -7,7 +7,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.harmonichq.ui.day.DayState
 import com.harmonichq.ui.day.Prompt
 import com.harmonichq.ui.day.PromptAnswer
-import com.harmonichq.ui.overview.OverviewAnswer
 import com.harmonichq.ui.overview.Window
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -64,15 +63,17 @@ class EngineAnswersDeviceTest {
     @Test
     fun overviewAnswersEveryWindowAndARestartOpensOnThem() {
         val overview = onMain { EngineOverview(context) }
-        val answers = Window.entries.associateWith { w -> waitFor<OverviewAnswer>("$w answer") { overview.answer(w) } }
+        waitFor("every piece") { overview.takeIf { !it.updating } }
+        val answers = Window.entries.associateWith { w -> onMain { overview.answer(w)!! } }
         assertEquals(98.6, answers.getValue(Window.Days14).outcomes.metrics.tir!!, 0.0)
         assertEquals(4033, answers.getValue(Window.Days14).outcomes.metrics.nReadings)
         assertEquals(99.4, answers.getValue(Window.Days30).outcomes.metrics.tir!!, 0.0)
         assertEquals(48, answers.getValue(Window.Days90).basal.size)
 
-        // The app starts again: the saved answers are the same answers.
+        // The app starts again: the saved answers are the same answers, and current.
         val again = onMain { EngineOverview(context) }
-        Window.entries.forEach { w -> assertEquals(answers[w], waitFor("$w saved answer") { again.answer(w) }) }
+        Window.entries.forEach { w -> assertEquals(answers[w], waitFor("$w saved answer") { again.answer(w)?.takeIf { it.basal.isNotEmpty() } }) }
+        assertEquals(false, onMain { again.updating })
     }
 
     @Test
@@ -100,6 +101,8 @@ class EngineAnswersDeviceTest {
         val both = waitFor("the low's carbs") { day.state.days[june30]?.carbEntries?.takeIf { it.size == 2 } }
         assertEquals(listOf(low.anchorT to "low-prompt", at to "manual"), both.map { it.t to it.source })
         assertEquals(DayState(today = LocalDate.of(2024, 7, 2)).targetRange, onMain { day.state.targetRange })
+        waitFor("Day caught up") { day.takeIf { !it.updating } }
+        Unit
     }
 
     @Test

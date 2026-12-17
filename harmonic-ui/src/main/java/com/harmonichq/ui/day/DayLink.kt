@@ -16,6 +16,12 @@ import java.time.YearMonth
 interface DayLink {
     val state: DayState
 
+    /**
+     * The answers shown are older than the phone's history: newer ones are being worked out in
+     * the background, and replace them when they land.
+     */
+    val updating: Boolean get() = false
+
     /** Day [date] is on screen: answer it, if not already answered or if its answer is out of date. */
     fun open(date: LocalDate)
 

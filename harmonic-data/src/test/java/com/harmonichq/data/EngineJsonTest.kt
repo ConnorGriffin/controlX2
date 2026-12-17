@@ -48,9 +48,10 @@ class EngineJsonTest {
         assertEquals(96, pooled.bins.size)
         assertEquals(124.0, pooled.bins[0].p90, 0.0)
 
-        assertEquals(48, thirty.basal.size)
-        assertEquals(BasalSlot(0, 0.6, BasalEstimate(0.6, 0.6, 0.6), false, null), thirty.basal[0])
-        assertEquals(BasalSlot(6, 0.6, BasalEstimate(0.48, 0.48, 0.48), true, "lower"), thirty.basal[6])
+        val basal = EngineJson.basal(read("basal-30.json"))!!
+        assertEquals(48, basal.size)
+        assertEquals(BasalSlot(0, 0.6, BasalEstimate(0.6, 0.6, 0.6), false, null), basal[0])
+        assertEquals(BasalSlot(6, 0.6, BasalEstimate(0.48, 0.48, 0.48), true, "lower"), basal[6])
 
         // The engine serves no 10th or 90th percentile and no time to peak.
         assertEquals(3, thirty.mealSize.horizonHours)
@@ -105,6 +106,7 @@ class EngineJsonTest {
         assertNull(EngineJson.day(LocalDate.of(2024, 6, 30), "null"))
         assertNull(EngineJson.navigator("null"))
         assertTrue(EngineJson.overview("""{"14": null, "30": null, "90": null}""").isEmpty())
+        assertNull(EngineJson.basal("null"))
         assertNull(EngineJson.frame("""{"earliest_data_day": null, "latest_data_day": null, "target_range": {"low": 70, "high": 180}, "prompts": null}""").prompts)
     }
 }

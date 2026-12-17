@@ -56,7 +56,7 @@ internal object EngineJson {
 
     // --- Overview ----------------------------------------------------------------------------
 
-    /** `answers.overview`: each window answered. */
+    /** `answers.overview`: each window answered, without its basal estimate ([basal]), which is empty here. */
     fun overview(json: String): Map<Window, OverviewAnswer> {
         val o = JSONObject(json)
         return Window.entries.mapNotNull { w -> o.optJSONObject(w.days.toString())?.let { w to overviewAnswer(it) } }.toMap()
@@ -65,10 +65,13 @@ internal object EngineJson {
     private fun overviewAnswer(o: JSONObject) = OverviewAnswer(
         outcomes = outcomes(o.getJSONObject("outcomes")),
         timeOfDay = timeOfDay(o.getJSONObject("time_of_day")),
-        basal = o.getJSONArray("basal").objects().map(::basalSlot),
+        basal = emptyList(),
         mealSize = mealSize(o.getJSONObject("meal_size")),
         insulin = insulin(o.getJSONObject("insulin")),
     )
+
+    /** `answers.basal`: one window's 48 basal slots, or null when none is saved. */
+    fun basal(json: String): List<BasalSlot>? = if (json == "null") null else JSONArray(json).objects().map(::basalSlot)
 
     private fun outcomes(o: JSONObject): Outcomes {
         val p = o.getJSONObject("previous")

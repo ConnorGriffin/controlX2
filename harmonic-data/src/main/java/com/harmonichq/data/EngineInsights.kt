@@ -1,9 +1,6 @@
 package com.harmonichq.data
 
 import android.content.Context
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import com.chaquo.python.PyException
 import com.harmonichq.ui.insights.Acknowledgment
 import com.harmonichq.ui.insights.Candidate
@@ -22,6 +19,8 @@ import java.time.LocalDateTime
  * Insights from the harmonic server's own routes on the phone (`harmonic_data/server.py`). It
  * opens on the answers it last read, saved beside the store, then reads again in the background:
  * when Insights asks ([refresh]), and after each write to the store while Harmonic is on screen.
+ * Its read takes its turn after the Overview's and Day's ([Turns]); [updating] says while the
+ * answers shown are older than the store.
  *
  * Each write goes through the server's own route, which keeps the follow-up rules: Snooze and
  * Restore are its guidance preferences, Done records a Plan, End Trial saves the Trial's verdicts.
@@ -35,30 +34,35 @@ class EngineInsights internal constructor(
 ) : InsightsLink {
     private val app = context.applicationContext
     private val saved get() = File(HarmonicData.storeFile(app).path + ".insights.json")
-    private var held by mutableStateOf<InsightsJson.Read?>(null)
+    private val read = Held<InsightsJson.Read>()
     private var opened = false
     private var writesMade = 0
 
     private val asks = Asks(scope) {
+        val since = HarmonicData.writes.value
         if (!opened) {
             opened = true
-            val last = withContext(Dispatchers.IO) { runCatching { InsightsJson.read(saved.readText()) }.getOrNull() }
-            if (held == null) held = last
+            // The last read, from before this start: shown at once, as older than the store.
+            val last = withContext(Dispatchers.IO) { runCatching { saved.readText() }.getOrNull() }
+            if (last != null && read.value == null) read.land(Engine.Answer(last, current = false), since) { runCatching { InsightsJson.read(it) }.getOrNull() }
         }
+        read.asked(since)
         // A read a write crossed is from before it: the read the write asks for lands instead.
         val made = writesMade
-        val json = HarmonicData.insights(app)
+        val json = Turns.take(Turns.INSIGHTS) { HarmonicData.insights(app) }
         if (writesMade != made) return@Asks
-        held = InsightsJson.read(json)
+        read.land(Engine.Answer(json, current = true), since) { InsightsJson.read(it) }
         withContext(Dispatchers.IO) { saved.writeText(json) }
     }
 
-    override val answers: InsightsAnswers? get() = held?.answers
+    override val answers: InsightsAnswers? get() = read.value?.answers
+
+    override val updating: Boolean get() = !read.current
 
     override fun refresh() = asks.ask()
 
     override fun snooze(subject: String) {
-        val token = held?.tokens?.get(subject) ?: return
+        val token = read.value?.tokens?.get(subject) ?: return
         write("snooze", subject, token) {
             it.copy(queued = false, setAside = true, decidedAt = EngineJson.time(LocalDateTime.now()))
         }
@@ -69,12 +73,12 @@ class EngineInsights internal constructor(
     }
 
     override fun done(subject: String) {
-        val token = held?.tokens?.get(subject) ?: return
+        val token = read.value?.tokens?.get(subject) ?: return
         write("done", subject, token) { it.copy(queued = false, acknowledgment = Acknowledgment("waiting")) }
     }
 
     override fun endTrial(trialId: String) {
-        held = held?.let { h ->
+        read.change { h ->
             InsightsJson.Read(
                 h.answers.copy(changes = h.answers.changes.copy(activeId = null, activeKind = null, canFinishTrial = false)),
                 h.tokens,
@@ -85,7 +89,7 @@ class EngineInsights internal constructor(
 
     /** Shows [change] on the [subject]'s candidate at once, then sends the write. */
     private fun write(name: String, subject: String, vararg rest: String, change: (Candidate) -> Candidate) {
-        held = held?.let { h ->
+        read.change { h ->
             val candidates = h.answers.guidance.candidates.map { if (it.subject == subject) change(it) else it }
             InsightsJson.Read(h.answers.copy(guidance = h.answers.guidance.copy(candidates = candidates)), h.tokens)
         }

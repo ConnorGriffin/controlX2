@@ -17,6 +17,12 @@ interface OverviewLink {
     /** The last answer for [window], or null before the engine has answered for it once. */
     fun answer(window: Window): OverviewAnswer?
 
+    /**
+     * The answers shown are older than the phone's history: newer ones are being worked out in
+     * the background, and replace them when they land.
+     */
+    val updating: Boolean get() = false
+
     /** Asks the engine for every window again. Called when Overview opens and when the app returns to it. */
     fun refresh()
 

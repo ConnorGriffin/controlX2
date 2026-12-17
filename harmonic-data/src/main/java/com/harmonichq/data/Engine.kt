@@ -1,41 +1,56 @@
 package com.harmonichq.data
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.chaquo.python.Kwarg
+import com.chaquo.python.PyObject
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import timber.log.Timber
 import java.io.File
+import java.util.PriorityQueue
 
 /**
- * The engine's answers on the phone (`harmonic_data/answers.py`), one computation at a time,
- * apart from the store's writer so a write never waits for an answer. Every answer is kept in
- * the engine's derived-results file beside the store, so the next start opens on it.
+ * The engine's answers on the phone (`harmonic_data/answers.py`). A saved answer is read at once,
+ * beside any computation. Computations take [Turns], one at a time, lightest and most needed
+ * first, apart from the store's writer so a write never waits for an answer. Every answer is
+ * kept in the engine's derived-results file beside the store, so the next start opens on it.
  */
 internal class Engine(context: Context) {
     private val app = context.applicationContext
     private val answers by lazy { HarmonicData.python(app).getModule("harmonic_data.answers") }
     private val store: String get() = HarmonicData.storeFile(app).path
 
-    suspend fun overview(saved: Boolean) = read { answers.callAttr("overview", store, saved).toString() }
-    suspend fun status(saved: Boolean) = read { answers.callAttr("status", store, saved).toString() }
-    suspend fun day(iso: String, saved: Boolean) = read { answers.callAttr("day", store, iso, saved).toString() }
-    suspend fun navigator(month: String, saved: Boolean) = read { answers.callAttr("navigator", store, month, saved).toString() }
+    /** One answer, and whether it is for the store as it is now. */
+    class Answer(val json: String, val current: Boolean)
 
-    private suspend fun read(call: () -> String): String = withContext(reader) {
-        forgetOtherEngines(app)
-        call()
+    suspend fun overview(saved: Boolean) = read(Turns.OVERVIEW, saved) { answers.callAttr("overview", store, it) }
+    suspend fun basal(days: Int, saved: Boolean) = read(Turns.basal(days), saved) { answers.callAttr("basal", store, days, it) }
+    suspend fun status(saved: Boolean) = read(Turns.DAY_FRAME, saved) { answers.callAttr("status", store, it) }
+    suspend fun day(iso: String, saved: Boolean) = read(Turns.DAY, saved) { answers.callAttr("day", store, iso, it) }
+    suspend fun navigator(month: String, saved: Boolean) = read(Turns.MONTH, saved) { answers.callAttr("navigator", store, month, it) }
+
+    private suspend fun read(turn: Int, saved: Boolean, call: (Kwarg) -> PyObject): Answer {
+        val json = if (saved) {
+            withContext(Dispatchers.IO) { forgetOtherEngines(app); call(Kwarg("saved", true)).toString() }
+        } else {
+            Turns.take(turn) { withContext(Dispatchers.IO) { forgetOtherEngines(app); call(Kwarg("saved", false)).toString() } }
+        }
+        val o = JSONObject(json)
+        return Answer(o.get("answer").toString(), o.getBoolean("current"))
     }
 
     companion object {
-        @OptIn(ExperimentalCoroutinesApi::class)
-        private val reader = Dispatchers.IO.limitedParallelism(1)
         private var checked = false
 
         /**
@@ -44,6 +59,7 @@ internal class Engine(context: Context) {
          * reads them from the app's package, where it cannot hash them, so its mark does not
          * change from one version to the next.
          */
+        @Synchronized
         private fun forgetOtherEngines(app: Context) {
             if (checked) return
             checked = true
@@ -52,6 +68,46 @@ internal class Engine(context: Context) {
             val saved = File(HarmonicData.storeFile(app).path + ".derived.sqlite")
             listOf("", "-wal", "-shm").forEach { File(saved.path + it).delete() }
             prefs.edit().putString("engineRef", BuildConfig.HARMONIC_ENGINE_REF).apply()
+        }
+    }
+}
+
+/**
+ * The engine computes one answer at a time, and the waiting one with the lowest turn goes next.
+ * The order is by cost and need, measured on Connor's S22 at 378 days: the Overview's light
+ * pieces (about 20 s together before sharing their read), Day's frame, the day open on Day
+ * (8 s) and its picker, each window's basal analysis (up to 16 s for 90 days), then Insights.
+ */
+internal object Turns {
+    const val OVERVIEW = 0
+    const val DAY_FRAME = 1
+    const val DAY = 2
+    const val MONTH = 3
+    fun basal(days: Int) = when (days) { 14 -> 4; 30 -> 5; else -> 7 }
+    const val INSIGHTS = 6
+
+    private class Waiting(val turn: Int, val order: Long, val go: CompletableDeferred<Unit>)
+
+    private val waiting = PriorityQueue<Waiting>(compareBy<Waiting>({ it.turn }, { it.order }))
+    private var busy = false
+    private var asked = 0L
+
+    suspend fun <T> take(turn: Int, compute: suspend () -> T): T {
+        val go = CompletableDeferred<Unit>()
+        synchronized(this) {
+            if (busy) waiting.add(Waiting(turn, asked++, go)) else {
+                busy = true
+                go.complete(Unit)
+            }
+        }
+        go.await()
+        try {
+            return compute()
+        } finally {
+            synchronized(this) {
+                val next = waiting.poll()
+                if (next == null) busy = false else next.go.complete(Unit)
+            }
         }
     }
 }
@@ -84,5 +140,37 @@ internal class Asks(scope: CoroutineScope, private val compute: suspend () -> Un
 
     fun ask() {
         asks.trySend(Unit)
+    }
+}
+
+/**
+ * One answer a screen holds, as Compose state: its last value, and whether it is for the store as
+ * it is now. A value that lands replaces the held one; a saved value with nothing in it does not.
+ */
+internal class Held<T : Any> {
+    var value by mutableStateOf<T?>(null)
+        private set
+    private var currentAt by mutableStateOf<Long?>(null)
+    private var latest by mutableStateOf(0L)
+
+    /** Whether the held value was computed for the store after its last write. */
+    val current: Boolean get() = value != null && currentAt == latest
+
+    /** The store has had [writes] writes: a value from before them is older. */
+    fun asked(writes: Long) {
+        latest = maxOf(latest, writes)
+    }
+
+    /** Shows a write at once, as the engine will leave it; the read after it says whether it held. */
+    fun change(write: (T) -> T) {
+        value = value?.let(write)
+    }
+
+    /** [answer], read once the store had [writes] writes, replaces the held value when it holds one. */
+    fun land(answer: Engine.Answer, writes: Long, read: (String) -> T?) {
+        asked(writes)
+        val landed = read(answer.json) ?: return
+        value = landed
+        currentAt = if (answer.current) writes else null
     }
 }

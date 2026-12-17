@@ -245,46 +245,71 @@ class Answers(Folder):
 
     def test_nothing_is_saved_before_the_first_computation(self):
         path = self.store()
-        self.assertEqual({"14": None, "30": None, "90": None}, json.loads(answers.overview(path, saved=True)))
-        self.assertIsNone(json.loads(answers.day(path, "2024-06-30", saved=True)))
-        self.assertIsNone(json.loads(answers.status(path, saved=True))["prompts"])
+        self.assertEqual({"answer": {"14": None, "30": None, "90": None}, "current": False},
+                         json.loads(answers.overview(path, saved=True)))
+        self.assertEqual({"answer": None, "current": False}, json.loads(answers.basal(path, 30, saved=True)))
+        self.assertEqual({"answer": None, "current": False}, json.loads(answers.day(path, "2024-06-30", saved=True)))
+        self.assertIsNone(json.loads(answers.status(path, saved=True))["answer"]["prompts"])
 
     def test_answers_are_the_engines_and_a_restart_opens_on_them(self):
+        from ciq_autotune.analyze import analyze
         from ciq_autotune.day_navigator import build_day_navigator
         from ciq_autotune.outcomes import summarize_outcomes
         from ciq_autotune.timeline import timeline
         path = self.store()
-        overview = json.loads(answers.overview(path))
-        frame = json.loads(answers.status(path))
-        day = json.loads(answers.day(path, "2024-06-30"))
-        navigator = json.loads(answers.navigator(path, "2024-06"))
+        computed = {
+            "overview": answers.overview(path), "frame": answers.status(path),
+            "day": answers.day(path, "2024-06-30"), "navigator": answers.navigator(path, "2024-06"),
+            **{f"basal {w}": answers.basal(path, w) for w in (14, 30, 90)},
+        }
+        self.assertTrue(all(json.loads(a)["current"] for a in computed.values()))
+        got = {k: json.loads(a)["answer"] for k, a in computed.items()}
         with Store.open(path) as store:
             outcomes = {w: summarize_outcomes(store, window_days=w).to_dict() for w in (14, 30, 90)}
+            slots = analyze(store, window_days=90, carb_entries=store.carb_entries(),
+                            prompt_responses=store.prompt_responses()).to_dict()["basal"]
             today = timeline(store, datetime(2024, 6, 30), datetime(2024, 7, 1))
             june = build_day_navigator(store, "2024-06")
         for w in (14, 30, 90):
-            self.assertEqual(outcomes[w], overview[str(w)]["outcomes"])
-            self.assertEqual(48, len(overview[str(w)]["basal"]))
-        self.assertEqual(json.loads(json.dumps(today)), day["timeline"])
-        self.assertEqual(json.loads(json.dumps(june)), navigator)
-        self.assertEqual(("2024-05-20", "2024-06-30"), (frame["earliest_data_day"], frame["latest_data_day"]))
-        self.assertEqual({"low": 70, "high": 180}, frame["target_range"])
-        # A restart reads them back without computing.
-        self.assertEqual(overview, json.loads(answers.overview(path, saved=True)))
-        self.assertEqual(day, json.loads(answers.day(path, "2024-06-30", saved=True)))
-        self.assertEqual(navigator, json.loads(answers.navigator(path, "2024-06", saved=True)))
+            self.assertEqual(outcomes[w], got["overview"][str(w)]["outcomes"])
+            self.assertEqual(48, len(got[f"basal {w}"]))
+        self.assertEqual([s["estimate"] for s in slots], [s["estimate"] for s in got["basal 90"]])
+        self.assertEqual(json.loads(json.dumps(today)), got["day"]["timeline"])
+        self.assertEqual(json.loads(json.dumps(june)), got["navigator"])
+        self.assertEqual(("2024-05-20", "2024-06-30"),
+                         (got["frame"]["earliest_data_day"], got["frame"]["latest_data_day"]))
+        self.assertEqual({"low": 70, "high": 180}, got["frame"]["target_range"])
+        # A restart reads them back without computing, as current.
+        self.assertEqual(json.loads(computed["overview"]), json.loads(answers.overview(path, saved=True)))
+        self.assertEqual(json.loads(computed["basal 90"]), json.loads(answers.basal(path, 90, saved=True)))
+        self.assertEqual(json.loads(computed["day"]), json.loads(answers.day(path, "2024-06-30", saved=True)))
+        self.assertEqual(json.loads(computed["navigator"]), json.loads(answers.navigator(path, "2024-06", saved=True)))
 
-    def test_after_a_write_the_last_answers_stay_until_computed_again(self):
+    def test_after_a_write_the_last_answers_stay_marked_older_until_computed_again(self):
         path = self.store()
-        before = json.loads(answers.day(path, "2024-06-30"))
-        overview = json.loads(answers.overview(path))
+        before = json.loads(answers.day(path, "2024-06-30"))["answer"]
+        overview = json.loads(answers.overview(path))["answer"]
         feed.log_carbs(path, TZ, "2024-06-30 15:00:00", 30.0)
-        # Saved answers are now from before the write: still served, as the server does.
-        self.assertEqual(before, json.loads(answers.day(path, "2024-06-30", saved=True)))
-        self.assertEqual(overview, json.loads(answers.overview(path, saved=True)))
+        # Saved answers are now from before the write: still served, as the server does, and not current.
+        self.assertEqual({"answer": before, "current": False}, json.loads(answers.day(path, "2024-06-30", saved=True)))
+        self.assertEqual({"answer": overview, "current": False}, json.loads(answers.overview(path, saved=True)))
         after = json.loads(answers.day(path, "2024-06-30"))
-        self.assertEqual([(e["t"], e["grams"]) for e in after["carb_entries"]], [("2024-06-30 15:00:00", 30.0)])
+        self.assertTrue(after["current"])
+        self.assertEqual([(e["t"], e["grams"]) for e in after["answer"]["carb_entries"]],
+                         [("2024-06-30 15:00:00", 30.0)])
         self.assertEqual(after, json.loads(answers.day(path, "2024-06-30", saved=True)))
+
+    def test_one_read_is_shared_only_while_the_store_is_unchanged(self):
+        from harmonic_data.shared_reads import one_read
+        path = self.store()
+        with one_read():
+            with Store.open(path) as store:
+                first = store.basal_events()
+                self.assertEqual(first, store.basal_events())
+                self.assertIsNot(first, store.basal_events())
+            feed.record_pump_history(path, TZ, json.dumps([basal(900, "2024-06-30 23:50:00", 700)]))
+            with Store.open(path) as store:
+                self.assertEqual(len(first) + 1, len(store.basal_events()))
 
 
 class Server(Folder):

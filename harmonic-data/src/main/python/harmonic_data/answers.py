@@ -10,9 +10,13 @@ Answers are kept in the engine's own derived-results file beside the store
 recorded-data revision as the server keys them. So a restart opens on the last
 answers, and an answer is computed again only after a write to the store.
 
-``saved=True`` computes nothing: it returns the answer saved for the store as it is
-now, else the newest saved before the last write, else ``None``. The app shows that
-at once, then asks again without it.
+Every function returns ``{"answer": ..., "current": ...}``. ``saved=True`` computes
+nothing: it returns the answer saved for the store as it is now (current), else the
+newest saved before the last write (not current), else ``None``. The app shows that
+at once, then asks again without it, which computes and is always current.
+
+Each call shares one read of the whole glucose and basal history among its pieces
+(``shared_reads``): on the phone that read is most of what they cost.
 """
 
 from __future__ import annotations
@@ -36,6 +40,8 @@ from ciq_autotune.pending_prompts import build_pending_prompts
 from ciq_autotune.store import Store
 from ciq_autotune.timeline import timeline
 
+from harmonic_data.shared_reads import one_read
+
 # The Overview's windows, as the server's TIME_OF_DAY_DAYS.
 WINDOWS = (14, 30, 90)
 
@@ -44,22 +50,42 @@ class _NotSaved(Exception):
     """Raised in place of computing, to read only what is saved."""
 
 
-def _fixed(store_path: str, key: tuple, marker: str, compute, saved: bool):
-    """One answer from the derived-results file, computed and saved when missing.
+class _Pass:
+    """One call's answers: whether every one of them is for the store as it is now."""
 
-    The server's own keys and markers are used where the answer is the server's
-    whole payload; an answer the phone shapes itself has a ``phone-`` marker."""
-    if not saved:
-        return load_or_compute(store_path, key, compute, shape_marker=marker)
+    def __init__(self, store_path: str, saved: bool):
+        self.store_path, self.saved, self.current = store_path, saved, True
 
-    def not_saved(store):
-        raise _NotSaved
+    def fixed(self, key: tuple, marker: str, compute):
+        """One answer from the derived-results file, computed and saved when missing.
 
-    try:
-        return load_or_compute(store_path, key, not_saved, shape_marker=marker)
-    except _NotSaved:
-        prior = load_latest_prior(store_path, key, shape_marker=marker)
-        return prior.value if prior is not None else None
+        The server's own keys and markers are used where the answer is the server's
+        whole payload; an answer the phone shapes itself has a ``phone-`` marker."""
+        if not self.saved:
+            return load_or_compute(self.store_path, key, compute, shape_marker=marker)
+
+        def not_saved(store):
+            raise _NotSaved
+
+        try:
+            return load_or_compute(self.store_path, key, not_saved, shape_marker=marker)
+        except _NotSaved:
+            self.current = False
+            prior = load_latest_prior(self.store_path, key, shape_marker=marker)
+            return prior.value if prior is not None else None
+
+    def answer(self, value) -> str:
+        return json.dumps({"answer": value, "current": self.current})
+
+
+def _answering(fn):
+    """Runs ``fn(pass_, *args)`` with one shared history read, and returns its answer."""
+    def call(store_path: str, *args, saved: bool = False):
+        pass_ = _Pass(store_path, saved)
+        with one_read():
+            return pass_.answer(fn(pass_, *args))
+    call.__name__, call.__doc__ = fn.__name__, fn.__doc__
+    return call
 
 
 # The fields of each basal slot the Overview reads; the slot's evidence (its
@@ -76,39 +102,44 @@ def _basal(window: int):
     return compute
 
 
-def overview(store_path: str, saved: bool = False) -> str:
-    """Every Overview window's answer, as JSON keyed "14", "30" and "90".
-
-    A window is ``null`` when one of its parts has no answer (only with ``saved``)."""
-    time_of_day = _fixed(store_path, ("explore-time-of-day",), "time-of-day-v2",
-                         build_time_of_day_windows, saved)
-    meal_size = _fixed(store_path, ("meal-size",), "meal-size-v4", build_meal_size_windows, saved)
-    insulin = _fixed(store_path, ("insulin",), "insulin-v1", build_insulin_windows, saved)
+@_answering
+def overview(p: _Pass):
+    """The Overview's light pieces for every window, keyed "14", "30" and "90":
+    outcomes, glucose profile, Meal size and insulin. A window is ``null`` when one
+    of them has no answer (only with ``saved``). Its basal estimate is ``basal``."""
+    time_of_day = p.fixed(("explore-time-of-day",), "time-of-day-v2", build_time_of_day_windows)
+    meal_size = p.fixed(("meal-size",), "meal-size-v4", build_meal_size_windows)
+    insulin = p.fixed(("insulin",), "insulin-v1", build_insulin_windows)
     out = {}
     for w in WINDOWS:
-        outcomes = _fixed(store_path, ("outcomes", w), "outcomes-v1",
-                          lambda store, w=w: summarize_outcomes(store, window_days=w).to_dict(), saved)
-        basal = _fixed(store_path, ("analyze-basal", w), "phone-analyze-basal-v1", _basal(w), saved)
-        parts = (time_of_day, meal_size, insulin, outcomes, basal)
-        out[str(w)] = None if any(p is None for p in parts) else {
+        outcomes = p.fixed(("outcomes", w), "outcomes-v1",
+                           lambda store, w=w: summarize_outcomes(store, window_days=w).to_dict())
+        parts = (time_of_day, meal_size, insulin, outcomes)
+        out[str(w)] = None if any(part is None for part in parts) else {
             "outcomes": outcomes,
             "time_of_day": time_of_day[str(w)],
-            "basal": basal,
             "meal_size": meal_size[str(w)],
             "insulin": insulin[str(w)],
         }
-    return json.dumps(out)
+    return out
 
 
-def status(store_path: str, saved: bool = False) -> str:
+@_answering
+def basal(p: _Pass, window: int):
+    """One window's basal estimate: the analysis, the costliest piece of the Overview."""
+    return p.fixed(("analyze-basal", window), "phone-analyze-basal-v1", _basal(window))
+
+
+@_answering
+def status(p: _Pass):
     """Day's frame: the first and latest days with readings, the target range, and
     the prompts (``null`` with ``saved`` when none are saved)."""
-    with Store.open(store_path) as store:
+    with Store.open(p.store_path) as store:
         earliest, latest = store.cgm_day_bounds()
-    prompts = _fixed(store_path, ("prompts",), "phone-prompts-v1",
-                     lambda store: [p.to_dict() for p in build_pending_prompts(store)], saved)
-    return json.dumps({"earliest_data_day": earliest, "latest_data_day": latest,
-                       "target_range": _TARGET_RANGE, "prompts": prompts})
+    prompts = p.fixed(("prompts",), "phone-prompts-v1",
+                      lambda store: [x.to_dict() for x in build_pending_prompts(store)])
+    return {"earliest_data_day": earliest, "latest_data_day": latest,
+            "target_range": _TARGET_RANGE, "prompts": prompts}
 
 
 def _day(iso: str):
@@ -124,16 +155,18 @@ def _day(iso: str):
     return compute
 
 
-def day(store_path: str, iso: str, saved: bool = False) -> str:
+@_answering
+def day(p: _Pass, iso: str):
     """One day (``YYYY-MM-DD``) from midnight to midnight: its timeline, carb log
     entries and findings."""
-    return json.dumps(_fixed(store_path, ("day", iso), "phone-day-v1", _day(iso), saved))
+    return p.fixed(("day", iso), "phone-day-v1", _day(iso))
 
 
-def navigator(store_path: str, month: str, saved: bool = False) -> str:
+@_answering
+def navigator(p: _Pass, month: str):
     """The date picker's days for ``month`` (``YYYY-MM``)."""
-    return json.dumps(_fixed(store_path, ("day-navigator", month), "phone-day-navigator-v1",
-                             lambda store: build_day_navigator(store, month), saved))
+    return p.fixed(("day-navigator", month), "phone-day-navigator-v1",
+                   lambda store: build_day_navigator(store, month))
 
 
 def main(argv=None) -> int:
@@ -147,14 +180,16 @@ def main(argv=None) -> int:
         if os.path.exists(leftover):
             os.remove(leftover)
     shutil.copyfile(source, store_path)
-    frame = json.loads(status(store_path))
+    frame = json.loads(status(store_path))["answer"]
     latest = frame["latest_data_day"]
-    files = {
+    answers = {
         "overview.json": overview(store_path),
-        "status.json": json.dumps(frame),
         "day.json": day(store_path, latest),
         "navigator.json": navigator(store_path, latest[:7]),
+        **{f"basal-{w}.json": basal(store_path, w) for w in WINDOWS},
     }
+    files = {name: json.dumps(json.loads(text)["answer"]) for name, text in answers.items()}
+    files["status.json"] = json.dumps(frame)
     # Insights last: its read records the follow-up reconcile in the copy.
     from harmonic_data import server
     files["insights.json"] = server.read(store_path)
