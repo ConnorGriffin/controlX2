@@ -70,7 +70,8 @@ object HarmonicWatch {
         @Volatile var history: HistoryLogRepo? = null
         @Volatile var sendPumpCommands: (SendType, List<Message>) -> Unit = { _, _ -> }
         @Volatile override var onBoardMilliunits: Long? = null
-        @Volatile private var lastBolus: Pair<Int, PastBolus>? = null
+        @Volatile private var pumpLastBolus: Pair<Int, PastBolus>? = null
+        override val lastBolus get() = pumpLastBolus?.second
         @Volatile private var askedMs = 0L
 
         override val connected get() = ControlX2PumpLink.connected
@@ -81,7 +82,7 @@ object HarmonicWatch {
                 is LastBGResponse -> ds.bolusCalcLastBG.postValue(message)
                 is ControlIQIOBResponse -> onBoardMilliunits = message.pumpDisplayedIOB
                 is LastBolusStatusAbstractResponse -> if (message.timestamp > 0) {
-                    lastBolus = message.bolusId to PastBolus(pumpTimeToLocalTz(message.timestampInstant).epochSecond, message.deliveredVolume)
+                    pumpLastBolus = message.bolusId to PastBolus(pumpTimeToLocalTz(message.timestampInstant).epochSecond, message.deliveredVolume)
                 }
             }
         }
@@ -95,7 +96,7 @@ object HarmonicWatch {
                 .mapNotNull { runCatching { it.parse() }.getOrNull() as? BolusDeliveryHistoryLog }
                 .filter { it.deliveredTotal > 0 }
                 .map { it.bolusID to PastBolus(pumpTimeToLocalTz(Dates.fromJan12008EpochSecondsToDate(it.pumpTimeSec)).epochSecond, it.deliveredTotal.toLong()) }
-            val last = lastBolus?.takeIf { (id, _) -> logged.none { it.first == id } }
+            val last = pumpLastBolus?.takeIf { (id, _) -> logged.none { it.first == id } }
             return (logged + listOfNotNull(last)).map { it.second }.filter { it.time >= sinceSec }.sortedBy { it.time }
         }
 
@@ -114,5 +115,6 @@ object HarmonicWatch {
 
     /** Enough of the pump's bolus history for the watch's day, automatic boluses included. */
     private const val BOLUSES = 80
-    private const val ASK_EVERY_MS = 30_000L
+    /** Just under the watch link's 10 seconds during a bolus, so insulin on board keeps up with it. */
+    private const val ASK_EVERY_MS = 9_000L
 }

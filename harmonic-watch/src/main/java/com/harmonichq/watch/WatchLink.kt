@@ -21,6 +21,9 @@ interface WatchPump {
     /** Insulin on board as the pump last reported it, in thousandths of a unit, or null. */
     val onBoardMilliunits: Long?
 
+    /** The pump's last bolus as it last reported it, or null. */
+    val lastBolus: PastBolus?
+
     /** The pump's boluses from [sinceSec] (Unix seconds), oldest first. */
     suspend fun boluses(sinceSec: Long): List<PastBolus>
 
@@ -86,8 +89,20 @@ class WatchLink(
     /** True while a Harmonic bolus is in progress, so the state is worth sending often. */
     fun bolusInProgress() = requests()?.current() != null
 
+    /**
+     * True when anything the watch's state shows, that the phone can learn of
+     * without a read of its history, differs from the state last sent: the pump
+     * connected or not, insulin on board, the pump's last bolus, the current
+     * bolus. Readings have their own signal.
+     */
+    fun changed() = known() != sentKnown
+
+    private fun known(): List<Any?> = listOf(pump.connected, pump.onBoardMilliunits, pump.lastBolus, requests()?.current())
+    @Volatile private var sentKnown: List<Any?>? = null
+
     /** Sends the watch the phone's state. */
     suspend fun sendState() {
+        sentKnown = known()
         val nowMs = clockMs()
         val readings = glucose.since(nowMs - DAY_MS)
         val connected = pump.connected
