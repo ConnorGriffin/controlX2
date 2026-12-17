@@ -19,15 +19,13 @@ import kotlin.coroutines.CoroutineContext
  * The watch link over Garmin Connect ([garmin]). Start it from something that
  * lives as long as the pump connection; [stop] ends it.
  *
- * The phone sends its state only within [AWAKE_MS] of the watch's last
- * message: when the watch asks (`refresh`), after every answer, when a new
- * reading arrives, as soon as anything else the state shows
+ * The phone sends its state when a new reading arrives, whether or not the
+ * watch app is open, so the watch's background process can keep it. Within
+ * [AWAKE_MS] of the watch's last message it also sends it when the watch asks
+ * (`refresh`), after every answer, as soon as anything else the state shows
  * changes ([WatchLink.changed], looked at every [CHANGES_EVERY_MS]), every
  * [BOLUS_EVERY_MS] while a Harmonic bolus is in progress (and once more after,
- * so the watch sees it end), and every [STATE_EVERY_MS] otherwise. A watch app
- * that is closed is sent nothing: with a state on every reading sent to it, the
- * watch took in no state at all, open or closed (16657cc with the phone before
- * and after #32). Each time it
+ * so the watch sees it end), and every [STATE_EVERY_MS] otherwise. Each time it
  * sends on its timers it asks the pump for its insulin on board again, and the
  * answer goes out as soon as it arrives. A message Garmin Connect could not
  * deliver is followed by the state once more, [RESEND_MS] later.
@@ -91,7 +89,7 @@ class ConnectIqWatch(
             }
         }
         scope.launch {
-            glucose.changes.collect { if (awake()) safely("reading") { sendState() } }
+            glucose.changes.collect { safely("reading") { sendState() } }
         }
     }
 
@@ -165,7 +163,6 @@ class ConnectIqWatch(
         resend = scope.launch {
             delay(RESEND_MS)
             safely("resend") {
-                if (!awake()) return@safely
                 resending = true
                 try { sendState() } finally { resending = false }
             }
@@ -201,7 +198,7 @@ class ConnectIqWatch(
     }
 
     companion object {
-        /** How long after the watch's last message the phone keeps sending it the state. */
+        /** How long after the watch's last message the phone keeps sending it the state on its own timers. */
         const val AWAKE_MS = 15 * 60_000L
         const val BOLUS_EVERY_MS = 10_000L
         const val STATE_EVERY_MS = 60_000L
