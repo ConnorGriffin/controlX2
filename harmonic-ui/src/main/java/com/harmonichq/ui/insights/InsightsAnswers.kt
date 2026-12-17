@@ -1,0 +1,193 @@
+package com.harmonichq.ui.insights
+
+/**
+ * The engine's answers Insights reads, in the shapes Harmonic's API serves them
+ * (`ciq_autotune/api.py`), cut to the fields this screen prints. Each class names the read it
+ * comes from; each property keeps its served field's meaning, in Kotlin's spelling.
+ *
+ * - [guidance]: `GET /api/guidance`, its `candidates`.
+ * - [findings]: `GET /api/diagnose/findings`, its `rows` and `outcome_patterns`.
+ * - [analyze]: `GET /api/analyze`, its `basal` slots and `ic_blocks`.
+ * - [cases]: `GET /api/diagnose/finding-case-file`, by pattern or habit key.
+ * - [changes]: the watched change's `admission` and the Trial roster from `GET /api/verify/trials`.
+ *
+ * Every verdict here is the engine's, read as served: whether a candidate is queued, its
+ * priority, which setting blocks it admitted, whether a Trial can end. Nothing in the app
+ * works one out again.
+ */
+data class InsightsAnswers(
+    val guidance: Guidance,
+    val findings: Findings,
+    val analyze: Analyze = Analyze(),
+    val cases: Map<String, CaseFile> = emptyMap(),
+    val changes: Changes = Changes(),
+)
+
+// --- GET /api/guidance --------------------------------------------------------
+
+data class Guidance(val candidates: List<Candidate>)
+
+/**
+ * One `guidance.candidates` entry. [queued] is the engine's admission into the queue, [setAside]
+ * a snooze, [decidedAt] when that snooze was made (`YYYY-MM-DD HH:MM:SS`), [acknowledgment] a
+ * Done's state (`waiting`, `not_on_pump`).
+ */
+data class Candidate(
+    val subject: String,
+    val kind: String,
+    val title: String,
+    val units: String? = null,
+    val priority: Int? = null,
+    val admitted: Boolean = true,
+    val queued: Boolean = true,
+    val setAside: Boolean = false,
+    val decidedAt: String? = null,
+    val acknowledgment: Acknowledgment? = null,
+)
+
+data class Acknowledgment(val state: String)
+
+// --- GET /api/diagnose/findings ----------------------------------------------
+
+data class Findings(val rows: List<FindingRow>, val outcomePatterns: List<OutcomePattern> = emptyList())
+
+/** One `findings.rows` entry: a pattern, a habit (`finding:<key>`) or a setting block. */
+data class FindingRow(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val chips: List<String> = emptyList(),
+    val countSentences: List<CountSentence>? = null,
+    val parameter: String? = null,
+    val span: Span? = null,
+    val members: List<SettingMember>? = null,
+    /** A pattern served as its one habit: the habit row's `served_as` carries the pattern's count. */
+    val servedAs: ServedAs? = null,
+)
+
+data class CountSentence(val count: Int, val denominator: Int, val noun: String)
+
+data class ServedAs(val countSentences: List<CountSentence>? = null)
+
+/** A setting row's time block, minutes since midnight. */
+data class Span(val startMin: Int, val endMin: Int)
+
+/** One block of a setting row's `members`: the blocks the engine admitted for a move. */
+data class SettingMember(val startMin: Int)
+
+/**
+ * One `findings.outcome_patterns` entry. [collapse] `collapse_to_member` means the pattern is
+ * served as its one habit, [action] (`habit:<key>`); [wide] is the engine's Uncertain verdict.
+ */
+data class OutcomePattern(
+    val key: String,
+    val title: String,
+    val collapse: String = "remain_pattern",
+    val action: String? = null,
+    val wide: Boolean = false,
+)
+
+// --- GET /api/analyze ---------------------------------------------------------
+
+data class Analyze(val basal: List<BasalSlot> = emptyList(), val icBlocks: List<IcBlock> = emptyList())
+
+/** One `analyze.basal` half-hour slot: [slot] is its index, start minute ÷ 30. */
+data class BasalSlot(
+    val slot: Int,
+    val current: Double,
+    val recommended: Double,
+    val days: Int,
+    val estimate: Estimate,
+    val nightRoster: List<Night>,
+)
+
+data class Estimate(val value: Double, val lo: Double, val hi: Double, val wide: Boolean = false)
+
+/** One night the slot's estimate counts: `evidence.night_roster`. */
+data class Night(val date: String, val deliveredRate: Double)
+
+/** One `analyze.ic_blocks` carb-ratio block. Its runs are `evidence.counted_runs`. */
+data class IcBlock(
+    val blockId: Int,
+    val startMin: Int,
+    val endMin: Int,
+    val currentValues: List<Double>,
+    val recommended: Double,
+    val estimate: Estimate,
+    val countedRuns: List<MealRun>,
+)
+
+data class MealRun(val trueIc: Double)
+
+// --- GET /api/diagnose/finding-case-file -------------------------------------
+
+/**
+ * A pattern's or habit's case file. [traces] is the trace chart; [summary] is a standalone habit's
+ * own count (its `claimed` of `denominator`).
+ */
+data class CaseFile(val traces: Traces, val summary: CaseSummary? = null)
+
+data class CaseSummary(val claimed: Int, val denominator: Int, val noun: String)
+
+/** `traces`: every episode aligned at [anchor], drawn over [windowMin], the pattern's bins against Typical's. */
+data class Traces(
+    val anchor: String,
+    val windowMin: Pair<Int, Int>,
+    val pattern: List<TraceBin>,
+    val typical: List<TraceBin>,
+)
+
+/** One served 5-minute bin: its median and 25–75 band. */
+data class TraceBin(val minute: Int, val median: Double, val p25: Double, val p75: Double)
+
+// --- The watched change and the Trial roster ---------------------------------
+
+/**
+ * `admission`: which change is active ([activeKind] `trial` or `focus`), and whether the engine
+ * accepts End now ([canFinishTrial]). [trials] is the Trial roster.
+ */
+data class Changes(
+    val activeId: String? = null,
+    val activeKind: String? = null,
+    val canFinishTrial: Boolean = false,
+    val trials: List<Trial> = emptyList(),
+)
+
+/**
+ * One Trial: the setting it changed, [before] → [after], across [block] (minutes since midnight),
+ * from [changedAt]. [state] is `maturing` or `complete`; [maturing] its days so far of those it
+ * needs. [reassessment] is its before-and-after comparison, null until one is available.
+ * [targetMetrics] are the metrics its result reads; [ending] is what its ending saved.
+ */
+data class Trial(
+    val id: String,
+    val parameter: String,
+    val before: Double?,
+    val after: Double?,
+    val block: Pair<Int, Int>?,
+    val changedAt: String,
+    val state: String,
+    val maturing: Maturing,
+    val reassessment: Comparison? = null,
+    val targetMetrics: List<String> = emptyList(),
+    val ending: Ending? = null,
+)
+
+/** `ending.assessment.outcomes`: each metric's verdict as the ending saved it. */
+data class Ending(val outcomes: List<Assessed>)
+
+/** One saved verdict: its metric's key and `assessment.state` (`favorable`, `concerning`, `unclear`). */
+data class Assessed(val key: String, val state: String)
+
+data class Maturing(val daysElapsed: Int, val daysRequired: Int)
+
+/** `reassessment`: each metric's before and after ([outcomes]), and each arm's glucose trace. */
+data class Comparison(val outcomes: List<OutcomeRow>, val before: ArmTrace, val after: ArmTrace)
+
+/** One `outcomes` row: `tir`, `tbr`, `tar`, `mean` and the rest, in [unit]; after is null until read. */
+data class OutcomeRow(val key: String, val unit: String, val before: Double?, val after: Double?)
+
+/** One arm's `views.<arm>.trace`: how many [episodes] (nights) it draws, and its bins by minute from the block's start. */
+data class ArmTrace(val episodes: Int, val bins: List<ArmBin>)
+
+data class ArmBin(val t: Int, val median: Double, val p25: Double, val p75: Double)
