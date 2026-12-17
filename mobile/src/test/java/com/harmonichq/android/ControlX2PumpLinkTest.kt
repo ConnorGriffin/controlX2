@@ -4,6 +4,7 @@ import android.os.Looper
 import androidx.lifecycle.MutableLiveData
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.harmonichq.ui.pump.LastBolus
 import com.harmonichq.ui.pump.Pairing
 import com.harmonichq.ui.pump.ProfileSegment
 import com.harmonichq.ui.pump.PumpProfile
@@ -16,14 +17,17 @@ import com.jwoglom.controlx2.shared.MessagePaths
 import com.jwoglom.controlx2.pump.ErrorPresentation
 import com.jwoglom.controlx2.pump.Severity
 import com.jwoglom.controlx2.shared.util.SendType
+import com.jwoglom.controlx2.shared.util.pumpTimeToLocalTz
 import com.jwoglom.pumpx2.pump.PumpState
 import com.jwoglom.pumpx2.pump.messages.Message
 import com.jwoglom.pumpx2.pump.messages.builders.IDPManager
+import com.jwoglom.pumpx2.pump.messages.helpers.Dates
 import com.jwoglom.pumpx2.pump.messages.models.NotificationBundle
 import com.jwoglom.pumpx2.pump.messages.models.PairingCodeType
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.AlertStatusResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.IDPSegmentResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.IDPSettingsResponse
+import com.jwoglom.pumpx2.pump.messages.response.currentStatus.LastBolusStatusV2Response
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.ProfileStatusResponse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -112,6 +116,22 @@ class ControlX2PumpLinkTest {
         assertTrue(s.insulinLow)
         assertFalse(s.batteryLow)
         assertTrue(s.needsAttention)
+    }
+
+    @Test
+    fun readsOnBoardTheBasalRateAndTheLastBolusForNow() {
+        val link = link()
+        ds.pumpConnected.value = true
+        ds.iobUnits.value = 2.4
+        // ControlX2 keeps the basal rate only as it shows it.
+        ds.basalRate.value = "0.85u"
+        ds.lastBolusStatusResponse.value = LastBolusStatusV2Response(0, 7, 500_000_000L, 3_200, 0, 0, 0, 0, 3_200)
+
+        val s = link.status
+        assertEquals(2.4, s.onBoard!!, 0.0)
+        assertEquals(0.85, s.basal!!, 0.0)
+        val at = pumpTimeToLocalTz(Dates.fromJan12008EpochSecondsToDate(500_000_000L)).toEpochMilli()
+        assertEquals(LastBolus(3_200, at), s.lastBolus)
     }
 
     @Test

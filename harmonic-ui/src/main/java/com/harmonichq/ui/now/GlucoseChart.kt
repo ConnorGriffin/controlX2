@@ -1,0 +1,155 @@
+package com.harmonichq.ui.now
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.sp
+import com.harmonichq.glucose.Bound
+import com.harmonichq.glucose.GlucoseReading
+import com.harmonichq.ui.theme.HarmonicColors
+import com.harmonichq.ui.theme.Inter
+
+/** The line's colour above 180, in range, and under 70, as Now draws it. */
+private val LineHigh = HarmonicColors.GlucoseHigh
+private val LineInRange = HarmonicColors.InRangeLine
+private val LineLow = HarmonicColors.GlucoseLow
+private val Target = Color(0xFF7EC476).copy(alpha = 0.6f)
+private val Fill = Color(0xFF7F9BBF)
+
+/** A break in the line: readings further apart than this are not joined. */
+private const val GAP_MS = 15 * 60_000L
+
+/**
+ * Glucose over the last [hours] to [NowState.nowMs]: the target lines at 70 and 180, the line
+ * coloured by range over a soft fill, the pump's boluses as dots along the bottom, and four times.
+ * The latest reading ends the line in a ringed dot. Once it is old, the line stops at a solid dot
+ * and a dotted trail runs on to a hollow ring at now.
+ */
+@Composable
+internal fun GlucoseChart(model: NowModel, hours: Int, modifier: Modifier = Modifier) {
+    val text = rememberTextMeasurer()
+    val label = TextStyle(fontFamily = Inter, fontSize = 12.sp, color = HarmonicColors.Meta, fontFeatureSettings = "tnum")
+    val state = model.state
+    val end = state.nowMs
+    val start = end - hours * 3_600_000L
+    Canvas(modifier.semantics { contentDescription = "Glucose, $hours hours" }) {
+        val dp = density
+        val x1 = size.width - 34 * dp
+        val y0 = 14 * dp
+        val y1 = size.height - 44 * dp
+        val shown = state.readings.filter { it.timeMs in (start - GAP_MS)..end }
+        val values = shown.map { value(it) }
+        val lo = minOf(50, (values.minOrNull() ?: 50) - 10).toFloat()
+        val hi = maxOf(220, (values.maxOrNull() ?: 220) + 10).toFloat()
+        fun x(t: Long) = x1 * (t - start) / (end - start).toFloat()
+        fun y(g: Number) = y1 - (g.toFloat() - lo) / (hi - lo) * (y1 - y0)
+
+        // Target lines and their numbers.
+        for (g in listOf(180, 70)) {
+            drawLine(
+                Target, Offset(0f, y(g)), Offset(x1 + 6 * dp, y(g)), strokeWidth = 1.5f * dp,
+                cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(0.01f, 6 * dp)),
+            )
+            val m = text.measure(g.toString(), label)
+            drawText(m, topLeft = Offset(size.width - m.size.width, y(g) + 4 * dp - m.firstBaseline))
+        }
+
+        // The line, broken where readings stop, over its fill.
+        val runs = mutableListOf<MutableList<Offset>>()
+        var last: GlucoseReading? = null
+        for (r in shown) {
+            if (last == null || r.timeMs - last.timeMs > GAP_MS) runs.add(mutableListOf())
+            runs.last().add(Offset(x(r.timeMs), y(value(r))))
+            last = r
+        }
+        clipRect(right = x1 + 1) {
+            val top = runs.flatten().minOfOrNull { it.y } ?: y0
+            for (run in runs) {
+                val path = smooth(run)
+                val fill = Path().apply {
+                    addPath(path)
+                    lineTo(run.last().x, y1 + 8 * dp)
+                    lineTo(run.first().x, y1 + 8 * dp)
+                    close()
+                }
+                drawPath(fill, Brush.verticalGradient(listOf(Fill.copy(alpha = 0.34f), Fill.copy(alpha = 0f)), startY = top, endY = y1 + 8 * dp))
+                banded(path, y(180), y(70), 3.5f * dp)
+            }
+        }
+
+        // The end of the line: the latest reading, and with an old one, the trail to now.
+        val latest = model.latest
+        if (latest != null && latest.timeMs >= start) {
+            val p = Offset(x(latest.timeMs), y(value(latest)))
+            val c = when (NowModel.rangeOf(latest)) {
+                Level.Low -> LineLow
+                Level.High -> LineHigh
+                else -> LineInRange
+            }
+            if (model.level == Level.Old || model.level == Level.None) {
+                drawCircle(c, 5.5f * dp, p)
+                if (p.x + 12 * dp < x1 - 10 * dp) {
+                    drawLine(
+                        HarmonicColors.Meta, Offset(p.x + 12 * dp, p.y), Offset(x1 - 10 * dp, p.y), strokeWidth = 3 * dp,
+                        cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(0.01f, 8 * dp)),
+                    )
+                }
+                drawCircle(HarmonicColors.Meta, 5.5f * dp, Offset(x1, p.y), style = Stroke(2.5f * dp))
+            } else {
+                drawCircle(c.copy(alpha = 0.28f), 10 * dp, p)
+                drawCircle(Color.White, 5.5f * dp, p)
+                drawCircle(c, 5.5f * dp, p, style = Stroke(3 * dp))
+            }
+        }
+
+        // The pump's boluses.
+        for (t in state.bolusTimesMs) {
+            if (t in start..end) drawCircle(HarmonicColors.Primary, 5 * dp, Offset(x(t), y1 + 10 * dp))
+        }
+
+        // Four times, the last at now.
+        for (i in 0..3) {
+            val t = start + (end - start) * i / 3
+            val m = text.measure(NowModel.at(t, state), label)
+            val left = if (i == 0) 0f else x(t) - m.size.width / 2f
+            drawText(m, topLeft = Offset(left, size.height - 6 * dp - m.firstBaseline))
+        }
+    }
+}
+
+/** Where a reading sits on the chart; Dexcom's bounds sit at 40 and 400. */
+private fun value(r: GlucoseReading) = r.mgdl ?: if (r.bound == Bound.BELOW) 40 else 400
+
+/** The line through [p], smoothed as the pictures smooth it. */
+private fun smooth(p: List<Offset>) = Path().apply {
+    moveTo(p[0].x, p[0].y)
+    for (i in 0 until p.size - 1) {
+        val a = p[maxOf(i - 1, 0)]
+        val b = p[i]
+        val c = p[i + 1]
+        val e = p[minOf(i + 2, p.size - 1)]
+        cubicTo(b.x + (c.x - a.x) / 6, b.y + (c.y - a.y) / 6, c.x - (e.x - b.x) / 6, c.y - (e.y - b.y) / 6, c.x, c.y)
+    }
+}
+
+/** Strokes [path] yellow above [high], green between, red under [low]. */
+private fun DrawScope.banded(path: Path, high: Float, low: Float, width: Float) {
+    val stroke = Stroke(width, cap = StrokeCap.Round)
+    clipRect(top = -width, bottom = high) { drawPath(path, LineHigh, style = stroke) }
+    clipRect(top = high, bottom = low) { drawPath(path, LineInRange, style = stroke) }
+    clipRect(top = low, bottom = size.height + width) { drawPath(path, LineLow, style = stroke) }
+}

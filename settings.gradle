@@ -35,3 +35,5 @@ if (providers.gradleProperty('harmonic.engineBench').getOrElse('false') == 'true
 }
 // Harmonic: the bolus request layer every bolus path goes through (issue #7).
 include ':harmonic-bolus'
+// Harmonic: the watch's messages, phone side (issue #8).
+include ':harmonic-watch'

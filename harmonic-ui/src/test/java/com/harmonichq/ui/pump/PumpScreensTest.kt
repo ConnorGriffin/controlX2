@@ -63,10 +63,11 @@ class PumpScreensTest {
     fun thePumpTabAsksThePumpWhenItOpens() {
         val pump = FakePump(Made.connected)
         open(pump)
-        assertEquals(0, pump.refreshes)
+        // Now, the first tab, asks the pump for its values too; only the Pump tab reads the profile.
+        assertEquals(0, pump.profileReads)
         rule.onNodeWithContentDescription("Pump").performClick()
         rule.waitForIdle()
-        assertTrue(pump.refreshes >= 1)
+        assertTrue(pump.profileReads >= 1)
     }
 
     @Test

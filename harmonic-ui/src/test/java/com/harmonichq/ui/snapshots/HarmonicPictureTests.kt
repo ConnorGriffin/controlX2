@@ -39,6 +39,8 @@ import com.harmonichq.ui.components.TopBar
 import com.harmonichq.ui.dexcom.DexcomAccount
 import com.harmonichq.ui.dexcom.DexcomPage
 import com.harmonichq.ui.dexcom.FakeDexcom
+import com.harmonichq.ui.now.FakeNow
+import com.harmonichq.ui.now.NowState
 import com.harmonichq.ui.pump.BeforeYouPairPage
 import com.harmonichq.ui.pump.FakePump
 import com.harmonichq.ui.pump.Made
@@ -226,7 +228,7 @@ class HarmonicPictureTests {
     }
 
     private fun settings(status: SettingsStatus, dexcom: DexcomAccount) {
-        rule.setContent { HarmonicApp(pump = FakePump(Made.connected), dexcom = FakeDexcom(dexcom), settings = { status }) { Text("ControlX2") } }
+        rule.setContent { HarmonicApp(pump = FakePump(Made.connected), now = FakeNow(NowState(nowMs = java.time.Instant.now().toEpochMilli())), dexcom = FakeDexcom(dexcom), settings = { status }) { Text("ControlX2") } }
         rule.onNodeWithContentDescription("Settings").performClick()
         save()
     }
@@ -237,7 +239,7 @@ class HarmonicPictureTests {
         rule.setContent {
             focus = androidx.compose.ui.platform.LocalFocusManager.current
             HarmonicTheme {
-                Box(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) { DexcomPage(dexcom, onBack = {}) }
+                Box(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) { DexcomPage(dexcom, java.time.Instant.now(), onBack = {}) }
             }
         }
         then()

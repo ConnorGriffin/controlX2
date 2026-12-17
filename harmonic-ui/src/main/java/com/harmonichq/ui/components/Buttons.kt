@@ -55,7 +55,7 @@ fun HarmonicButton(
             disabledContainerColor = HarmonicColors.Rail,
             disabledContentColor = HarmonicColors.Meta,
         ),
-        contentPadding = PaddingValues(horizontal = 12.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp),
     ) {
         if (icon != null) {
             Icon(

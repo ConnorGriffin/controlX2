@@ -40,7 +40,7 @@ object HarmonicIcons {
     /** Pump not connected. */
     val Unlink = line("M9 7H7a5 5 0 0 0 0 10h2M15 7h2a5 5 0 0 1 4 8M8 12h3M4 3l16 18")
 
-    private fun line(d: String, width: Float = 1.7f, filled: Boolean = false): ImageVector =
+    internal fun line(d: String, width: Float = 1.7f, filled: Boolean = false): ImageVector =
         ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
             .addPath(
                 pathData = PathParser().parsePathString(d).toNodes(),

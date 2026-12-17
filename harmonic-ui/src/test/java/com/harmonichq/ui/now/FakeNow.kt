@@ -1,0 +1,102 @@
+package com.harmonichq.ui.now
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.harmonichq.bolus.Answer
+import com.harmonichq.bolus.CurrentBolus
+import com.harmonichq.bolus.Outcome
+import com.harmonichq.bolus.Quote
+import com.harmonichq.glucose.GlucoseReading
+import com.harmonichq.glucose.Trend
+import com.harmonichq.ui.pump.LastBolus
+import com.harmonichq.ui.pump.Made
+import kotlinx.coroutines.CompletableDeferred
+import java.time.LocalDateTime
+import java.time.ZoneId
+import kotlin.math.max
+import kotlin.math.exp
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/** Made-up now: 2:30 in the afternoon. */
+val NOW_MS: Long = LocalDateTime.of(2026, 3, 14, 14, 30).atZone(ZoneId.of("UTC")).toInstant().toEpochMilli()
+
+/**
+ * A made-up day of readings, one every five minutes for 24 hours, ending [lastAgoMin] minutes
+ * before now at [last] mg/dL. It wanders in range, with a rise over lunch, and then over the
+ * last hour or so heads to [last], the way the design's pictures do.
+ */
+fun day(last: Int, trend: Trend = Trend.FORTY_FIVE_UP, lastAgoMin: Int = 3): List<GlucoseReading> {
+    val end = NOW_MS - lastAgoMin * 60_000L
+    return (288 downTo 0).map { i ->
+        val t = end - i * 5 * 60_000L
+        val pull = exp(-i / 10.0)
+        val wander = 125 + 45 * exp(-(i - 26.0) * (i - 26.0) / 60.0) + 18 * sin(i / 11.0)
+        GlucoseReading(t, (last * pull + wander * (1 - pull)).roundToInt(), if (i == 0) trend else Trend.FLAT)
+    }
+}
+
+/**
+ * Now with made-up values, the pump's settings those of the design's Bolus pictures: 1 U per
+ * 10 g, target 110, 1 U per 34, 0.8 U on board. It records what it is asked; a request answers
+ * with [answer] once [hold] lets it.
+ */
+class FakeNow(state: NowState) : NowLink {
+    override var state by mutableStateOf(state)
+    val sent = mutableListOf<String>()
+    val quotes = mutableListOf<Pair<Int, Int?>>()
+    var answer: (kind: String, id: String) -> Answer = { _, id -> Answer(id, Outcome.SENT, running = true) }
+    var hold: CompletableDeferred<Unit>? = null
+    var refreshes = 0
+    private var ids = 0
+
+    override fun refresh() {
+        refreshes++
+    }
+
+    override suspend fun quote(carbs: Int, bloodSugar: Int?): Quote {
+        quotes += carbs to bloodSugar
+        val forCarbs = carbs / 10.0
+        val forBloodSugar = bloodSugar?.let { (it - 110) / 34.0 } ?: 0.0
+        // As the pump's calculator: a correction that what is on board covers is held back.
+        val held = forBloodSugar >= 0 && forBloodSugar < 0.8
+        val total = if (held) forCarbs else max(0.0, forCarbs + forBloodSugar - 0.8)
+        return Quote.of(carbs, bloodSugar, total, forCarbs, if (held) 0.0 else forBloodSugar, -0.8, 10_000, 110, 34)
+    }
+
+    private suspend fun ask(kind: String, id: String): Answer {
+        sent += "$kind $id"
+        hold?.await()
+        return answer(kind, id)
+    }
+
+    override suspend fun bolus(tenths: Int, carbs: Int): Answer {
+        val id = "b${++ids}"
+        return ask("bolus $tenths $carbs", id).also {
+            if (it.outcome == Outcome.SENT && it.running || it.outcome == Outcome.NO_ANSWER) {
+                state = state.copy(bolus = CurrentBolus(id, tenths, carbs, it.outcome, it.running))
+            }
+        }
+    }
+
+    override suspend fun check(bolusId: String) = ask("check", bolusId)
+    override suspend fun cancel(bolusId: String) = ask("cancel", bolusId)
+    override suspend fun logCarbs(grams: Int) = ask("log $grams", "c${++ids}")
+}
+
+/** The design's Now: 142 and rising, with Bolus allowed. */
+fun inRange() = NowState(
+    nowMs = NOW_MS,
+    zone = ZoneId.of("UTC"),
+    readings = day(142),
+    bolusAllowed = true,
+    bolusTimesMs = listOf(NOW_MS - 40 * 60_000L, NOW_MS - 150 * 60_000L, NOW_MS - 7 * 3_600_000L),
+)
+
+/** The design's pump: connected, 2.4 U on board after 3.2 U 40 minutes ago, 0.85 U/h. */
+fun connected(onBoard: Double? = 2.4) = Made.connected.copy(
+    onBoard = onBoard,
+    lastBolus = LastBolus(3_200, NOW_MS - 40 * 60_000L),
+    basal = 0.85,
+)

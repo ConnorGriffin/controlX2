@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 
 /**
  * A Dexcom account for tests: it shows what it is told and records what the page asks of it.
@@ -36,6 +37,8 @@ class FakeDexcom(account: DexcomAccount = DexcomAccount.SignedOut()) : DexcomLin
         /** Made up: no such account. */
         const val USERNAME = "pat.example"
 
-        fun signedIn(minutesAgo: Long = 3) = DexcomAccount.SignedIn(USERNAME, Instant.now().minus(Duration.ofMinutes(minutesAgo)))
+        /** Signed in, the last reading [minutesAgo] before now, in whole milliseconds as Now's clock counts. */
+        fun signedIn(minutesAgo: Long = 3) =
+            DexcomAccount.SignedIn(USERNAME, Instant.now().truncatedTo(ChronoUnit.MILLIS).minus(Duration.ofMinutes(minutesAgo)))
     }
 }

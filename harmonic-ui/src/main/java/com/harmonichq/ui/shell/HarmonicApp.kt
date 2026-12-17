@@ -33,8 +33,12 @@ import com.harmonichq.ui.components.Tab
 import com.harmonichq.ui.components.TopBar
 import com.harmonichq.ui.dexcom.DexcomLink
 import com.harmonichq.ui.dexcom.DexcomPage
-import com.harmonichq.ui.dexcom.minuteClock
 import com.harmonichq.ui.dexcom.settingsState
+import com.harmonichq.ui.now.KeepNowCurrent
+import com.harmonichq.ui.now.NowLink
+import com.harmonichq.ui.now.NowPage
+import com.harmonichq.ui.now.NowPanelHost
+import com.harmonichq.ui.now.NowPanels
 import com.harmonichq.ui.pump.BeforeYouPairPage
 import com.harmonichq.ui.pump.PairPumpPage
 import com.harmonichq.ui.pump.Pairing
@@ -45,6 +49,7 @@ import com.harmonichq.ui.settings.SettingsPage
 import com.harmonichq.ui.settings.SettingsStatus
 import com.harmonichq.ui.theme.HarmonicColors
 import com.harmonichq.ui.theme.HarmonicTheme
+import java.time.Instant
 
 private const val SETTINGS = "settings"
 private const val CONTROLX2 = "controlx2"
@@ -65,9 +70,12 @@ private const val DEXCOM = "dexcom"
  * Leaving Pair pump, by Back or by pairing, tells [pump] so. [openPairing] opens Pair pump
  * directly, for a pairing that restarted the app part way.
  *
+ * [now] feeds Now with [pump], and its Bolus and Log carbs panels, which slide up over the tabs too.
+ *
  * Settings reads [settings] when it opens and each time the app comes back to it. Its Dexcom row
- * follows [dexcom] and opens the Dexcom page; with no [dexcom] the row is hidden. Its Glossary
- * opens the glossary; Send a problem report calls [onProblemReport].
+ * follows [dexcom] and opens the Dexcom page; with no [dexcom] the row is hidden. Both tell a
+ * reading's age by Now's clock. Its Glossary opens the glossary; Send a problem report calls
+ * [onProblemReport].
  *
  * [controlX2] is ControlX2's own app, shown full screen from Settings until each of its
  * screens is replaced. [openControlX2] opens it directly, for ControlX2's launcher shortcuts.
@@ -78,6 +86,7 @@ fun HarmonicApp(
     openPairing: Boolean = false,
     badges: Map<Tab, Badge> = emptyMap(),
     pump: PumpLink = PumpLink.None,
+    now: NowLink = NowLink.None,
     dexcom: DexcomLink? = null,
     settings: () -> SettingsStatus = { SettingsStatus() },
     onProblemReport: () -> Unit = {},
@@ -108,75 +117,83 @@ fun HarmonicApp(
         val wide = LocalConfiguration.current.screenWidthDp >= 600
         val onSelect: (Tab) -> Unit = { navController.selectTab(it) }
         val shown = if (pump.status.needsAttention) badges + (Tab.Pump to Badge.Alert) else badges - Tab.Pump
-        Row(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) {
-            if (tab != null && wide) NavRail(selected = tab, badges = shown, onSelect = onSelect)
-            Column(Modifier.weight(1f)) {
-                Box(Modifier.weight(1f)) {
-                    NavHost(navController, startDestination = Tab.Now.name) {
-                        val onSettings = { navController.navigate(SETTINGS) }
-                        Tab.entries.forEach { t ->
-                            composable(t.name) {
-                                if (t == Tab.Pump) PumpPage(pump, onSettings, onPair = { navController.navigate(BEFORE_YOU_PAIR) })
-                                else TabPage(t, onSettings)
-                            }
-                        }
-                        composable(BEFORE_YOU_PAIR) {
-                            BeforeYouPairPage(onBack = { navController.popBackStack() }, onNext = { navController.navigate(PAIR_PUMP) })
-                        }
-                        composable(PAIR_PUMP) {
-                            val pairing = pump.pairing
-                            val leave = { pump.leave(); navController.popBackStack() }
-                            BackHandler { leave() }
-                            // Return to Pump when pairing succeeds while this page is open, not when it opens on an
-                            // earlier success.
-                            var was by remember { mutableStateOf(pairing) }
-                            LaunchedEffect(pairing) {
-                                if (pairing == Pairing.Paired && was != Pairing.Paired) {
-                                    pump.leave()
-                                    navController.popBackStack(Tab.Pump.name, inclusive = false)
+        val panels = remember(now, pump) { NowPanels.of(now, pump) }
+        Box(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) {
+                if (tab != null && wide) NavRail(selected = tab, badges = shown, onSelect = onSelect)
+                Column(Modifier.weight(1f)) {
+                    Box(Modifier.weight(1f)) {
+                        NavHost(navController, startDestination = Tab.Now.name) {
+                            val onSettings = { navController.navigate(SETTINGS) }
+                            Tab.entries.forEach { t ->
+                                composable(t.name) {
+                                    when (t) {
+                                        Tab.Now -> NowPage(now, pump, panels, onSettings)
+                                        Tab.Pump -> PumpPage(pump, onSettings, onPair = { navController.navigate(BEFORE_YOU_PAIR) })
+                                        else -> TabPage(t, onSettings)
+                                    }
                                 }
-                                was = pairing
                             }
-                            PairPumpPage(
-                                pairing = pairing,
-                                onBack = { leave() },
-                                onCode = pump::pair,
-                                onTryAgain = pump::tryAgain,
-                            )
-                        }
-                        composable(SETTINGS) {
-                            var status by remember { mutableStateOf(settings()) }
-                            LifecycleResumeEffect(Unit) {
-                                status = settings()
-                                onPauseOrDispose {}
+                            composable(BEFORE_YOU_PAIR) {
+                                BeforeYouPairPage(onBack = { navController.popBackStack() }, onNext = { navController.navigate(PAIR_PUMP) })
                             }
-                            val now = minuteClock()
-                            SettingsPage(
-                                status = status,
-                                onBack = { navController.popBackStack() },
-                                dexcom = dexcom?.account?.settingsState(now),
-                                onDexcom = { navController.navigate(DEXCOM) },
-                                onGlossary = { navController.navigate(GLOSSARY) },
-                                onProblemReport = onProblemReport,
-                                onControlX2 = { navController.navigate(CONTROLX2) },
-                            )
-                        }
-                        if (dexcom != null) {
-                            composable(DEXCOM) {
-                                DexcomPage(dexcom, onBack = { navController.popBackStack() })
+                            composable(PAIR_PUMP) {
+                                val pairing = pump.pairing
+                                val leave = { pump.leave(); navController.popBackStack() }
+                                BackHandler { leave() }
+                                // Return to Pump when pairing succeeds while this page is open, not when it opens on an
+                                // earlier success.
+                                var was by remember { mutableStateOf(pairing) }
+                                LaunchedEffect(pairing) {
+                                    if (pairing == Pairing.Paired && was != Pairing.Paired) {
+                                        pump.leave()
+                                        navController.popBackStack(Tab.Pump.name, inclusive = false)
+                                    }
+                                    was = pairing
+                                }
+                                PairPumpPage(
+                                    pairing = pairing,
+                                    onBack = { leave() },
+                                    onCode = pump::pair,
+                                    onTryAgain = pump::tryAgain,
+                                )
                             }
-                        }
-                        composable(GLOSSARY) {
-                            GlossaryPage(onBack = { navController.popBackStack() })
-                        }
-                        composable(CONTROLX2) {
-                            controlX2()
-                            DisposableEffect(Unit) { onDispose { shellBars() } }
+                            composable(SETTINGS) {
+                                var status by remember { mutableStateOf(settings()) }
+                                LifecycleResumeEffect(Unit) {
+                                    status = settings()
+                                    onPauseOrDispose {}
+                                }
+                                KeepNowCurrent(now)
+                                SettingsPage(
+                                    status = status,
+                                    onBack = { navController.popBackStack() },
+                                    dexcom = dexcom?.account?.settingsState(Instant.ofEpochMilli(now.state.nowMs)),
+                                    onDexcom = { navController.navigate(DEXCOM) },
+                                    onGlossary = { navController.navigate(GLOSSARY) },
+                                    onProblemReport = onProblemReport,
+                                    onControlX2 = { navController.navigate(CONTROLX2) },
+                                )
+                            }
+                            if (dexcom != null) {
+                                composable(DEXCOM) {
+                                    KeepNowCurrent(now)
+                                    DexcomPage(dexcom, Instant.ofEpochMilli(now.state.nowMs), onBack = { navController.popBackStack() })
+                                }
+                            }
+                            composable(GLOSSARY) {
+                                GlossaryPage(onBack = { navController.popBackStack() })
+                            }
+                            composable(CONTROLX2) {
+                                controlX2()
+                                DisposableEffect(Unit) { onDispose { shellBars() } }
+                            }
                         }
                     }
+                    if (tab != null && !wide) BottomBar(selected = tab, badges = shown, onSelect = onSelect)
                 }
-                if (tab != null && !wide) BottomBar(selected = tab, badges = shown, onSelect = onSelect)
             }
+            NowPanelHost(panels, now)
         }
     }
 }

@@ -19,12 +19,19 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -38,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.harmonichq.ui.theme.HarmonicColors
+import com.harmonichq.ui.theme.HarmonicIcons
 import com.harmonichq.ui.theme.HarmonicType
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -47,13 +55,16 @@ import kotlin.math.roundToInt
  *
  * A tap on the dimmed screen behind it does nothing. Swiping it down or Back closes it,
  * and so does the "Close" accessibility action, so closing never needs a gesture alone.
- * Put it last in a [Box] that fills the screen. [title] names the job.
+ * Put it last in a [Box] that fills the screen. [title] names the job; a result has none.
+ * With [onBack], a Back arrow before the title returns to the step before. The panel rises
+ * above the keyboard.
  */
 @Composable
 fun BoxScope.HarmonicPanel(
     visible: Boolean,
-    title: String,
+    title: String?,
     onClose: () -> Unit,
+    onBack: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(enabled = visible, onBack = onClose)
@@ -89,7 +100,7 @@ fun BoxScope.HarmonicPanel(
                     },
                 )
                 .semantics { customActions = listOf(CustomAccessibilityAction("Close") { onClose(); true }) }
-                .navigationBarsPadding(),
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)),
         ) {
             Box(
                 Modifier
@@ -99,8 +110,15 @@ fun BoxScope.HarmonicPanel(
                     .align(Alignment.CenterHorizontally),
             )
             Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 18.dp)) {
-                Box(Modifier.height(32.dp), contentAlignment = Alignment.CenterStart) {
-                    Text(title, style = HarmonicType.PanelTitle)
+                if (title != null) {
+                    Row(Modifier.height(32.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (onBack != null) {
+                            IconButton(onClick = onBack, modifier = Modifier.offset(x = (-14).dp).size(48.dp)) {
+                                Icon(HarmonicIcons.Back, contentDescription = "Back", tint = HarmonicColors.Ink, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        Text(title, style = HarmonicType.PanelTitle, modifier = Modifier.offset(x = if (onBack != null) (-20).dp else 0.dp))
+                    }
                 }
                 content()
             }

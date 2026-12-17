@@ -18,7 +18,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -28,7 +27,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -37,8 +35,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import com.harmonichq.ui.components.ButtonKind
 import com.harmonichq.ui.components.BackTopBar
 import com.harmonichq.ui.components.CardRow
@@ -48,7 +44,6 @@ import com.harmonichq.ui.pump.ago
 import com.harmonichq.ui.settings.ServiceState
 import com.harmonichq.ui.theme.HarmonicColors
 import com.harmonichq.ui.theme.HarmonicType
-import kotlinx.coroutines.delay
 import java.time.Duration
 import java.time.Instant
 
@@ -56,11 +51,10 @@ import java.time.Instant
  * Dexcom, opened from Settings. Signed out: Username and Password, then Sign in. Signed in: the
  * account and the last reading's age, then Sign out. A refused sign-in puts its amber words over
  * the boxes ("Wrong password", "Account locked", "Sign-in refused"), keeps the username, and
- * empties and highlights the password.
+ * empties and highlights the password. A reading's age is told from [now].
  */
 @Composable
-fun DexcomPage(dexcom: DexcomLink, onBack: () -> Unit) {
-    val now = minuteClock()
+fun DexcomPage(dexcom: DexcomLink, now: Instant, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         BackTopBar("Dexcom", onBack)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -183,24 +177,4 @@ internal fun DexcomAccount.settingsState(now: Instant): ServiceState = when (thi
     is DexcomAccount.SignedIn -> lastReading(this, now).let {
         if (lastReading == null || readingsStopped) ServiceState.Stopped(it.text) else ServiceState.Working(it.text)
     }
-}
-
-/**
- * The time now, read at each redraw, and redrawn each minute while the app is in front, so an age
- * stays true.
- */
-@Composable
-internal fun minuteClock(): Instant {
-    var minutes by remember { mutableIntStateOf(0) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                delay(60_000)
-                minutes++
-            }
-        }
-    }
-    @Suppress("UNUSED_EXPRESSION") minutes // Read so each tick redraws.
-    return Instant.now()
 }

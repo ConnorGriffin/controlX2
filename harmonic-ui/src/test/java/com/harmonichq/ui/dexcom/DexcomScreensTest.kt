@@ -12,14 +12,18 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.harmonichq.ui.now.FakeNow
+import com.harmonichq.ui.now.NowState
 import com.harmonichq.ui.pump.FakePump
 import com.harmonichq.ui.shell.HarmonicApp
 import com.harmonichq.ui.theme.HarmonicTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.time.Instant
 
 /** Settings → Dexcom, driven through the shell as he would use it, against a fake account. */
 @RunWith(AndroidJUnit4::class)
@@ -28,8 +32,12 @@ class DexcomScreensTest {
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
-    private fun open(dexcom: FakeDexcom) = rule.setContent {
-        HarmonicApp(pump = FakePump(), dexcom = dexcom) { Text("ControlX2 screens") }
+    /** Now's clock, which the Dexcom page and Settings tell an age by: set when the shell opens. */
+    private lateinit var now: FakeNow
+
+    private fun open(dexcom: FakeDexcom) {
+        now = FakeNow(NowState(nowMs = Instant.now().toEpochMilli()))
+        rule.setContent { HarmonicApp(pump = FakePump(), now = now, dexcom = dexcom) { Text("ControlX2 screens") } }
     }
 
     private fun openDexcom(dexcom: FakeDexcom) {
@@ -92,11 +100,12 @@ class DexcomScreensTest {
     @Test
     fun signedInShowsTheAccountAndLastReading() {
         val dexcom = FakeDexcom()
+        val answer = FakeDexcom.signedIn(minutesAgo = 3) // timed before Now's clock is read
         openDexcom(dexcom)
         rule.onNodeWithContentDescription("Username").performTextInput(FakeDexcom.USERNAME)
         rule.onNodeWithContentDescription("Password").performTextInput("made-up-1")
         rule.onNodeWithText("Sign in").performClick()
-        dexcom.answer(FakeDexcom.signedIn(minutesAgo = 3))
+        dexcom.answer(answer)
         rule.onNodeWithText("Account").assertExists()
         rule.onNodeWithText(FakeDexcom.USERNAME).assertExists()
         rule.onNodeWithText("Last reading").assertExists()
@@ -174,7 +183,7 @@ class DexcomScreensTest {
     @Test
     fun aTypedUsernameIsNotKeptInSavedState() {
         val restore = StateRestorationTester(rule)
-        restore.setContent { HarmonicTheme { DexcomPage(FakeDexcom(), onBack = {}) } }
+        restore.setContent { HarmonicTheme { DexcomPage(FakeDexcom(), Instant.now(), onBack = {}) } }
         rule.onNodeWithContentDescription("Username").performTextInput(FakeDexcom.USERNAME)
         rule.onNodeWithContentDescription("Password").performTextInput("made-up-1")
         restore.emulateSavedInstanceStateRestore()
@@ -190,6 +199,18 @@ class DexcomScreensTest {
         rule.onNodeWithText("20 min ago").assertExists()
         rule.onNodeWithText("Dexcom").performClick()
         rule.onNodeWithText("20 min ago").assertExists()
+    }
+
+    @Test
+    fun theDexcomPageAndSettingsKeepNowsClockMoving() {
+        open(FakeDexcom(FakeDexcom.signedIn()))
+        rule.onNodeWithContentDescription("Settings").performClick()
+        rule.waitForIdle()
+        val inSettings = now.refreshes
+        assertTrue(inSettings > 0)
+        rule.onNodeWithText("Dexcom").performClick()
+        rule.mainClock.advanceTimeBy(2_000)
+        assertTrue(now.refreshes > inSettings)
     }
 
     @Test

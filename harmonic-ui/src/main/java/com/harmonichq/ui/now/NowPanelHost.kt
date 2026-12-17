@@ -1,0 +1,393 @@
+package com.harmonichq.ui.now
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import com.harmonichq.bolus.Outcome
+import com.harmonichq.ui.components.ButtonKind
+import com.harmonichq.ui.components.HarmonicButton
+import com.harmonichq.ui.components.HarmonicPanel
+import com.harmonichq.ui.theme.HarmonicColors
+import com.harmonichq.ui.theme.HarmonicIcons
+import com.harmonichq.ui.theme.HarmonicType
+import kotlinx.coroutines.delay
+
+/** The dark ink on a coloured result circle. */
+private val OnMark = Color(0xFF1A120C)
+/** Ink on the teal Log button. */
+private val OnMeal = Color(0xFF071C1C)
+
+/**
+ * Bolus and Log carbs, sliding up over everything. Put it last in the [Box] that holds the
+ * tabs, so the panel covers them too.
+ */
+@Composable
+internal fun BoxScope.NowPanelHost(panels: NowPanels, link: NowLink) {
+    // The step leaving keeps drawing while the panel slides away.
+    var shown by remember { mutableStateOf<Step?>(null) }
+    val step = panels.step
+    if (step != null) shown = step
+    // Sent to pump, Bolus canceled and Logged close by themselves once seen; the others wait for him.
+    LaunchedEffect(step) {
+        if (step is Step.Answered && step.answer.outcome in NowPanels.CLOSES) {
+            delay(NowPanels.CLOSE_AFTER_MS)
+            panels.closeAnswered(step)
+        }
+    }
+    HarmonicPanel(
+        visible = step != null,
+        title = when (shown) {
+            Step.Enter, Step.Recap -> "Bolus"
+            Step.Log -> "Log carbs"
+            else -> null
+        },
+        onClose = panels::close,
+        onBack = if (shown == Step.Recap) panels::back else null,
+    ) {
+        when (val s = shown) {
+            Step.Enter -> Enter(panels, link)
+            Step.Recap -> Recap(panels)
+            Step.Log -> LogCarbs(panels)
+            is Step.Working -> Working(s)
+            is Step.Answered -> Answered(s, panels)
+            null -> {}
+        }
+    }
+}
+
+/** Bolus, first step: Carbs and Blood sugar side by side, then the dose and Next. */
+@Composable
+private fun ColumnScope.Enter(panels: NowPanels, link: NowLink) {
+    val (carbs, bloodSugar) = panels.asked
+    LaunchedEffect(carbs, bloodSugar) {
+        delay(150)
+        panels.quote = link.quote(carbs, bloodSugar)
+    }
+    // The reading as it stands now: its age moves on, and at 30 minutes it is no reading.
+    val reading = panels.model
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    // An old reading's age goes beside it, and its box widens to hold both, as in the design.
+    val old = !panels.bloodSugarTyped && reading.level == Level.Old
+    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        NumberBox("Carbs", panels.carbs, { panels.carbs = it }, "g", HarmonicColors.Primary, Modifier.weight(1f).focusRequester(focus))
+        NumberBox(
+            "Blood sugar", panels.bloodSugar, panels::typeBloodSugar, null, HarmonicColors.Primary, Modifier.weight(if (old) 1.25f else 1f),
+            empty = if (reading.bloodSugar == null) "No reading" else null,
+            after = if (old) {
+                { Age(NowModel.ago(reading.state.nowMs - reading.latest!!.timeMs) + " ago") }
+            } else null,
+        )
+    }
+    Row(Modifier.padding(top = 14.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(start = 16.dp)) {
+            Text("Bolus", style = HarmonicType.Secondary)
+            Text(units(panels.quote?.tenths, 40.sp), style = hero(40.sp), maxLines = 1)
+        }
+        val q = panels.currentQuote
+        HarmonicButton("Next", onClick = panels::next, enabled = q != null && q.tenths > 0, modifier = Modifier.width(154.dp))
+    }
+}
+
+/** Bolus, second step: carbs plus correction minus on board, the dose with − and +, Deliver. */
+@Composable
+private fun ColumnScope.Recap(panels: NowPanels) {
+    val q = panels.recap ?: return
+    Line("Carbs", "${q.carbs} g, 1 U per ${grams(q.carbRatio)} g", signed(q.forCarbs, plus = false))
+    if (q.bloodSugar != null) {
+        Line("Blood sugar", "${panels.recapBloodSugar}, target ${q.target}, 1 U per ${q.correctionFactor}", signed(q.forBloodSugar))
+        Line("On board", null, signed(q.onBoard))
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Bolus", style = HarmonicType.Body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
+        StepButton("−", panels::less, panels.dose > 1)
+        Text(units(panels.dose, 44.sp), style = hero(44.sp), modifier = Modifier.padding(horizontal = 14.dp))
+        StepButton("+", panels::more, true)
+    }
+    HarmonicButton("Deliver", onClick = panels::deliver, modifier = Modifier.fillMaxWidth())
+    Spacer(Modifier.height(16.dp))
+}
+
+/** Log carbs: the carbs, and Log. */
+@Composable
+private fun ColumnScope.LogCarbs(panels: NowPanels) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Row(Modifier.padding(top = 12.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        NumberBox("Carbs", panels.grams, { panels.grams = it }, "g", HarmonicColors.Meal, Modifier.weight(1.2f).focusRequester(focus))
+        HarmonicButton(
+            "Log", onClick = panels::log, kind = ButtonKind.Meal, enabled = (panels.grams.toIntOrNull() ?: 0) > 0,
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+        )
+    }
+}
+
+/** While the pump is asked: a turning ring around the drop or the carbs, the amount, and the word. */
+@Composable
+private fun ColumnScope.Working(s: Step.Working) {
+    Result { Waiting(s.wait, s.amount) }
+}
+
+@Composable
+private fun ColumnScope.Waiting(wait: Wait, amount: String) {
+    val color = when (wait) {
+        Wait.Canceling -> HarmonicColors.GlucoseLow
+        Wait.Logging -> HarmonicColors.Meal
+        else -> HarmonicColors.Primary
+    }
+    Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(Modifier.size(64.dp), color = color, trackColor = HarmonicColors.Rule, strokeWidth = 5.dp)
+        Icon(if (wait == Wait.Logging) HarmonicIcons.Carbs else HarmonicIcons.Drop, contentDescription = null, tint = color, modifier = Modifier.size(28.dp))
+    }
+    Big(amount)
+    Small(wait.word, HarmonicColors.Meta)
+}
+
+/**
+ * What came of a request, in the watch's words, with its one button when it has one. An answer
+ * that the bolus is still being sent or canceled says so, as the waiting panel does.
+ */
+@Composable
+private fun ColumnScope.Answered(s: Step.Answered, panels: NowPanels) {
+    val a = s.answer
+    Result(button = a.outcome !in setOf(Outcome.SENT, Outcome.CANCELED, Outcome.LOGGED, Outcome.SENDING, Outcome.CANCELING)) {
+        when (a.outcome) {
+            Outcome.SENDING -> Waiting(Wait.Sending, s.amount)
+            Outcome.CANCELING -> Waiting(Wait.Canceling, s.amount)
+            Outcome.SENT -> {
+                Mark(NowIcons.Check, HarmonicColors.Primary)
+                Big(s.amount)
+                Small("Sent to pump", HarmonicColors.Meta)
+            }
+            Outcome.LOGGED -> {
+                Mark(NowIcons.Check, HarmonicColors.Meal)
+                Big(s.amount)
+                Small("Logged", HarmonicColors.Meta)
+            }
+            Outcome.NOT_SENT, Outcome.NOT_LOGGED -> {
+                val log = a.outcome == Outcome.NOT_LOGGED
+                Mark(NowIcons.Cross, HarmonicColors.GlucoseLow)
+                Big(s.amount)
+                Small(if (log) "Not logged" else "Not sent", HarmonicColors.GlucoseLow)
+                Button("Try again", if (log) ButtonKind.Meal else ButtonKind.Primary, panels::again)
+            }
+            Outcome.CANCELED -> {
+                Mark(NowIcons.Cross, HarmonicColors.GlucoseLow)
+                Big("Bolus canceled", 28.sp)
+                a.deliveredMilliunits?.let {
+                    Small("${NowModel.thousandths(it)} U of ${NowModel.tenths(s.tenths)} U delivered", HarmonicColors.Meta)
+                }
+            }
+            Outcome.CANCEL_NO_ANSWER -> {
+                Mark(NowIcons.Bang, HarmonicColors.Amber)
+                Big("Bolus may still be running", 22.sp)
+                Small("No answer from pump", HarmonicColors.Amber)
+                Button("Try again", ButtonKind.Stop, panels::again)
+            }
+            Outcome.NO_ANSWER -> {
+                Mark(NowIcons.Ask, HarmonicColors.Amber)
+                Big(s.amount)
+                Small("No answer from pump", HarmonicColors.Amber)
+                Button("Check again", ButtonKind.Primary, panels::again)
+            }
+        }
+    }
+}
+
+/** A result's layout: centred, with room below for its button or, without one, to breathe. */
+@Composable
+private fun Result(button: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(top = 22.dp, bottom = if (button) 16.dp else 38.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        content = content,
+    )
+}
+
+/** The circle at the top of a result. */
+@Composable
+private fun Mark(icon: ImageVector, fill: Color) {
+    Box(Modifier.size(64.dp).background(fill, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, tint = OnMark, modifier = Modifier.size(36.dp))
+    }
+}
+
+/** "6.7 U" large, with its unit quieter; words go in plain. */
+@Composable
+private fun Big(text: String, size: TextUnit = 48.sp) {
+    val unit = text.substringAfterLast(' ', "").takeIf { it == "U" || it == "g" }
+    Text(
+        if (unit == null) buildAnnotatedString { append(text) } else units(text.dropLast(unit.length + 1), unit, size),
+        style = hero(size).copy(letterSpacing = if (unit == null) (-0.01).em else (-0.03).em, textAlign = TextAlign.Center),
+        modifier = Modifier.padding(top = 16.dp, start = 8.dp, end = 8.dp),
+    )
+}
+
+@Composable
+private fun Small(text: String, color: Color) {
+    Text(text, style = HarmonicType.Body.copy(color = color), textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
+}
+
+@Composable
+private fun Button(text: String, kind: ButtonKind, onClick: () -> Unit) {
+    HarmonicButton(text, onClick = onClick, kind = kind, modifier = Modifier.padding(top = 24.dp).fillMaxWidth())
+}
+
+/** One recap line: what, how, and its units. */
+@Composable
+private fun Line(name: String, how: String?, amount: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(name, style = HarmonicType.Body)
+            if (how != null) Text(how, style = HarmonicType.Secondary.copy(fontSize = 14.sp), modifier = Modifier.padding(top = 3.dp))
+        }
+        Text(units(amount, "U", 22.sp), style = HarmonicType.Body.copy(fontSize = 22.sp, fontWeight = FontWeight.SemiBold))
+    }
+    HorizontalDivider(thickness = 1.dp, color = HarmonicColors.Rule)
+}
+
+/** − or + on the recap: a 48 dp circle. */
+@Composable
+private fun StepButton(sign: String, onClick: () -> Unit, enabled: Boolean) {
+    IconButton(
+        onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp),
+        colors = IconButtonDefaults.iconButtonColors(containerColor = HarmonicColors.Rule, contentColor = HarmonicColors.Ink, disabledContainerColor = HarmonicColors.Rule, disabledContentColor = HarmonicColors.Meta),
+    ) {
+        Text(sign, style = HarmonicType.Body.copy(fontSize = 26.sp, color = Color.Unspecified), modifier = Modifier.padding(bottom = 2.dp))
+    }
+}
+
+/**
+ * A field for a whole number: its label, the number large and its unit. [accent] rings it while
+ * it has focus. When it is [empty], [empty]'s words stand in the number's place, in amber, until
+ * he types; [after] follows the number.
+ */
+@Composable
+private fun NumberBox(
+    label: String,
+    value: String,
+    onValue: (String) -> Unit,
+    unit: String?,
+    accent: Color,
+    modifier: Modifier,
+    empty: String? = null,
+    after: (@Composable RowScope.() -> Unit)? = null,
+) {
+    var focused by remember { mutableStateOf(false) }
+    BasicTextField(
+        value = value,
+        onValueChange = { t -> onValue(t.filter(Char::isDigit).take(3)) },
+        modifier = modifier.onFocusChanged { focused = it.isFocused },
+        textStyle = hero(36.sp),
+        cursorBrush = SolidColor(accent),
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+        decorationBox = { field ->
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(HarmonicColors.Rail, RoundedCornerShape(16.dp))
+                    .border(2.dp, if (focused) accent else Color.Transparent, RoundedCornerShape(16.dp))
+                    .padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+            ) {
+                Text(label, style = HarmonicType.Secondary)
+                Row(Modifier.height(48.dp).padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(IntrinsicSize.Max), contentAlignment = Alignment.CenterStart) {
+                        field()
+                        if (value.isEmpty() && !focused && empty != null) {
+                            Text(empty, style = HarmonicType.Body.copy(fontSize = 20.sp, fontWeight = FontWeight.Medium, color = HarmonicColors.Amber), maxLines = 1)
+                        }
+                    }
+                    if (unit != null && (value.isNotEmpty() || focused)) {
+                        Text(unit, style = HarmonicType.Secondary.copy(fontSize = 18.sp), modifier = Modifier.padding(start = 6.dp, top = 8.dp))
+                    }
+                    after?.invoke(this)
+                }
+            }
+        },
+    )
+}
+
+/** An old reading's age beside the blood sugar it filled in. */
+@Composable
+private fun Age(text: String) {
+    Text(
+        text,
+        style = HarmonicType.Secondary.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = HarmonicColors.Amber),
+        modifier = Modifier.padding(start = 8.dp, top = 10.dp),
+        maxLines = 1,
+    )
+}
+
+private fun hero(size: TextUnit) =
+    HarmonicType.Title.copy(fontSize = size, lineHeight = size * 1.15f, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.03).em)
+
+/** A dose in tenths, its "U" quieter; nothing while there is none. */
+private fun units(tenths: Int?, size: TextUnit) =
+    if (tenths == null) buildAnnotatedString {} else units(NowModel.tenths(tenths), "U", size)
+
+private fun units(number: String, unit: String, size: TextUnit) = buildAnnotatedString {
+    append(number)
+    withStyle(SpanStyle(fontSize = size * 0.55f, fontWeight = FontWeight.Normal, color = HarmonicColors.Meta, letterSpacing = 0.sp)) {
+        append(" $unit")
+    }
+}
+
+/** A recap line's units: "+ 3.0", "− 0.8", or the carbs' own "4.5". */
+private fun signed(tenths: Int, plus: Boolean = true) = when {
+    tenths < 0 -> "− ${NowModel.tenths(-tenths)}"
+    plus && tenths > 0 -> "+ ${NowModel.tenths(tenths)}"
+    else -> NowModel.tenths(tenths)
+}
+
+/** A carb ratio, from thousandths of a gram: 10000 is "10", 7500 is "7.5". */
+private fun grams(thousandths: Long) = java.math.BigDecimal(thousandths).movePointLeft(3).stripTrailingZeros().toPlainString()
