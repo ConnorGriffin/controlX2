@@ -27,12 +27,12 @@ from ciq_autotune.analyze import analyze
 from ciq_autotune.analyzers.scenario import build_model_view
 from ciq_autotune.day_navigator import build_day_navigator
 from ciq_autotune.derived_artifacts import load_latest_prior, load_or_compute
-from ciq_autotune.events import CarbEntry, format_t, parse_t
+from ciq_autotune.events import format_t
 from ciq_autotune.explore_time_of_day import _TARGET_RANGE, build_time_of_day_windows
 from ciq_autotune.insulin_summary import build_insulin_windows
 from ciq_autotune.meal_size import build_meal_size_windows
 from ciq_autotune.outcomes import summarize_outcomes
-from ciq_autotune.pending_prompts import SOURCE_BY_DETECTOR, build_pending_prompts
+from ciq_autotune.pending_prompts import build_pending_prompts
 from ciq_autotune.store import Store
 from ciq_autotune.timeline import timeline
 
@@ -136,33 +136,14 @@ def navigator(store_path: str, month: str, saved: bool = False) -> str:
                              lambda store: build_day_navigator(store, month), saved))
 
 
-def answer_prompt(store_path: str, detector: str, anchor_t: str, answer: str,
-                  grams=None) -> str:
-    """Records his answer to a prompt, as ``POST /api/prompts/answer`` does: any
-    earlier answer is cleared first, and a carbs answer logs its carbs at the
-    prompt's time in the same write. Carbs remembered later are an estimate."""
-    anchor = parse_t(anchor_t)
-    with Store.open(store_path) as store:
-        store.clear_prompt_response(detector=detector, anchor_t=anchor)
-        if answer == "carbs":
-            entry = CarbEntry(t=anchor, grams=float(grams),
-                              certainty="estimate", source=SOURCE_BY_DETECTOR[detector])
-            carb_id, resp_id = store.record_carb_entry_with_response(
-                entry, detector=detector, anchor_t=anchor, answer="carbs")
-            return json.dumps({"answer": "carbs", "carb_entry_id": carb_id,
-                               "prompt_response_id": resp_id})
-        resp_id = store.record_prompt_response(detector=detector, anchor_t=anchor, answer=answer)
-        return json.dumps({"answer": answer, "prompt_response_id": resp_id})
-
-
 def main(argv=None) -> int:
-    """Writes every answer for a database's latest day to a folder, for the app's tests:
+    """Writes every answer for a database's latest day, and Insights, to a folder, for the app's tests:
     ``python -m harmonic_data.answers <database> <folder>``. It computes on a copy
     in the folder and leaves the database as it was."""
     source, folder = (argv if argv is not None else sys.argv[1:])
     os.makedirs(folder, exist_ok=True)
     store_path = os.path.join(folder, "store.sqlite")
-    for leftover in (store_path, store_path + "-wal", store_path + "-shm", store_path + ".derived.sqlite"):
+    for leftover in [store_path + suffix for suffix in ("", "-wal", "-shm", ".derived.sqlite", ".derived.sqlite-wal", ".derived.sqlite-shm")]:
         if os.path.exists(leftover):
             os.remove(leftover)
     shutil.copyfile(source, store_path)
@@ -174,6 +155,9 @@ def main(argv=None) -> int:
         "day.json": day(store_path, latest),
         "navigator.json": navigator(store_path, latest[:7]),
     }
+    # Insights last: its read records the follow-up reconcile in the copy.
+    from harmonic_data import server
+    files["insights.json"] = server.read(store_path)
     for name, text in files.items():
         with open(os.path.join(folder, name), "w") as f:
             f.write(text)

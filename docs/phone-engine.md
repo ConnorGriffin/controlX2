@@ -158,7 +158,7 @@ For scale: 12 computes of about 30 s each at 2–3 W on one big core is about 0.
 - Keep showing the last results until the new ones are ready, as the server does (ADR 566). Store each result with the data revision it was computed from.
 - Compute in the server's order, lightest first: the Overview's cards and outcomes, then Insights, then the Overview's other windows, then Day.
 
-Day and Overview now do this: see `docs/adr/adr-11-engine-answers.md`.
+Day, Overview and Insights now do this: see `docs/adr/adr-11-engine-answers.md`.
 
 ## Run it
 

@@ -187,7 +187,7 @@ class MainActivity : ComponentActivity() {
         val resumePairing = savedInstanceState == null && pump.pairing == Pairing.Connecting
         val now = ControlX2Now.of(this, dataStore, historyLogViewModel.latestItemsForTypes(listOf(BolusDeliveryHistoryLog::class.java), ControlX2Now.BOLUSES))
         setContent { HarmonicApp(openControlX2 = sheetLaunchRequestState.value != null, openPairing = resumePairing,
-            pump = pump, now = now, day = com.harmonichq.data.EngineDay.of(this), overview = com.harmonichq.data.EngineOverview.of(this), dexcom = GlucoseDexcomLink.of(this), tandemSource = TandemSourceAccountLink.of(this), onProblemReport = { shareProblemReport(this) }) {
+            pump = pump, now = now, day = com.harmonichq.data.EngineDay.of(this), overview = com.harmonichq.data.EngineOverview.of(this), insights = com.harmonichq.data.EngineInsights.of(this), dexcom = GlucoseDexcomLink.of(this), tandemSource = TandemSourceAccountLink.of(this), onProblemReport = { shareProblemReport(this) }) {
             MobileApp(
                 startDestination = startDestination,
                 sendMessage = { path, message -> sendMessage(path, message) },

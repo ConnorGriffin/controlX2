@@ -31,7 +31,7 @@ import java.time.ZoneId
  * Harmonic's data on the phone: pump history, Dexcom readings and logged carbs, in
  * the engine's own SQLite store ([storeFile]), written by the engine's own code.
  *
- * The screens that compute with the engine read [storeFile] ([EngineDay], [EngineOverview]).
+ * The screens that compute with the engine read [storeFile] ([EngineDay], [EngineOverview], [EngineInsights]).
  * Every write goes through one queue, so the store has one writer at a time, and each
  * write counts in [writes], which the screens follow to compute again.
  */
@@ -116,13 +116,28 @@ object HarmonicData {
 
     /**
      * Records his [answer] (the engine's word: carbs, no, false-low, not-sure) to the
-     * [detector]'s prompt at [anchorT], the pump's wall clock ("YYYY-MM-DD HH:MM:SS"), as
-     * the website does; a carbs answer logs [grams] at that time.
+     * [detector]'s prompt at [anchorT], the pump's wall clock ("YYYY-MM-DD HH:MM:SS"),
+     * through the server's own route; a carbs answer logs [grams] at that time.
      */
     suspend fun answerPrompt(context: Context, detector: String, anchorT: String, answer: String, grams: Int?) {
         withContext(writer) {
-            python(context).getModule("harmonic_data.answers")
-                .callAttr("answer_prompt", storeFile(context).path, detector, anchorT, answer, grams)
+            server(context).callAttr("answer_prompt", storeFile(context).path, detector, anchorT, answer, grams)
+            wrote()
+        }
+    }
+
+    /**
+     * Everything Insights draws, as the server's routes serve it (`harmonic_data/server.py`).
+     * It runs on the writer: the server reconciles follow-up state before it reads.
+     */
+    internal suspend fun insights(context: Context): String = withContext(writer) {
+        server(context).callAttr("read", storeFile(context).path).toString()
+    }
+
+    /** One of Insights' writes ([write]: snooze, restore, done, end_trial) through the server's own route. */
+    internal suspend fun followUp(context: Context, write: String, vararg args: String) {
+        withContext(writer) {
+            server(context).callAttr(write, storeFile(context).path, *args)
             wrote()
         }
     }
@@ -195,6 +210,8 @@ object HarmonicData {
         Report(result.callAttr("text").toString(), result["ok"]!!.toBoolean())
 
     private fun feed(context: Context) = python(context).getModule("harmonic_data.feed")
+
+    private fun server(context: Context) = python(context).getModule("harmonic_data.server")
 
     internal fun python(context: Context): Python {
         if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))

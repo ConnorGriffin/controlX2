@@ -21,9 +21,10 @@ import java.time.YearMonth
 import java.time.ZoneId
 
 /**
- * Day and Overview from the engine on Android's own Python, on a copy of the engine's
- * synthetic database as the phone's store: the answers, a restart opening on the saved
- * ones, and new answers after carbs are logged and a prompt is answered.
+ * Day, Overview and Insights from the engine on Android's own Python, on a copy of the
+ * engine's synthetic database as the phone's store: the answers, a restart opening on the
+ * saved ones, new answers after carbs are logged and a prompt is answered, and Insights'
+ * writes through the server's own routes.
  */
 @RunWith(AndroidJUnit4::class)
 class EngineAnswersDeviceTest {
@@ -99,5 +100,31 @@ class EngineAnswersDeviceTest {
         val both = waitFor("the low's carbs") { day.state.days[june30]?.carbEntries?.takeIf { it.size == 2 } }
         assertEquals(listOf(low.anchorT to "low-prompt", at to "manual"), both.map { it.t to it.source })
         assertEquals(DayState(today = LocalDate.of(2024, 7, 2)).targetRange, onMain { day.state.targetRange })
+    }
+
+    @Test
+    fun insightsSnoozeAndRestoreGoThroughTheEngine() {
+        val insights = onMain { EngineInsights(context) }
+        val basal = "setting:basal_rate"
+        fun candidate() = insights.answers?.guidance?.candidates?.first { it.subject == basal }
+        assertEquals(true, waitFor("Insights") { candidate() }.queued)
+        assertEquals("carb_ratio-all-20240616080000", onMain { insights.answers!!.changes.activeId })
+
+        // Snooze shows at once, then the engine's answer says the same.
+        main.runOnMainSync { insights.snooze(basal) }
+        assertEquals(true to false, onMain { candidate()!!.setAside to candidate()!!.queued })
+        val shown = onMain { insights.answers }
+        waitFor("the engine's snooze") { insights.answers?.takeIf { it !== shown } }
+        assertEquals(true, onMain { candidate()!!.setAside })
+
+        main.runOnMainSync { insights.restore(basal) }
+        assertEquals(false to true, onMain { candidate()!!.setAside to candidate()!!.queued })
+        val restored = onMain { insights.answers }
+        waitFor("the engine's restore") { insights.answers?.takeIf { it !== restored } }
+        assertEquals(false to true, onMain { candidate()!!.setAside to candidate()!!.queued })
+
+        // The app starts again: it opens on the answers last read.
+        val again = onMain { EngineInsights(context) }
+        assertEquals(false, waitFor("saved Insights") { again.answers }.guidance.candidates.first { it.subject == basal }.setAside)
     }
 }
