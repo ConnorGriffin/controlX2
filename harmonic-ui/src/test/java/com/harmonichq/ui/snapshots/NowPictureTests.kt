@@ -47,18 +47,18 @@ class NowPictureTests {
 
     /** The design's high: 212 and rising. */
     private fun high() = inRange().copy(readings = day(212))
-    /** 0.8 U on board, as in the design's high and its Bolus pictures. */
+    /** 0.80 U on board, as in the design's high and its Bolus pictures. */
     private val pumpHigh = connected(onBoard = 0.8)
 
     // Now.
     @Test fun now_inRange() = now(inRange())
-    @Test fun now_low() = now(inRange().copy(readings = day(62, Trend.FORTY_FIVE_DOWN)), connected(onBoard = 1.1))
+    @Test fun now_low() = now(inRange().copy(readings = day(62, Trend.FORTY_FIVE_DOWN)), connected(onBoard = 1.15))
     @Test fun now_high() = now(high(), pumpHigh)
     @Test fun now_old() = now(inRange().copy(readings = day(142, lastAgoMin = 20)))
     @Test fun now_noReading() = now(inRange().copy(readings = day(142, lastAgoMin = 52)))
     @Test fun now_notConnected() = now(inRange(), connected().copy(connected = false, onBoard = null, lastBolus = null, basal = null))
-    @Test fun now_bolusRunning() = now(high().copy(bolus = CurrentBolus("b1", 67, 45, Outcome.SENT, running = true)), pumpHigh)
-    @Test fun now_noAnswer() = now(high().copy(bolus = CurrentBolus("b1", 67, 45, Outcome.NO_ANSWER, running = false)), pumpHigh)
+    @Test fun now_bolusRunning() = now(high().copy(bolus = CurrentBolus("b1", 670, 45, Outcome.SENT, running = true)), pumpHigh)
+    @Test fun now_noAnswer() = now(high().copy(bolus = CurrentBolus("b1", 670, 45, Outcome.NO_ANSWER, running = false)), pumpHigh)
     /** ControlX2's insulin delivery actions are off: Bolus is dark and cannot be tapped. */
     @Test fun now_bolusOff() = now(inRange().copy(bolusAllowed = false))
     /** Dexcom's LOW, under 40: no number. Not in the design. */
@@ -69,6 +69,11 @@ class NowPictureTests {
     @Test fun bolus_empty() = now(high(), pumpHigh) { rule.onNodeWithText("Bolus").performClick() }
     @Test fun bolus_carbs() = now(high(), pumpHigh) { bolus() }
     @Test fun bolus_recap() = now(high(), pumpHigh) {
+        bolus()
+        rule.onNodeWithText("Next").performClick()
+    }
+    /** 130 at 1 U per 34 over 110 is 0.58 U, which the 0.80 U on board covers: On board takes off 0.58 U. */
+    @Test fun bolus_recapOnBoardCovers() = now(high().copy(readings = day(130)), pumpHigh) {
         bolus()
         rule.onNodeWithText("Next").performClick()
     }
@@ -94,7 +99,7 @@ class NowPictureTests {
     @Test fun result_noAnswer() = deliver(Outcome.NO_ANSWER)
     @Test fun result_checking() = onBolus(Outcome.NO_ANSWER, "Check again", null)
     @Test fun result_canceling() = onBolus(Outcome.SENT, "Cancel bolus", null)
-    @Test fun result_canceled() = onBolus(Outcome.SENT, "Cancel bolus", Answer("b1", Outcome.CANCELED, deliveredMilliunits = 1_200))
+    @Test fun result_canceled() = onBolus(Outcome.SENT, "Cancel bolus", Answer("b1", Outcome.CANCELED, deliveredMilliunits = 1_250))
     @Test fun result_cancelNoAnswer() = onBolus(Outcome.SENT, "Cancel bolus", Answer("b1", Outcome.CANCEL_NO_ANSWER, running = true))
     @Test fun result_logging() = log(null)
     @Test fun result_logged() = log(Outcome.LOGGED)
@@ -104,7 +109,7 @@ class NowPictureTests {
 
     private fun field(label: String) = rule.onNode(hasSetTextAction() and hasText(label, substring = true))
 
-    /** 45 g at 212: the design's 6.7 U. */
+    /** 45 g at 212: the design's 6.70 U. */
     private fun bolus() {
         rule.onNodeWithText("Bolus").performClick()
         field("Carbs").performTextInput("45")
@@ -122,7 +127,7 @@ class NowPictureTests {
 
     /** Taps [tap] on Now with a bolus [outcome]; with no [answer], the pump has not answered yet. */
     private fun onBolus(outcome: Outcome, tap: String, answer: Answer?) =
-        now(high().copy(bolus = CurrentBolus("b1", 67, 45, outcome, running = outcome == Outcome.SENT)), pumpHigh) { link ->
+        now(high().copy(bolus = CurrentBolus("b1", 670, 45, outcome, running = outcome == Outcome.SENT)), pumpHigh) { link ->
             link.hold = if (answer == null) CompletableDeferred() else null
             if (answer != null) link.answer = { _, _ -> answer }
             rule.onNodeWithText(tap).performClick()

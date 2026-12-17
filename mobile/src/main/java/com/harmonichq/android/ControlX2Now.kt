@@ -71,7 +71,7 @@ class ControlX2Now(
         )
     }
 
-    override suspend fun bolus(tenths: Int, carbs: Int) = send(Outcome.NOT_SENT) { r, id, at -> r.bolus(id, at, tenths, carbs) }
+    override suspend fun bolus(hundredths: Int, carbs: Int) = send(Outcome.NOT_SENT) { r, id, at -> r.bolus(id, at, hundredths, carbs) }
     override suspend fun check(bolusId: String) = send(Outcome.NO_ANSWER) { r, id, at -> r.check(id, at, bolusId) }
     override suspend fun cancel(bolusId: String) = send(Outcome.CANCEL_NO_ANSWER) { r, id, at -> r.cancel(id, at, bolusId) }
     override suspend fun logCarbs(grams: Int) = send(Outcome.NOT_LOGGED) { r, id, at -> r.logCarbs(id, at, grams) }

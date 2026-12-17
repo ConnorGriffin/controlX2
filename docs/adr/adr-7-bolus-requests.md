@@ -4,7 +4,7 @@
 
 ## What can happen to a bolus
 
-- A bolus goes to the pump at most once per request id, in tenths of a unit exactly as asked.
+- A bolus goes to the pump at most once per request id, in hundredths of a unit exactly as asked (tenths until 2026-12-17; see the last section).
 - `sent` only when the pump said it accepted the bolus, or later shows its number running or as its last bolus. `notSent` only for a request that stopped before the bolus message could leave. Anything else is `noAnswer`, and it never becomes `notSent`.
 - One bolus at a time, on the whole pump. A new Harmonic bolus is refused while another is sending, running, unanswered, canceling or cancel-unanswered, while ControlX2 has a bolus of its own in flight, and while the pump reports any bolus running.
 - A check reads the pump and never sends anything.
@@ -50,7 +50,7 @@
    - A permission the bolus will not use (carbs refused, or the bolus late or stopped before its message) is cancelled with the pump's cancel message. This is Harmonic's own choice: ControlX2's Bolus window never hands back an unused permission. (The first version of this record said it followed ControlX2 here; it does not.)
 7. **A check or cancel naming a bolus the phone never got** records that bolus as `notSent`. If the bolus arrives later, it is not sent.
 8. **The message the pump gets.**
-   - Total = tenths × 100 milliunits.
+   - Total = hundredths × 10 milliunits.
    - Type is standard (FOOD2), plus FOOD1 with the whole amount as food when there are carbs.
    - Correction, blood sugar and insulin on board are all 0, because this layer has no calculator.
    - The Bolus panel's calculator (A4) may add the correction split and blood sugar later.
@@ -80,3 +80,12 @@
 ## Settled by A6
 
 The watch spec put `delivered` in tenths of a unit, but the pump reports thousandths, and a partial bolus can stop between tenths. The spec was widened (garmin W3): `delivered`, `iob` and the units in `boluses` travel in thousandths, exactly as the pump reports them, and the watch rounds them to the nearest tenth only to show them. The watch link (`harmonic-watch`, issue #8) sends this layer's numbers unchanged.
+
+## Hundredths, 2026-12-17
+
+Connor: "insulin amounts are two decimal places, not 1". A bolus is asked for, stored and sent in hundredths of a unit.
+
+- The t:slim X2 delivers in 0.01 U steps: PumpX2's `InitiateBolusRequest` takes milliunits, its own notes record a 0.13 U bolus delivered as 130, and ControlX2's Bolus window fills its dose to two decimals.
+- The pump's smallest bolus is 0.05 U (`InitiateBolusRequest.MIN_BOLUS_MILLIUNITS`, which the message itself enforces, and ControlX2's Bolus window refuses less). A bolus under 0.05 U answers `notSent` before the pump is asked anything; `BolusRequests.MIN_HUNDREDTHS` is that floor, and the Bolus panel reads it.
+- The request log's lines are now version 3, with units in hundredths. A version 2 line, written in tenths, is read as ten times its units, so a phone updated with a bolus in its log keeps it exactly.
+- The watch messages carry hundredths under protocol version 2 (garmin `docs/system-spec.md`). The phone ignores a message of any other version, version 1 included. `delivered`, `iob` and the units in `boluses` stay in thousandths; the watch now rounds them to the nearest hundredth to show them, which amends "Settled by A6".

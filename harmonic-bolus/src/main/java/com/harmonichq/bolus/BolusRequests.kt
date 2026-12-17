@@ -46,8 +46,8 @@ import java.io.File
  *
  * Every request carries the caller's `id` and the time it was sent, `sentAt`,
  * in Unix seconds by the sender's clock. The same id again returns what is
- * stored for it and does nothing else. Units are tenths of a unit and reach
- * the pump exactly as asked. Carbs are grams.
+ * stored for it and does nothing else. Units are hundredths of a unit and
+ * reach the pump exactly as asked, from [MIN_HUNDREDTHS] up. Carbs are grams.
  *
  * [dir] holds the request log; [now] is the phone's clock, in Unix seconds;
  * [monoMs] a clock that never moves back, in milliseconds; [scope] runs the
@@ -93,15 +93,16 @@ class BolusRequests internal constructor(
         syncOwner()
     }
 
-    /** Sends a bolus of [tenths] tenths of a unit, with [carbs] grams, once. */
-    suspend fun bolus(id: String, sentAt: Long, tenths: Int, carbs: Int): Answer {
+    /** Sends a bolus of [hundredths] hundredths of a unit, with [carbs] grams, once. */
+    suspend fun bolus(id: String, sentAt: Long, hundredths: Int, carbs: Int): Answer {
         if (!REQUEST_ID.matches(id)) return Answer(id, NOT_SENT)
         return guarded(listOf(id), { stored(id) ?: Answer(id, NOT_SENT) }) {
             val record = synchronized(state) {
                 log[id]?.let { return answer(it) }
                 val refusal = when {
                     log.broken -> "the request log cannot be written"
-                    tenths <= 0 || carbs < 0 -> "nothing to send"
+                    hundredths <= 0 || carbs < 0 -> "nothing to send"
+                    hundredths < MIN_HUNDREDTHS -> "under the pump's smallest bolus"
                     late(sentAt) -> "late"
                     !pump.connected -> "pump not connected"
                     !pump.bolusAllowed -> "insulin delivery actions are off"
@@ -111,7 +112,7 @@ class BolusRequests internal constructor(
                     else -> null
                 }
                 refusal?.let { Timber.i("BolusRequests: $id not sent: $it") }
-                log.write(Record(id, Kind.BOLUS, sentAt, if (refusal == null) SENDING else NOT_SENT, tenths, carbs))
+                log.write(Record(id, Kind.BOLUS, sentAt, if (refusal == null) SENDING else NOT_SENT, hundredths, carbs))
             }
             if (record.outcome == SENDING) deliver(record)
             synchronized(state) {
@@ -235,7 +236,7 @@ class BolusRequests internal constructor(
      */
     fun current(): CurrentBolus? = synchronized(state) {
         log.all().lastOrNull { it.kind == Kind.BOLUS && it.inProgress() }?.let {
-            CurrentBolus(it.id, it.tenths, it.grams, it.outcome, it.running, it.delivered)
+            CurrentBolus(it.id, it.hundredths, it.grams, it.outcome, it.running, it.delivered)
         }
     }
 
@@ -353,10 +354,10 @@ class BolusRequests internal constructor(
             return@session giveBack(x, record.id)
         }
         val request = InitiateBolusRequest(
-            record.tenths * 100L,
+            record.hundredths * 10L,
             x,
             if (record.grams > 0) BolusType.toBitmask(BolusType.FOOD2, BolusType.FOOD1) else BolusType.toBitmask(BolusType.FOOD2),
-            if (record.grams > 0) record.tenths * 100L else 0L,
+            if (record.grams > 0) record.hundredths * 10L else 0L,
             0L,
             record.grams,
             0,
@@ -554,6 +555,8 @@ class BolusRequests internal constructor(
     }
 
     companion object {
+        /** The pump's smallest bolus, 0.05 U, in hundredths. */
+        val MIN_HUNDREDTHS = (InitiateBolusRequest.MIN_BOLUS_MILLIUNITS / 10).toInt()
         const val LATE_AFTER_S = 60L
         const val AHEAD_UP_TO_S = 10L
         /** How far apart two idle reads must be, by the monotonic clock, before an unresolved bolus stops holding the pump. */

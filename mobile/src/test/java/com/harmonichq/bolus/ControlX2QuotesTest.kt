@@ -32,24 +32,26 @@ class ControlX2QuotesTest {
         ds.bolusCalcLastBG.value = LastBGResponse(0, 0, 0)
     }
 
+    /** Carbs plus correction minus on board, as the recap shows them, and the dose. */
+    private fun Quote.lines() = listOf(forCarbs, forBloodSugar, onBoard, hundredths)
+
     @Test
     fun carbsPlusCorrectionMinusOnBoard() = runTest {
         pumpAnswers()
 
         val q = quotes.quote(carbs = 45, bloodSugar = 212)!!
 
-        assertEquals(67, q.tenths)
-        assertEquals(listOf(45, 30, -8), listOf(q.forCarbs, q.forBloodSugar, q.onBoard))
+        assertEquals(listOf(450, 300, -80, 670), q.lines())
         assertEquals(Triple(10_000L, 110, 34), Triple(q.carbRatio, q.target, q.correctionFactor))
     }
 
     @Test
-    fun withNoBloodSugarTheDoseIsForTheCarbsAlone() = runTest {
+    fun withNoBloodSugarTheDoseIsForTheCarbsAloneAndNothingIsTakenOff() = runTest {
         pumpAnswers()
 
         val q = quotes.quote(carbs = 45, bloodSugar = null)!!
 
-        assertEquals(listOf(45, 45, 0, -8), listOf(q.tenths, q.forCarbs, q.forBloodSugar, q.onBoard))
+        assertEquals(listOf(450, 0, 0, 450), q.lines())
     }
 
     @Test
@@ -58,26 +60,27 @@ class ControlX2QuotesTest {
 
         val q = quotes.quote(carbs = 45, bloodSugar = 76)!!
 
-        assertEquals(listOf(35, 45, -10, 0), listOf(q.tenths, q.forCarbs, q.forBloodSugar, q.onBoard))
+        assertEquals(listOf(450, -100, 0, 350), q.lines())
     }
 
     @Test
-    fun onBoardIsWhatThePumpReportsNotWhatMakesTheLinesAddUp() = runTest {
+    fun theLinesAreTheCalculatorsHundredths() = runTest {
         pumpAnswers(onBoard = 0)
 
         val q = quotes.quote(carbs = 25, bloodSugar = 150)!!
 
-        // 2.5 for the carbs and 1.18 for the blood sugar: 3.6 floored, 2.5 and 1.2 to the nearest tenth.
-        assertEquals(listOf(36, 25, 12, 0), listOf(q.tenths, q.forCarbs, q.forBloodSugar, q.onBoard))
+        // 2.5 for the carbs and 40 ÷ 34 = 1.18 for the blood sugar: 3.68, every line as the calculator has it.
+        assertEquals(listOf(250, 118, 0, 368), q.lines())
     }
 
     @Test
-    fun aCorrectionOnBoardCoversIsHeldBackAndOnBoardStillShows() = runTest {
+    fun onBoardLargerThanTheCorrectionTakesOffOnlyTheCorrection() = runTest {
         pumpAnswers(onBoard = 3_000)
 
         val q = quotes.quote(carbs = 45, bloodSugar = 144)!!
 
-        assertEquals(listOf(45, 45, 0, -30), listOf(q.tenths, q.forCarbs, q.forBloodSugar, q.onBoard))
+        // A correction of 1.0 that 3.0 on board covers: the dose is the carbs', and 1.0 of it was taken off.
+        assertEquals(listOf(450, 100, -100, 450), q.lines())
     }
 
     @Test

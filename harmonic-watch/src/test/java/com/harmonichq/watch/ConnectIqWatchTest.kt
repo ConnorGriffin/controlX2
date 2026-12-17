@@ -62,7 +62,7 @@ class ConnectIqWatchTest {
         override val state = MutableStateFlow(FeedState.WORKING)
     }
     private val quotes = BolusQuotes { carbs, bloodSugar ->
-        Quote.of(carbs, bloodSugar, total = carbs / 10.0, fromCarbs = carbs / 10.0, correction = 0.0, onBoard = 0.0, carbRatio = 10_000, target = 110, correctionFactor = 50)
+        Quote.of(carbs, bloodSugar, total = carbs / 10.0, fromCarbs = carbs / 10.0, fromBloodSugar = 0.0, carbRatio = 10_000, target = 110, correctionFactor = 50)
     }
 
     private fun TestScope.watch(): ConnectIqWatch {
@@ -73,7 +73,7 @@ class ConnectIqWatchTest {
     }
 
     private fun request(type: String, id: String, vararg fields: Pair<String, Any>) =
-        hashMapOf<Any, Any>("v" to 1, "type" to type, "id" to id, "sentAt" to (System.currentTimeMillis() / 1000).toInt()).apply { putAll(fields) }
+        hashMapOf<Any, Any>("v" to 2, "type" to type, "id" to id, "sentAt" to (System.currentTimeMillis() / 1000).toInt()).apply { putAll(fields) }
 
     private inline fun TestScope.running(block: ConnectIqWatch.() -> Unit) {
         val watch = watch()
@@ -91,7 +91,7 @@ class ConnectIqWatchTest {
             garmin.ready()
             runCurrent()
             pump.historyFails = true
-            garmin.heard(listOf(request("bolus", "b1", "units" to 25, "carbs" to 30)))
+            garmin.heard(listOf(request("bolus", "b1", "units" to 250, "carbs" to 30)))
             runCurrent()
             assertEquals("sent", garmin.sent.last { it["type"] == "result" }["outcome"])
             assertTrue(garmin.sent.none { it["type"] == "state" })
@@ -99,7 +99,7 @@ class ConnectIqWatchTest {
             pump.historyFails = false
             garmin.heard(listOf(request("quote", "q1", "carbs" to 45)))
             runCurrent()
-            assertEquals(45, garmin.sent.last()["units"])
+            assertEquals(450, garmin.sent.last()["units"])
         }
     }
 

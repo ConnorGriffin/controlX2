@@ -155,7 +155,7 @@ private fun HoursPicker(hours: Int, onPick: (Int) -> Unit) {
 private fun InsulinRow(model: NowModel) {
     val s = model.pump
     val cells = listOfNotNull(
-        Cell("On board", s.onBoard?.let { NowModel.decimal(it, 1) }.orEmpty(), "U"),
+        Cell("On board", s.onBoard?.let { NowModel.decimal(it, 2) }.orEmpty(), "U"),
         model.bolusCell,
         Cell("Basal", s.basal?.let { NowModel.decimal(it, 2) }.orEmpty(), "U/h"),
     )

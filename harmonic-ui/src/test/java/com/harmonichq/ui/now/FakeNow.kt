@@ -62,7 +62,7 @@ class FakeNow(state: NowState) : NowLink {
         // As the pump's calculator: a correction that what is on board covers is held back.
         val held = forBloodSugar >= 0 && forBloodSugar < 0.8
         val total = if (held) forCarbs else max(0.0, forCarbs + forBloodSugar - 0.8)
-        return Quote.of(carbs, bloodSugar, total, forCarbs, if (held) 0.0 else forBloodSugar, -0.8, 10_000, 110, 34)
+        return Quote.of(carbs, bloodSugar, total, forCarbs, forBloodSugar, 10_000, 110, 34)
     }
 
     private suspend fun ask(kind: String, id: String): Answer {
@@ -71,11 +71,11 @@ class FakeNow(state: NowState) : NowLink {
         return answer(kind, id)
     }
 
-    override suspend fun bolus(tenths: Int, carbs: Int): Answer {
+    override suspend fun bolus(hundredths: Int, carbs: Int): Answer {
         val id = "b${++ids}"
-        return ask("bolus $tenths $carbs", id).also {
+        return ask("bolus $hundredths $carbs", id).also {
             if (it.outcome == Outcome.SENT && it.running || it.outcome == Outcome.NO_ANSWER) {
-                state = state.copy(bolus = CurrentBolus(id, tenths, carbs, it.outcome, it.running))
+                state = state.copy(bolus = CurrentBolus(id, hundredths, carbs, it.outcome, it.running))
             }
         }
     }
@@ -94,9 +94,9 @@ fun inRange() = NowState(
     bolusTimesMs = listOf(NOW_MS - 40 * 60_000L, NOW_MS - 150 * 60_000L, NOW_MS - 7 * 3_600_000L),
 )
 
-/** The design's pump: connected, 2.4 U on board after 3.2 U 40 minutes ago, 0.85 U/h. */
-fun connected(onBoard: Double? = 2.4) = Made.connected.copy(
+/** The design's pump: connected, 2.45 U on board after 3.15 U 40 minutes ago, 0.85 U/h. */
+fun connected(onBoard: Double? = 2.45) = Made.connected.copy(
     onBoard = onBoard,
-    lastBolus = LastBolus(3_200, NOW_MS - 40 * 60_000L),
+    lastBolus = LastBolus(3_150, NOW_MS - 40 * 60_000L),
     basal = 0.85,
 )
