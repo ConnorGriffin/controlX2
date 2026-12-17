@@ -77,6 +77,6 @@
       - `MainActivity.kt` is unchanged: marked replies never reach it.
 14. **One instance per process.** `BolusRequests.open` returns the same instance for a folder for the life of the process, and the pump link is one object that CommService attaches while it runs. A recreated service reuses both, so there are never two instances, each with its own idea of what is in flight, over one file. If the log cannot be read, `open` fails the same way until the process restarts.
 
-## Open, for A6
+## Settled by A6
 
-The watch spec puts `delivered` in tenths of a unit. The pump reports thousandths, and a partial bolus can stop between tenths. This layer reports thousandths unchanged. The message layer must decide how to send it to the watch: round, or widen the spec.
+The watch spec put `delivered` in tenths of a unit, but the pump reports thousandths, and a partial bolus can stop between tenths. The spec was widened (garmin W3): `delivered`, `iob` and the units in `boluses` travel in thousandths, exactly as the pump reports them, and the watch rounds them to the nearest tenth only to show them. The watch link (`harmonic-watch`, issue #8) sends this layer's numbers unchanged.

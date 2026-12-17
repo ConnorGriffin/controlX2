@@ -1,0 +1,92 @@
+package com.harmonichq.watch
+
+import com.harmonichq.bolus.BolusRequests
+import com.harmonichq.bolus.PumpLink
+import com.jwoglom.pumpx2.pump.messages.Message
+import com.jwoglom.pumpx2.pump.messages.models.ApiVersion
+import com.jwoglom.pumpx2.pump.messages.models.KnownApiVersion
+import com.jwoglom.pumpx2.pump.messages.request.control.BolusPermissionRequest
+import com.jwoglom.pumpx2.pump.messages.request.control.CancelBolusRequest
+import com.jwoglom.pumpx2.pump.messages.request.control.InitiateBolusRequest
+import com.jwoglom.pumpx2.pump.messages.request.control.RemoteCarbEntryRequest
+import com.jwoglom.pumpx2.pump.messages.request.currentStatus.CurrentBolusStatusRequest
+import com.jwoglom.pumpx2.pump.messages.request.currentStatus.LastBolusStatusV2Request
+import com.jwoglom.pumpx2.pump.messages.request.currentStatus.TimeSinceResetRequest
+import com.jwoglom.pumpx2.pump.messages.response.control.BolusPermissionResponse
+import com.jwoglom.pumpx2.pump.messages.response.control.CancelBolusResponse
+import com.jwoglom.pumpx2.pump.messages.response.control.InitiateBolusResponse
+import com.jwoglom.pumpx2.pump.messages.response.control.RemoteCarbEntryResponse
+import com.jwoglom.pumpx2.pump.messages.response.currentStatus.CurrentBolusStatusResponse
+import com.jwoglom.pumpx2.pump.messages.response.currentStatus.LastBolusStatusV2Response
+import com.jwoglom.pumpx2.pump.messages.response.currentStatus.TimeSinceResetResponse
+
+/**
+ * A pump with made-up numbers, answering at once, as the bolus layer and the
+ * watch link both reach it. A cancelled bolus stops at [deliveredBeforeCancel]
+ * thousandths of a unit.
+ */
+class FakePump : PumpLink, WatchPump {
+    class Bolus(val id: Int, val requested: Long, var delivered: Long)
+
+    lateinit var phone: BolusRequests
+
+    override var connected = true
+    override val bolusAllowed = true
+    override val controlX2Pending = false
+    override val pumpSid: Int? = 1001
+    override val apiVersion: ApiVersion = KnownApiVersion.API_V2_5.get()
+
+    override var onBoardMilliunits: Long? = 2415
+    var history = listOf(PastBolus(1_800_000_000L, 3215))
+    var asked = 0
+
+    override suspend fun boluses(sinceSec: Long) = history.filter { it.time >= sinceSec }
+    override fun ask() { asked++ }
+
+    val boluses = mutableListOf<InitiateBolusRequest>()
+    val carbs = mutableListOf<RemoteCarbEntryRequest>()
+    var running: Bolus? = null
+    var last = Bolus(id = 199, requested = 1000, delivered = 1000)
+    var deliveredBeforeCancel = 1215L
+    private var nextBolusId = 200
+
+    /** The running bolus finishes, all of it delivered. */
+    fun finish() {
+        last = running!!.also { it.delivered = it.requested }
+        running = null
+    }
+
+    override fun send(message: Message) = receive(message)
+    override fun sendBolus(request: InitiateBolusRequest) = receive(request)
+
+    private fun receive(message: Message) {
+        if (!connected) return
+        val answer: Message? = when (message) {
+            is BolusPermissionRequest -> BolusPermissionResponse(0, nextBolusId++, 0)
+            is TimeSinceResetRequest -> TimeSinceResetResponse(500_000_000L, 1_000_000L)
+            is RemoteCarbEntryRequest -> RemoteCarbEntryResponse(0).also { carbs += message }
+            is InitiateBolusRequest -> {
+                boluses += message
+                running = Bolus(message.bolusID, message.totalVolume, 0)
+                InitiateBolusResponse(0, message.bolusID, 0)
+            }
+            is CancelBolusRequest -> {
+                val r = running
+                if (r != null && r.id == message.bolusId) {
+                    last = r.also { it.delivered = deliveredBeforeCancel }
+                    running = null
+                    CancelBolusResponse(0, message.bolusId, 0)
+                } else {
+                    CancelBolusResponse(1, message.bolusId, 2)
+                }
+            }
+            is CurrentBolusStatusRequest -> running
+                ?.let { CurrentBolusStatusResponse(1, it.id, 0, it.requested, 0, 0) }
+                ?: CurrentBolusStatusResponse(0, 0, 0, 0, 0, 0)
+            is LastBolusStatusV2Request ->
+                LastBolusStatusV2Response(0, last.id, 0, last.delivered, 3, 0, 0, 0, last.requested)
+            else -> null
+        }
+        if (answer != null) phone.onPumpMessage(answer)
+    }
+}

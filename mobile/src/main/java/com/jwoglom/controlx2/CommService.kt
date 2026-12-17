@@ -258,6 +258,7 @@ class CommService : Service(), CommServiceCallbacks {
         // which reaches the pump through this service while it runs.
         ControlX2PumpLink.attach(applicationContext, ::isPumpReadyForHistoryFetch, ::sendPumpCommMessages, ::sendPumpCommBolusMessage) { pumpCommHandler?.getPumpSid() }
         HarmonicBolus.requests(applicationContext)
+        com.harmonichq.watch.HarmonicWatch.start(applicationContext, ::sendPumpCommMessages, historyLogRepo) // Harmonic (#8): the watch's messages
 
         // Initialize and start HTTP Debug API service
         httpDebugApiService = HttpDebugApiService(applicationContext)
@@ -521,6 +522,7 @@ class CommService : Service(), CommServiceCallbacks {
         httpDebugApiService?.onPumpMessageReceived(message, source = source)
         tandemSourceUpload?.onPumpMessage(message)
         HarmonicBolus.onPumpMessage(applicationContext, message) // Harmonic (#7)
+        com.harmonichq.watch.HarmonicWatch.onPumpMessage(message) // Harmonic (#8)
     }
 
     override fun isHarmonicReply(message: com.jwoglom.pumpx2.pump.messages.Message) = HarmonicBolus.isMarkedReply(message) // Harmonic (#7)
@@ -846,6 +848,7 @@ class CommService : Service(), CommServiceCallbacks {
         TandemSourceUploadWorker.stopIfRunning()
         TandemSourceUploadRuntime.current = null
         tandemSourceUpload?.close()
+        com.harmonichq.watch.HarmonicWatch.stop() // Harmonic (#8)
         ControlX2PumpLink.detach() // Harmonic (#7)
         Toast.makeText(this, "ControlX2 service destroyed", Toast.LENGTH_SHORT).show()
     }
