@@ -57,8 +57,10 @@ class FakeNow(state: NowState) : NowLink {
         quotes += carbs to bloodSugar
         val forCarbs = carbs / 10.0
         val forBloodSugar = bloodSugar?.let { (it - 110) / 34.0 } ?: 0.0
-        val onBoard = if (bloodSugar == null) 0.0 else minOf(0.8, max(0.0, forBloodSugar))
-        return Quote.of(carbs, bloodSugar, max(0.0, forCarbs + forBloodSugar - onBoard), forCarbs, forBloodSugar, 10_000, 110, 34)
+        // As the pump's calculator: a correction that what is on board covers is held back.
+        val held = forBloodSugar >= 0 && forBloodSugar < 0.8
+        val total = if (held) forCarbs else max(0.0, forCarbs + forBloodSugar - 0.8)
+        return Quote.of(carbs, bloodSugar, total, forCarbs, if (held) 0.0 else forBloodSugar, -0.8, 10_000, 110, 34)
     }
 
     private suspend fun ask(kind: String, id: String): Answer {

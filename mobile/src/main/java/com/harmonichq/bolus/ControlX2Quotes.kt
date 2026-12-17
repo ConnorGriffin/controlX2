@@ -7,6 +7,7 @@ import com.jwoglom.controlx2.presentation.screens.sections.bolusCalcDecision
 import com.jwoglom.controlx2.presentation.screens.sections.buildBolusCalculator
 import com.jwoglom.controlx2.shared.util.SendType
 import com.jwoglom.pumpx2.pump.messages.Message
+import com.jwoglom.pumpx2.pump.messages.calculator.BolusCalcCondition
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.BolusCalcDataSnapshotRequest
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.LastBGRequest
 import kotlinx.coroutines.delay
@@ -49,9 +50,12 @@ class ControlX2Quotes(
         }
         val settings = ds.bolusCalcDataSnapshot.value ?: return null
         val calculator = buildBolusCalculator(settings, ds.bolusCalcLastBG.value?.takeIf { bloodSugar != null }, null, carbs, bloodSugar)
-        val units = bolusCalcDecision(calculator, null)?.units ?: return null
+        val decision = bolusCalcDecision(calculator, null) ?: return null
+        val units = decision.units
+        // The correction as the calculator applied it: none when insulin on board holds it back.
+        val applied = decision.conditions.any { it == BolusCalcCondition.POSITIVE_BG_CORRECTION || it == BolusCalcCondition.NEGATIVE_BG_CORRECTION }
         return Quote.of(
-            carbs, bloodSugar, units.total, units.fromCarbs, units.fromBG,
+            carbs, bloodSugar, units.total, units.fromCarbs, if (applied) units.fromBG else 0.0, units.fromIOB,
             carbRatio = settings.carbRatio, target = settings.targetBg, correctionFactor = settings.isf,
         )
     }
