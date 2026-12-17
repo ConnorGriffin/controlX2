@@ -20,9 +20,9 @@ Times: Python on Android has no zone database, so `zoneinfo` cannot load the pum
 - Dexcom's readings and logged carbs are instants; `PumpClock` turns them into the pump's wall clock first.
 - The phone's zone stands in for `TIMEZONE_NAME`; ControlX2 keeps the pump's clock on the phone's.
 
-Dexcom Share readings go in through `upsert_cgm`. When the pump also logs the same reading from the sensor, the two land seconds apart in one five-minute slot, and the engine's `cgm_readings` reader keeps one (ADR 519 in harmonic).
+Dexcom Share readings go in through `upsert_cgm`, but only past the pump's newest reading, and the pump's readings replace them when its history reaches them (amended 2026-12-17, below).
 
-`HarmonicData.start`, called from `CommService`, writes both every five minutes. Pump history is written a week at a time, each week with the day before it, so a bolus always meets its request and a delivery's length is never cut at a week's edge. Each pass starts a day before the last event it stored.
+`HarmonicData.start`, called from `CommService`, writes both every five minutes. Pump history is written a week at a time, each week with the day before it, so a bolus always meets its request and a delivery's length is never cut at a week's edge. Each pass writes every record ControlX2 stored since the pass before, whatever its pump time (amended 2026-12-17, below).
 
 ## The pump's settings (issue #58)
 
@@ -46,3 +46,23 @@ The phone reads the same values from the pump over Bluetooth (`PumpSettingsDetai
 - The app now carries Python and the engine: about 23 MB for arm64 (measured in `docs/phone-engine.md`). Python is packaged for arm64-v8a and x86_64 only, which covers the S22 and the Mac's emulators.
 - The build fetches the pinned engine from GitHub (`gradle/harmonic-engine.gradle`, shared with the engine test) and needs `git`.
 - `MoveHistoryActivity` is a one-time tool opened over adb, plain like the engine test's screen, not a designed Harmonic screen.
+
+## Amendment 2026-12-17 (issue #57): one CGM line, and every record however late
+
+Day for 16 Dec on Connor's S22 showed a full CGM line until about 9 AM, then scattered single readings. Nothing was missing from the store. Two things were wrong.
+
+**Two clocks, one sensor.** The pump and Dexcom Share stamp each sensor reading on their own clocks, and on his phone Dexcom's time is about three minutes after the pump's. The engine treats readings less than two minutes apart as one slot. So each Dexcom reading fell into the slot of the pump's next reading, holding the value before it. Where the two values differed, the engine withheld the slot (ADR 519 in harmonic). The decision above assumed the two copies land seconds apart, and they do not.
+
+- The store keeps the pump's readings, as Tandem Source and the website have them. Dexcom's readings are written only past the pump's newest reading, as kind `Dexcom`. A Dexcom reading less than four minutes after the pump's newest is taken as the same reading.
+- When pump history reaches a stretch Dexcom filled, the pump's readings replace Dexcom's there.
+- The engine has no write that removes readings. `harmonic_data.feed` deletes through the store's own write transaction and revision, so every saved answer is computed again.
+- Once, on the first pass after the update, the Dexcom readings already stored are taken out and written again under this rule.
+
+**Late records.** Each pass used to start a day before the newest pump time it had stored. After a disconnect, ControlX2's fetcher stores the newest records first and the older ones after them. So any record that arrived more than a day older than the newest was never written. Each pass now writes every record ControlX2 stored since the last pass, by the time ControlX2 stored it, each with the day before it.
+
+**ControlX2's fetcher** (`HistoryLogFetcher`) now fetches:
+
+- every record since its newest one, however long the pump was away (before, only the newest 5,000);
+- every hole in its last 5,000 records, which an interrupted fetch leaves below the newest;
+- back to the website export's newest record, until ControlX2 holds it, so the first passes after a move fill the gap since the export.
+

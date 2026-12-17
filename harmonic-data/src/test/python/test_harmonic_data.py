@@ -129,6 +129,55 @@ class PumpHistory(Folder):
         self.assertEqual(rows(store, "SELECT t, bg FROM cgm_readings ORDER BY t"),
                          [("2026-12-01 08:02:30", 118.0), ("2026-12-01 08:07:30", None)])
 
+    def cgm(self, store, start, end):
+        with Store.open_readonly(store) as s:
+            return [(r.t.strftime("%H:%M:%S"), r.bg) for r in
+                    s.cgm_readings(datetime.fromisoformat(start), datetime.fromisoformat(end))]
+
+    def test_the_pumps_readings_and_dexcoms_of_one_sensor_draw_one_line(self):
+        # One sensor, two clocks: Dexcom stamps each reading about three minutes after the
+        # pump's drifted clock does, so a Dexcom reading sits under two minutes from the pump's
+        # next one, holding the value before it.
+        store = self.path("phone.sqlite")
+        values = [150, 152, 155, 157, 160, 162]
+        pump = [event("LidCgmDataG7", 700 + i, f"2026-12-01 09:{5 * i + 2:02d}:30", glucoseValueStatusRaw=0,
+                      currentGlucoseDisplayValue=v, egvTimeStamp=pump_time(f"2026-12-01 09:{5 * i + 2:02d}:17"))
+                for i, v in enumerate(values)]
+        dexcom = [{"t": f"2026-12-01 09:{5 * i + 5:02d}:27", "mgdl": v} for i, v in enumerate(values)]
+        feed.record_glucose(store, TZ, json.dumps(dexcom))
+        feed.record_pump_history(store, TZ, json.dumps(pump))
+        feed.record_glucose(store, TZ, json.dumps(dexcom))
+        self.assertEqual(self.cgm(store, "2026-12-01 09:00", "2026-12-01 10:00"),
+                         [(f"09:{5 * i + 2:02d}:17", float(v)) for i, v in enumerate(values)])
+
+    def test_dexcom_fills_past_the_pumps_newest_reading_until_the_pump_reaches_it(self):
+        store = self.path("phone.sqlite")
+        reading = lambda seq, wall, v: event("LidCgmDataG7", seq, wall, glucoseValueStatusRaw=0,
+                                             currentGlucoseDisplayValue=v, egvTimeStamp=pump_time(wall))
+        feed.record_pump_history(store, TZ, json.dumps([reading(800, "2026-12-01 10:02:17", 140)]))
+        # The pump is out of reach: Share's readings carry the line on.
+        feed.record_glucose(store, TZ, json.dumps(
+            [{"t": "2026-12-01 10:05:27", "mgdl": 140}, {"t": "2026-12-01 10:10:27", "mgdl": 144},
+             {"t": "2026-12-01 10:15:27", "mgdl": 149}]))
+        self.assertEqual(self.cgm(store, "2026-12-01 10:00", "2026-12-01 11:00"),
+                         [("10:02:17", 140.0), ("10:10:27", 144.0), ("10:15:27", 149.0)])
+        # The pump is back and its history fills the stretch: its readings replace Dexcom's.
+        feed.record_pump_history(store, TZ, json.dumps(
+            [reading(801, "2026-12-01 10:07:17", 144), reading(802, "2026-12-01 10:12:17", 149)]))
+        self.assertEqual(self.cgm(store, "2026-12-01 10:00", "2026-12-01 11:00"),
+                         [("10:02:17", 140.0), ("10:07:17", 144.0), ("10:12:17", 149.0)])
+
+    def test_dexcom_readings_stored_before_are_forgotten(self):
+        # Before #57 Dexcom's readings went in beside the pump's, as the pump's own kind.
+        store = self.path("phone.sqlite")
+        with Store.open(store) as s:
+            s.upsert_cgm([{"EventDateTime": "2026-12-01 11:02:17", "Readings (CGM / BGM)": 120, "Description": "EGV"},
+                          {"EventDateTime": "2026-12-01 11:05:27", "Readings (CGM / BGM)": 120, "Description": "EGV"},
+                          {"EventDateTime": "2026-12-01 11:07:17", "Readings (CGM / BGM)": 124, "Description": "EGV"}])
+        self.assertEqual(feed.forget_glucose(store, json.dumps(["2026-12-01 11:05:27", "2026-12-01 11:30:00"])), 1)
+        self.assertEqual(rows(store, "SELECT t, bg FROM cgm_readings ORDER BY t"),
+                         [("2026-12-01 11:02:17", 120.0), ("2026-12-01 11:07:17", 124.0)])
+
     def test_logged_carbs_go_in_the_engines_carb_log(self):
         store = self.path("phone.sqlite")
         first = feed.log_carbs(store, TZ, "2026-12-01 12:30:00", 30.0)
@@ -249,6 +298,13 @@ class MoveHistory(Folder):
         self.assertTrue(again.ok, again.text())
         line = next(l for l in again.lines if l.startswith("carb_entries"))
         self.assertEqual(line.split()[1:], ["2", "2", "2", "0", "0", "0"])
+
+    def test_the_exports_newest_pump_record_is_read_without_changing_it(self):
+        export = self.synthetic_export()
+        feed.record_pump_history(export, TZ, json.dumps([basal(99_000_001, "2026-12-01 08:00:00", 800)]))
+        before = open(export, "rb").read()
+        self.assertEqual(move.newest_seq(export), 99_000_001)
+        self.assertEqual(open(export, "rb").read(), before)
 
     def test_move_refuses_when_the_phone_has_carbs_of_its_own(self):
         export = self.synthetic_export()

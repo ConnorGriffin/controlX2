@@ -26,6 +26,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import timber.log.Timber
 import java.io.File
+import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
@@ -83,10 +85,6 @@ object HarmonicData {
         Turns.open = tab.takeIf { shown.value }
     }
 
-    /** Pump history re-read before the last stored event, so a bolus finds its request. */
-    private const val OVERLAP_SEC = 24 * 60 * 60L
-    /** Pump history is written a week at a time. */
-    private const val WINDOW_SEC = 7 * 24 * 60 * 60L
     private const val SYNC_EVERY_MS = 5 * 60 * 1000L
 
     /**
@@ -159,8 +157,14 @@ object HarmonicData {
      * that every website row is on the phone and none is doubled.
      */
     suspend fun moveHistory(context: Context, export: File): Report = withContext(writer) {
-        report(python(context).getModule("harmonic_data.move")
-            .callAttr("move_history", storeFile(context).path, export.path)).also { wrote() }
+        val move = python(context).getModule("harmonic_data.move")
+        report(move.callAttr("move_history", storeFile(context).path, export.path)).also { report ->
+            wrote()
+            // ControlX2's fetcher reaches back to the export's newest record ([historyWantedFrom]).
+            move.callAttr("newest_seq", export.path)?.toLong()
+                ?.takeIf { report.ok && it > prefs(context).getLong(MOVED_THROUGH_SEQ, -1) }
+                ?.let { prefs(context).edit().putLong(MOVED_THROUGH_SEQ, it).apply() }
+        }
     }
 
     /** The phone's own pump history against the website's, key by key. Writes nothing. */
@@ -176,23 +180,23 @@ object HarmonicData {
 
     private suspend fun syncPumpHistory(context: Context, repo: HistoryLogRepo, pumpSid: Int) {
         val prefs = prefs(context)
-        val through = prefs.getLong("pumpSyncedThroughSec", 0)
-        val items = repo.getItemsForTypesSince(pumpSid, PumpEvents.TYPE_IDS, (through - OVERLAP_SEC).coerceAtLeast(0))
-            .first().sortedBy { it.pumpTimeSec }
-        if (items.isEmpty()) return
-        // A week at a time, each with the day before it, so no bolus loses its request
-        // and no delivery's length is cut at a window's edge.
-        var start = items.first().pumpTimeSec
-        val last = items.last().pumpTimeSec
-        while (start <= last) {
-            val end = start + WINDOW_SEC
-            val window = items.filter { it.pumpTimeSec >= start - OVERLAP_SEC && it.pumpTimeSec < end }
+        val sync = PumpHistorySync(object : PumpHistorySync.Log {
+            override suspend fun addedAfter(addedAfterMs: Long) = repo.getItemsForTypesAddedAfter(pumpSid, PumpEvents.TYPE_IDS,
+                LocalDateTime.ofInstant(Instant.ofEpochMilli(addedAfterMs), ZoneId.systemDefault())).first()
+            override suspend fun since(pumpTimeSec: Long) =
+                repo.getItemsForTypesSince(pumpSid, PumpEvents.TYPE_IDS, pumpTimeSec.coerceAtLeast(0)).first()
+        }) { window ->
             val written = feed(context).callAttr("record_pump_history", storeFile(context).path, pumpZone(), records(window))
             Timber.i("HarmonicData: pump history %s", written)
             wrote()
-            start = end
         }
-        prefs.edit().putLong("pumpSyncedThroughSec", maxOf(through, last)).apply()
+        val through = prefs.getLong(PUMP_ADDED_THROUGH, 0)
+        prefs.edit().putLong(PUMP_ADDED_THROUGH, sync.pass(through)).apply()
+        // The gap since the website's export is filled once ControlX2 holds its first record.
+        val wanted = prefs.getLong(MOVED_THROUGH_SEQ, -1)
+        if (wanted >= 0 && (repo.getOldest(pumpSid).first()?.seqId ?: Long.MAX_VALUE) <= wanted + 1) {
+            prefs.edit().remove(MOVED_THROUGH_SEQ).apply()
+        }
     }
 
     /** Record the pump's settings hourly and on a change, as the website's fetch did. */
@@ -217,8 +221,16 @@ object HarmonicData {
         }
     }
 
+    /**
+     * The oldest pump record Harmonic's store lacks that ControlX2's history fetcher should fetch, or
+     * null when it needs none: the first after the website's export, until ControlX2 holds it.
+     */
+    fun historyWantedFrom(context: Context): Long? =
+        prefs(context).getLong(MOVED_THROUGH_SEQ, -1).takeIf { it >= 0 }?.plus(1)
+
     private fun syncGlucose(context: Context) {
         val prefs = prefs(context)
+        if (!prefs.getBoolean(DEXCOM_APART, false)) forgetDexcomReadings(context)
         val through = prefs.getLong("glucoseSyncedThroughMs", 0)
         val readings = Glucose.feed(context).since((through - 30 * 60 * 1000L).coerceAtLeast(0))
         if (readings.isEmpty()) return
@@ -227,6 +239,20 @@ object HarmonicData {
         feed(context).callAttr("record_glucose", storeFile(context).path, pumpZone(), json.toString())
         wrote()
         prefs.edit().putLong("glucoseSyncedThroughMs", maxOf(through, readings.maxOf { it.timeMs })).apply()
+    }
+
+    /**
+     * Once (#57): Dexcom's readings went in beside the pump's, as the pump's own kind, and the two
+     * clocks put both in one slot with different values, which the engine draws as no reading.
+     * They are taken out and written again, only where the pump's readings do not reach.
+     */
+    private fun forgetDexcomReadings(context: Context) {
+        val clock = clock()
+        val times = JSONArray(Glucose.feed(context).since(0).map { clock.wallClock(it.timeMs) })
+        val forgotten = feed(context).callAttr("forget_glucose", storeFile(context).path, times.toString())
+        Timber.i("HarmonicData: forgot %s Dexcom readings stored beside the pump's", forgotten)
+        wrote()
+        prefs(context).edit().putBoolean(DEXCOM_APART, true).putLong("glucoseSyncedThroughMs", 0).apply()
     }
 
     private fun records(items: List<HistoryLogItem>): String {
@@ -265,6 +291,11 @@ object HarmonicData {
         }
         return Python.getInstance()
     }
+
+    /** ControlX2's history log is written to the store through the time this record was stored (epoch ms). */
+    private const val PUMP_ADDED_THROUGH = "pumpAddedThroughMs"
+    private const val MOVED_THROUGH_SEQ = "movedThroughSeq"
+    private const val DEXCOM_APART = "dexcomApart"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences("harmonic-data", Context.MODE_PRIVATE)

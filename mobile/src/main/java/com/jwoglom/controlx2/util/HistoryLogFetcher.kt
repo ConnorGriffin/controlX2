@@ -34,7 +34,9 @@ class HistoryLogFetcher(
     private val broadcastCallback: ((HistoryLogItem) -> Unit)? = null,
     private val requestDelayMs: Long = 1000,
     private val pollIntervalMs: Long = 500,
-    private val fetchGroupTimeoutMs: Long = FetchGroupTimeoutMs.toLong()
+    private val fetchGroupTimeoutMs: Long = FetchGroupTimeoutMs.toLong(),
+    /** The oldest record another reader of this log still lacks (Harmonic's store, #57), or null. */
+    private val fetchFrom: () -> Long? = { null },
 ) : PumpHistoryLogFetcher {
     private var recentSeqIds = LruCache<Long, Long>(256)
     private var latestSeqId: Long = 0
@@ -50,14 +52,16 @@ class HistoryLogFetcher(
         pumpSid: Int,
         pumpSession: PumpSession,
         autoFetchEnabled: () -> Boolean = { true },
-        broadcastCallback: ((HistoryLogItem) -> Unit)? = null
+        broadcastCallback: ((HistoryLogItem) -> Unit)? = null,
+        fetchFrom: () -> Long? = { null },
     ) : this(
         historyLogRepo = historyLogRepo,
         pumpSid = pumpSid,
         commandSender = { start, count -> pumpSession.sendCommand(HistoryLogRequest(start, count)) },
         autoFetchEnabled = autoFetchEnabled,
         canRequest = { pumpSession.isActive },
-        broadcastCallback = broadcastCallback
+        broadcastCallback = broadcastCallback,
+        fetchFrom = fetchFrom,
     )
 
     override fun cancel() {
@@ -160,21 +164,12 @@ class HistoryLogFetcher(
         val dbLatestId = dbLatest?.seqId
         val dbCount = historyLogRepo.getCount(pumpSid).firstOrNull() ?: 0
         
-        val catchupThreshold = message.lastSequenceNum - InitialHistoryLogCount
-        var startId = when {
-            dbLatestId != null && dbLatestId >= catchupThreshold && dbLatestId <= message.lastSequenceNum -> {
-                // Use the catchup threshold if we have far fewer rows than expected,
-                // e.g. when a previous fetch was interrupted mid-way. The DB has the
-                // latest seq but is missing many older entries within the window.
-                val expectedCount = dbLatestId - catchupThreshold
-                if (expectedCount > 0 && dbCount < expectedCount / 2) {
-                    catchupThreshold
-                } else {
-                    dbLatestId
-                }
-            }
-            else -> catchupThreshold
-        }
+        // Every record since the newest stored one, however long the pump was away; every hole in
+        // the last InitialHistoryLogCount records, as an interrupted fetch leaves below the newest
+        // (it fetches newest first); and back to what another reader still lacks (#57).
+        var startId = message.lastSequenceNum - InitialHistoryLogCount
+        if (dbLatestId != null) startId = min(startId, dbLatestId)
+        fetchFrom()?.let { startId = min(startId, it) }
 
         // don't try and fetch earlier than the first available seq number on the pump
         // (this is not always 0; after a pump has been used for a long period old
