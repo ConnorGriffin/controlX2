@@ -79,13 +79,13 @@ jobs:
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: ./gradlew --stacktrace :harmonic-ui:recordRoborazziDebug
 
+      # A picture that no longer matches its golden fails the pull request.
       - name: Verify snapshots (pull request)
         if: github.event_name == 'pull_request'
-        run: ./gradlew --stacktrace :harmonic-ui:compareRoborazziDebug
-        continue-on-error: true
+        run: ./gradlew --stacktrace :harmonic-ui:verifyRoborazziDebug
 
       - name: Upload comparison reports
-        if: github.event_name == 'pull_request'
+        if: always() && github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: roborazzi-compare-reports
