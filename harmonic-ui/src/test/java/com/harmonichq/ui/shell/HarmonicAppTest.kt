@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
@@ -22,6 +23,10 @@ import com.harmonichq.ui.components.Badge
 import com.harmonichq.ui.components.HarmonicButton
 import com.harmonichq.ui.components.HarmonicPanel
 import com.harmonichq.ui.components.Tab
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -125,5 +130,33 @@ class HarmonicAppTest {
         back()
         rule.onNodeWithText("Log carbs").assertDoesNotExist()
         assertFalse(rule.activity.isFinishing)
+    }
+
+    /** How far the Overview tab's label ends above the bottom of the screen, in dp, with a system navigation bar [navigationBarDp] tall. */
+    private fun labelAboveBottom(navigationBarDp: Int): Float {
+        open()
+        val density = rule.activity.resources.displayMetrics.density
+        rule.runOnUiThread {
+            val compose = rule.activity.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0)
+            val insets = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, (navigationBarDp * density).toInt()))
+                .build()
+            ViewCompat.dispatchApplyWindowInsets(compose, insets)
+        }
+        rule.waitForIdle()
+        val label = rule.onNodeWithText("Overview", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val screen = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        return (screen.bottom - label.bottom) / density
+    }
+
+    @Test
+    fun withThreeButtonNavigationTheTabsSitRightAboveTheButtons() {
+        // The buttons' bar is 48 dp; the room left for a gesture handle is not added above it.
+        assertEquals(48f, labelAboveBottom(navigationBarDp = 48), 1f)
+    }
+
+    @Test
+    fun withGestureNavigationTheTabsKeepTheirRoomForTheHandle() {
+        assertEquals(20f, labelAboveBottom(navigationBarDp = 16), 1f)
     }
 }

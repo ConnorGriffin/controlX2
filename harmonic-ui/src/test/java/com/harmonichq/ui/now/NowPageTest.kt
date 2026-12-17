@@ -11,6 +11,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -141,6 +142,13 @@ class NowPageTest {
         rule.onNodeWithText("On board").assertDoesNotExist()
         rule.onNodeWithText("Bolus").assertIsNotEnabled()
         rule.onNodeWithText("Log carbs").assertIsEnabled()
+    }
+
+    @Test
+    fun tappingPumpNotConnectedOpensThePumpTab() {
+        open(pumpStatus = connected().copy(connected = false))
+        rule.onNodeWithText("Pump not connected").performClick()
+        rule.onNodeWithContentDescription("Pump, needs attention").assertIsSelected()
     }
 
     @Test
@@ -425,6 +433,31 @@ class NowPageTest {
         rule.onAllNodesWithText("Check again").onLast().performClick()
         rule.waitForIdle()
         assertEquals(listOf("bolus 46 45 b1", "check b1"), link.sent)
+    }
+
+    @Test
+    fun typingKeepsTheDoseAndNextSteadyUntilTheNewQuoteComes() {
+        val link = open()
+        rule.onNodeWithText("Bolus").performClick()
+        field("Carbs").performTextInput("4")
+        settle()
+        rule.onNodeWithText("0.5 U").assertIsDisplayed()
+
+        rule.mainClock.autoAdvance = false
+        field("Carbs").performTextInput("5")
+        rule.mainClock.advanceTimeByFrame()
+        // The quote for 45 g is still to come: the last dose stays and Next does not darken.
+        assertEquals(4 to 142, link.quotes.last())
+        rule.onNodeWithText("0.5 U").assertIsDisplayed()
+        rule.onNodeWithText("Next").assertIsEnabled()
+
+        // Next tapped now goes on once the quote for 45 g comes, never with the one for 4 g.
+        rule.onNodeWithText("Next").performClick()
+        rule.mainClock.autoAdvance = true
+        settle()
+        assertEquals(45 to 142, link.quotes.last())
+        rule.onNodeWithText("45 g, 1 U per 10 g").assertIsDisplayed()
+        rule.onNodeWithText("4.6 U").assertIsDisplayed()
     }
 
     @Test

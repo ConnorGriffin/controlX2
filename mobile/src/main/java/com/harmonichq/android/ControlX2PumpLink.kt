@@ -254,7 +254,9 @@ class ControlX2PumpLink(
         alerts.forEach { alertSeen.getOrPut(it) { at } }
         val manager = ds.idpManager.value
         if (manager?.isComplete == true) {
-            profile = manager.activeProfile?.let { p ->
+            // The pump puts the active profile's id in slot 0. PumpX2's `activeProfile` reads that id
+            // as a slot index, so it names another profile whenever the two differ.
+            profile = manager.profiles.firstOrNull { it.profileIndex == 0 }?.let { p ->
                 PumpProfile(
                     name = p.idpSettingsResponse.name,
                     segments = p.segments.orEmpty().sortedBy { it.profileStartTime }.map {

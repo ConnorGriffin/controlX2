@@ -28,6 +28,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
@@ -58,10 +60,10 @@ private val HOURS = listOf(3, 6, 12, 24)
  * Now: the reading with its arrow and age, the chart, insulin on board, the last bolus and
  * the basal rate, then Bolus and Log carbs side by side. On board, the last bolus, the basal
  * rate and the connection are [pump]'s, as the Pump tab reads them. [panels] opens Bolus and
- * Log carbs over it, and over the tabs.
+ * Log carbs over it, and over the tabs. "Pump not connected" opens the Pump tab, [onPump].
  */
 @Composable
-internal fun NowPage(link: NowLink, pump: PumpLink, panels: NowPanels, onSettings: () -> Unit) {
+internal fun NowPage(link: NowLink, pump: PumpLink, panels: NowPanels, onSettings: () -> Unit, onPump: () -> Unit) {
     // While the app is in front, as the Pump tab reads; not in the background. The clock and the
     // bolus in progress each second, the pump's values each minute.
     KeepNowCurrent(link)
@@ -82,7 +84,7 @@ internal fun NowPage(link: NowLink, pump: PumpLink, panels: NowPanels, onSetting
             Reading(model)
             GlucoseChart(model, hours, Modifier.padding(top = 8.dp).fillMaxWidth().weight(1f))
             HoursPicker(hours) { hours = it }
-            if (model.pump.connected) InsulinRow(model) else NotConnected()
+            if (model.pump.connected) InsulinRow(model) else NotConnected(onPump)
         }
         Actions(model, panels)
     }
@@ -187,15 +189,17 @@ private fun InsulinRow(model: NowModel) {
     }
 }
 
-/** In the insulin row's place while the pump is not connected. */
+/** In the insulin row's place while the pump is not connected; a tap opens the Pump tab to connect it. */
 @Composable
-private fun NotConnected() {
+private fun NotConnected(onPump: () -> Unit) {
     Row(
         Modifier
             .padding(top = 14.dp)
             .fillMaxWidth()
             .height(66.dp)
-            .background(HarmonicColors.Surface, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(HarmonicColors.Surface)
+            .clickable(role = Role.Button, onClick = onPump)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),

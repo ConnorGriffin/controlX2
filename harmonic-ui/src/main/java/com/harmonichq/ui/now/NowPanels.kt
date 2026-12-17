@@ -59,7 +59,9 @@ internal class NowPanels(
     var carbs by mutableStateOf("")
     /** Blood sugar he typed; null while the reading fills it in. */
     private var typed by mutableStateOf<String?>(null)
+    /** The last quote worked out; while the next is worked out, it stays on show. */
     var quote by mutableStateOf<Quote?>(null)
+        private set
     /** The quote the recap shows, as it stood at Next, and its blood sugar as the box showed it. */
     var recap by mutableStateOf<Quote?>(null)
         private set
@@ -69,6 +71,9 @@ internal class NowPanels(
     var dose by mutableIntStateOf(0)
         private set
     var grams by mutableStateOf("")
+
+    /** Next was tapped before the quote for what is typed came: it goes on when that quote does. */
+    private var nextWaits = false
 
     /** The bolus this panel sent or names: what Check again and Cancel bolus ask about. */
     private var bolusId: String? = null
@@ -103,8 +108,22 @@ internal class NowPanels(
     /** The quote, when it is for what is asked now. */
     val currentQuote get() = quote?.takeIf { (it.carbs to it.bloodSugar) == asked }
 
+    /**
+     * Whether Next can be tapped: as the last quote has it, so a digit typed does not darken
+     * Next for the moment its quote takes.
+     */
+    val offersNext get() = (quote?.tenths ?: 0) > 0
+
+    /** A quote worked out for what was asked; a Next that waited for it goes on. */
+    fun quoted(q: Quote?) {
+        quote = q
+        if (nextWaits) next()
+    }
+
     fun next() {
-        val q = currentQuote ?: return
+        val q = currentQuote
+        nextWaits = q == null && offersNext
+        if (q == null) return
         if (q.tenths <= 0) return
         recap = q
         recapBloodSugar = bloodSugar.takeIf { q.bloodSugar != null }
@@ -182,6 +201,7 @@ internal class NowPanels(
     }
 
     private fun show(next: Step?) {
+        nextWaits = false
         step = next
     }
 
