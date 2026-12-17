@@ -301,7 +301,7 @@ internal fun EventRow(e: DayEvent) {
 
 internal fun glyph(e: DayEvent): Pair<ImageVector, Color> = when (e) {
     is DayEvent.Meal -> HarmonicIcons.Drop to HarmonicColors.Meal
-    is DayEvent.Correction -> DayIcons.Correction to HarmonicColors.Ink
+    is DayEvent.Correction -> DayIcons.Correction to if (e.suggested) HarmonicColors.Primary else HarmonicColors.Ink
     is DayEvent.Carbs -> HarmonicIcons.Carbs to HarmonicColors.Meal
     is DayEvent.Site -> DayIcons.Site to HarmonicColors.Ink
     is DayEvent.Pattern -> DayIcons.Pattern to HarmonicColors.Ink

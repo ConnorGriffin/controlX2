@@ -15,7 +15,8 @@ import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import com.google.gson.JsonObject
+import org.json.JSONObject
+import com.harmonichq.data.SuggestionRecord
 import com.harmonichq.bolus.Answer
 import com.harmonichq.bolus.HarmonicBolus
 import com.harmonichq.bolus.ControlX2PumpLink as BolusPump
@@ -53,7 +54,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import timber.log.Timber
-import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
@@ -63,8 +63,7 @@ import java.util.UUID
  * every pump message, and stops it. At each new Dexcom reading it asks the pump whether Control-IQ's
  * Sleep is on and for its last bolus, then asks oref0 ([Suggestions] decides what that does). The
  * live suggestion shows on Now ([shown]) and in a notification that alerts once when it starts,
- * updates silently, and goes when it ends or is dismissed. Every run is kept in
- * `files/harmonic-suggestions/runs.jsonl`.
+ * updates silently, and goes when it ends or is dismissed. Every run is kept in [SuggestionRecord].
  *
  * It never doses by itself: Deliver, on Now or the notification, sends one bolus through
  * Harmonic's bolus layer, only while that amount is still the live one.
@@ -136,7 +135,7 @@ object HarmonicSuggestions {
         withContext(Dispatchers.Main) { show(app, null) }
         val id = UUID.randomUUID().toString()
         val answer = withContext(Dispatchers.IO) { requests.bolus(id, System.currentTimeMillis() / 1000, live.hundredths, 0) }
-        record(app, "delivered", live) { addProperty("from", from); addProperty("outcome", answer.outcome.wire); addProperty("bolusId", answer.id) }
+        record(app, "delivered", live) { put("from", from); put("outcome", answer.outcome.wire); put("bolusId", answer.id) }
         return answer
     }
 
@@ -259,25 +258,22 @@ object HarmonicSuggestions {
     }
 
     /** One line of the run's record: what happened, the amount, and oref0's answer at that moment. */
-    private fun record(app: Context, kind: String, live: Live, more: JsonObject.() -> Unit = {}) = runCatching {
+    private fun record(app: Context, kind: String, live: Live, more: JSONObject.() -> Unit = {}) = runCatching {
         val a = live.answer
-        val o = JsonObject().apply {
-            addProperty("t", System.currentTimeMillis())
-            addProperty("run", live.runId)
-            addProperty("id", live.id)
-            addProperty("kind", kind)
-            addProperty("hundredths", live.hundredths)
-            a.bg?.let { addProperty("bg", it) }
-            a.iob?.let { addProperty("iob", it) }
-            a.cob?.let { addProperty("cob", it) }
-            a.eventualBg?.let { addProperty("eventualBg", it) }
-            a.insulinReq?.let { addProperty("insulinReq", it) }
-            addProperty("reason", a.reason)
+        SuggestionRecord.append(app, JSONObject().apply {
+            put("t", System.currentTimeMillis())
+            put("run", live.runId)
+            put("id", live.id)
+            put("kind", kind)
+            put("hundredths", live.hundredths)
+            put("bg", a.bg)
+            put("iob", a.iob)
+            put("cob", a.cob)
+            put("eventualBg", a.eventualBg)
+            put("insulinReq", a.insulinReq)
+            put("reason", a.reason)
             more()
-        }
-        val f = File(app.filesDir, "harmonic-suggestions/runs.jsonl")
-        f.parentFile?.mkdirs()
-        f.appendText(o.toString() + "\n")
+        })
     }.onFailure { Timber.e(it, "HarmonicSuggestions: not recorded") }
 
     /** The notification's Deliver and Dismiss. */

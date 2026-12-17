@@ -9,13 +9,14 @@ import java.util.Locale
 
 /**
  * One row of the day's list and one mark on its chart, as the website's Day sorts the engine's
- * answers: a bolus with carbs is a Meal, one without a Correction; a carb log entry is Carbs; the
+ * answers: a bolus with carbs is a Meal, one without a Correction, or Suggested when he delivered
+ * it from a suggestion; a carb log entry is Carbs; the
  * pump's site change is Site change; and a moment the engine counted toward a habit is a Pattern,
  * unless a bolus sits in the same minute, which then carries the habits' titles itself.
  */
 internal sealed class DayEvent(val t: LocalDateTime) {
     class Meal(t: LocalDateTime, val insulin: Double, val carbs: Double, val habits: List<String>) : DayEvent(t)
-    class Correction(t: LocalDateTime, val insulin: Double, val habits: List<String>) : DayEvent(t)
+    class Correction(t: LocalDateTime, val insulin: Double, val habits: List<String>, val suggested: Boolean = false) : DayEvent(t)
     class Carbs(t: LocalDateTime, val grams: Double?) : DayEvent(t)
     class Site(t: LocalDateTime) : DayEvent(t)
     class Pattern(t: LocalDateTime, val habits: List<String>) : DayEvent(t)
@@ -24,7 +25,7 @@ internal sealed class DayEvent(val t: LocalDateTime) {
     val name: String
         get() = when (this) {
             is Meal -> (listOf("Meal") + habits).joinToString(" · ")
-            is Correction -> (listOf("Correction") + habits).joinToString(" · ")
+            is Correction -> (listOf(if (suggested) "Suggested" else "Correction") + habits).joinToString(" · ")
             is Carbs -> "Carbs"
             is Site -> "Site change"
             is Pattern -> habits.joinToString(" · ")
@@ -43,7 +44,7 @@ internal fun DayAnswer.events(): List<DayEvent> {
     val boluses = timeline.boluses.map { b ->
         val counted = habits.remove(minute(b.t))?.second.orEmpty()
         val carbs = b.carbs
-        if (carbs != null && carbs > 0) DayEvent.Meal(b.t, b.insulin, carbs, counted) else DayEvent.Correction(b.t, b.insulin, counted)
+        if (carbs != null && carbs > 0) DayEvent.Meal(b.t, b.insulin, carbs, counted) else DayEvent.Correction(b.t, b.insulin, counted, b.suggested)
     }
     val patterns = habits.values.map { (t, titles) -> DayEvent.Pattern(t, titles) }
     val logged = carbEntries.map { DayEvent.Carbs(it.t, it.grams) }

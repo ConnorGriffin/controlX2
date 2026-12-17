@@ -51,7 +51,7 @@ val SUNDAY: LocalDate = LocalDate.of(2025, 5, 25)
  * to 11:15, highs through the afternoon, a suspend at 11:06, a late bolus counted at 1:10 PM,
  * and sleep to 7:00 and from 11:00 PM. With [until], the readings stop there, as today's do.
  */
-fun sunday(until: LocalTime? = null, logged: Boolean = false): DayAnswer {
+fun sunday(until: LocalTime? = null, logged: Boolean = false, suggested: Boolean = false): DayAnswer {
     val date = SUNDAY
     val at = { h: Double -> date.atStartOfDay().plusSeconds((h * 3600).roundToInt().toLong()) }
     val keys = listOf(0.0 to 98, 3.0 to 102, 6.0 to 96, 7.2 to 112, 8.8 to 176, 10.0 to 168, 11.6 to 112, 13.0 to 92, 14.0 to 132, 15.0 to 214, 17.4 to 220, 18.8 to 164, 20.4 to 204, 22.0 to 150, 23.0 to 166, 24.0 to 196)
@@ -68,7 +68,7 @@ fun sunday(until: LocalTime? = null, logged: Boolean = false): DayAnswer {
     val boluses = listOf(
         Bolus(at(6 + 55 / 60.0), 1.86, 13.0, 98.0, false),
         Bolus(at(8 + 20 / 60.0), 1.30, 0.0, 176.0, false),
-        Bolus(at(10 + 20 / 60.0), 1.39, null, null, false),
+        if (suggested) Bolus(at(10 + 20 / 60.0), 0.30, null, null, false, suggested = true) else Bolus(at(10 + 20 / 60.0), 1.39, null, null, false),
         Bolus(at(13 + 12 / 60.0), 6.40, 45.0, 96.0, false),
         Bolus(at(14 + 50 / 60.0), 2.85, 20.0, 205.0, false),
         Bolus(at(16 + 20 / 60.0), 1.10, 0.0, 218.0, false),
