@@ -59,10 +59,10 @@ class NowPictureTests {
     @Test fun now_notConnected() = now(inRange(), connected().copy(connected = false, onBoard = null, lastBolus = null, basal = null))
     @Test fun now_bolusRunning() = now(high().copy(bolus = CurrentBolus("b1", 67, 45, Outcome.SENT, running = true)), pumpHigh)
     @Test fun now_noAnswer() = now(high().copy(bolus = CurrentBolus("b1", 67, 45, Outcome.NO_ANSWER, running = false)), pumpHigh)
-    /** ControlX2's insulin delivery actions are off: no Bolus. Not in the design. */
+    /** ControlX2's insulin delivery actions are off: Bolus is dark and cannot be tapped. */
     @Test fun now_bolusOff() = now(inRange().copy(bolusAllowed = false))
     /** Dexcom's LOW, under 40: no number. Not in the design. */
-    @Test fun now_dexcomLow() = now(inRange().copy(readings = day(62).dropLast(1) + GlucoseReading(NOW_MS - 3 * 60_000L, null, null, Bound.BELOW)))
+    @Test fun now_dexcomLow() = now(dexcomLow())
     @Test fun now_hours24() = now(inRange()) { rule.onNodeWithText("24h").performClick() }
 
     // Bolus.
@@ -74,6 +74,8 @@ class NowPictureTests {
     }
     @Test fun bolus_oldBloodSugar() = now(high().copy(readings = day(212, lastAgoMin = 20)), pumpHigh) { bolus() }
     @Test fun bolus_noBloodSugar() = now(high().copy(readings = day(212, lastAgoMin = 52)), pumpHigh) { bolus() }
+    /** Dexcom's LOW in the panel: "<40", worked out at 40. Not in the design. */
+    @Test fun bolus_dexcomLow() = now(dexcomLow(), pumpHigh) { bolus() }
     @Test fun bolus_noBloodSugarRecap() = now(high().copy(readings = day(212, lastAgoMin = 52)), pumpHigh) {
         bolus()
         rule.onNodeWithText("Next").performClick()
@@ -97,6 +99,8 @@ class NowPictureTests {
     @Test fun result_logging() = log(null)
     @Test fun result_logged() = log(Outcome.LOGGED)
     @Test fun result_notLogged() = log(Outcome.NOT_LOGGED)
+
+    private fun dexcomLow() = inRange().copy(readings = day(62).dropLast(1) + GlucoseReading(NOW_MS - 3 * 60_000L, null, null, Bound.BELOW))
 
     private fun field(label: String) = rule.onNode(hasSetTextAction() and hasText(label, substring = true))
 

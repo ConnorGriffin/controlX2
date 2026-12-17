@@ -120,6 +120,13 @@ class NowPageTest {
     }
 
     @Test
+    fun beforeThePumpHasReportedItsCellsHoldNoUnitsAlone() {
+        open(pumpStatus = connected(onBoard = null).copy(basal = null))
+        rule.onNodeWithText("On board").assertIsDisplayed()
+        rule.onAllNodes(hasText("U/h", substring = true)).assertCountEquals(0)
+    }
+
+    @Test
     fun theLastBolusPastAnHourReadsInHoursAndMinutes() {
         open(pumpStatus = connected().copy(lastBolus = LastBolus(3_200, NOW_MS - (4 * 60 + 48) * 60_000L)))
         rule.onNodeWithText("Bolus 4h 48m ago").assertIsDisplayed()

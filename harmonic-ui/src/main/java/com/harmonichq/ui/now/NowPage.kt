@@ -179,7 +179,10 @@ private fun InsulinRow(model: NowModel) {
                 Text(
                     buildAnnotatedString {
                         append(c.value)
-                        withStyle(SpanStyle(fontSize = 13.sp, fontWeight = FontWeight.Normal, color = HarmonicColors.Meta)) { append(" ${c.unit}") }
+                        // Before the pump has reported a value, its unit does not stand alone.
+                        if (c.value.isNotEmpty()) {
+                            withStyle(SpanStyle(fontSize = 13.sp, fontWeight = FontWeight.Normal, color = HarmonicColors.Meta)) { append(" ${c.unit}") }
+                        }
                     },
                     style = HarmonicType.Body.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
                     modifier = Modifier.padding(top = 3.dp),
