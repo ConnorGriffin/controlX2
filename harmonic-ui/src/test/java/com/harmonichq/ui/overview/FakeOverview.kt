@@ -1,6 +1,9 @@
 package com.harmonichq.ui.overview
 
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.time.LocalDateTime
 
 /**
@@ -10,6 +13,7 @@ import java.time.LocalDateTime
 class FakeOverview(answers: Map<Window, OverviewAnswer> = MadeOverview.all) : OverviewLink {
     val answers = mutableStateMapOf<Window, OverviewAnswer>().apply { putAll(answers) }
     var refreshes = 0
+    override var updating by mutableStateOf(false)
 
     override fun answer(window: Window) = answers[window]
     override fun refresh() { refreshes++ }

@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.harmonichq.ui.components.HarmonicCard
 import com.harmonichq.ui.components.TopBar
+import com.harmonichq.ui.components.Working
+import com.harmonichq.ui.components.UpdatingMark
 import com.harmonichq.ui.theme.HarmonicColors
 import com.harmonichq.ui.theme.HarmonicIcons
 import com.harmonichq.ui.theme.HarmonicType
@@ -92,7 +94,8 @@ internal class Asking(val detector: String, val prompts: List<Prompt>) {
  * Day: one day's glucose, insulin and carbs, and the Lows and Rises still to answer
  * (`mockups/now/d1-day.png`, right). The title opens the date picker; the chart's corner button
  * opens it full screen with [onChart]. It keeps the day it shows on screen while the next one is
- * answered. Before any answer it is the bare tab.
+ * answered. Before any answer it shows [Working] while the engine works, and is the bare tab
+ * otherwise; over older answers the title bar shows [UpdatingMark] ([DayLink.updating]).
  */
 @Composable
 fun DayPage(link: DayLink, screen: DayScreen, onSettings: () -> Unit, onChart: () -> Unit) {
@@ -103,11 +106,14 @@ fun DayPage(link: DayLink, screen: DayScreen, onSettings: () -> Unit, onChart: (
     SideEffect { screen.shown = onScreen }
     val day = onScreen?.let(state.days::get)
     if (day == null) {
-        TopBar("Day", onSettings)
+        Column(Modifier.fillMaxSize()) {
+            TopBar("Day", onSettings)
+            if (link.updating) Working("Day")
+        }
         return
     }
     Column(Modifier.fillMaxSize()) {
-        DateBar(day.date, open = screen.picking, onDate = { screen.picking = !screen.picking }, onSettings = onSettings)
+        DateBar(day.date, open = screen.picking, onDate = { screen.picking = !screen.picking }, onSettings = onSettings, updating = link.updating)
         Column(
             Modifier
                 .weight(1f)
@@ -137,6 +143,7 @@ internal fun DateBar(
     onDate: () -> Unit = {},
     onSettings: () -> Unit = {},
     trailing: (@Composable () -> Unit)? = null,
+    updating: Boolean = false,
 ) {
     Row(
         Modifier
@@ -161,6 +168,7 @@ internal fun DateBar(
         if (trailing != null) {
             trailing()
         } else {
+            if (updating) UpdatingMark()
             IconButton(onClick = onSettings, modifier = Modifier.size(48.dp)) {
                 Icon(HarmonicIcons.Settings, contentDescription = "Settings", tint = HarmonicColors.Meta)
             }

@@ -46,6 +46,24 @@ class OverviewScreensTest {
     }
 
     @Test
+    fun theWorkingMarkFollowsTheEngineAndGoesWhenTheAnswersLand() {
+        val overview = FakeOverview(emptyMap()).apply { updating = true }
+        open(overview)
+        shows("Working out Overview")
+        hides("Updating")
+        // The first answers land while newer ones are still worked out: the small mark, over them.
+        overview.answers.putAll(MadeOverview.all)
+        shows("77.1")
+        hides("Working out")
+        shows("Updating")
+        overview.updating = false
+        hides("Updating")
+        // With no answers and nothing being worked out (an empty store), the page stays as it was.
+        overview.answers.clear()
+        hides("Working out")
+    }
+
+    @Test
     fun switchingWindowsShowsThatWindowAtOnceWithoutAskingAgain() {
         val overview = FakeOverview()
         open(overview)

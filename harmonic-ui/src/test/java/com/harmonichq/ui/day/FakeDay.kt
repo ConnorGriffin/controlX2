@@ -18,6 +18,7 @@ import kotlin.random.Random
  */
 class FakeDay(state: DayState) : DayLink {
     override var state by mutableStateOf(state)
+    override var updating by mutableStateOf(false)
     val opened = mutableListOf<LocalDate>()
     val months = mutableListOf<YearMonth>()
     val answers = mutableListOf<Pair<Prompt, PromptAnswer>>()

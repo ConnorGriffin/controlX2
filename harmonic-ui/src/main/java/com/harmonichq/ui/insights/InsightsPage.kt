@@ -59,6 +59,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.harmonichq.ui.components.ButtonKind
 import com.harmonichq.ui.components.HarmonicButton
 import com.harmonichq.ui.components.TopBar
+import com.harmonichq.ui.components.Working
 import com.harmonichq.ui.theme.HarmonicColors
 import com.harmonichq.ui.theme.HarmonicIcons
 import com.harmonichq.ui.theme.HarmonicType
@@ -112,8 +113,11 @@ fun InsightsPage(
     }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            TopBar("Insights", onSettings)
-            if (model == null) return@Column
+            TopBar("Insights", onSettings, updating = model != null && link.updating)
+            if (model == null) {
+                if (link.updating) Working("Insights")
+                return@Column
+            }
             val shown = model.suggestions.map { it.subject }
             val open = when {
                 closed -> null

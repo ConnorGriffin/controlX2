@@ -51,9 +51,12 @@ enum class Tab(val title: String, val icon: ImageVector) {
     Pump("Pump", HarmonicIcons.Pump),
 }
 
-/** A tab's top bar: its title on the left and the gear that opens Settings on the right. */
+/**
+ * A tab's top bar: its title on the left and the gear that opens Settings on the right, with
+ * [UpdatingMark] beside the gear while [updating].
+ */
 @Composable
-fun TopBar(title: String, onSettings: () -> Unit) {
+fun TopBar(title: String, onSettings: () -> Unit, updating: Boolean = false) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -63,6 +66,7 @@ fun TopBar(title: String, onSettings: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, style = HarmonicType.Title, modifier = Modifier.weight(1f))
+        if (updating) UpdatingMark()
         IconButton(onClick = onSettings, modifier = Modifier.size(48.dp)) {
             Icon(HarmonicIcons.Settings, contentDescription = "Settings", tint = HarmonicColors.Meta)
         }

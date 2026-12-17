@@ -44,8 +44,12 @@ class InsightsPictureTests {
     @Test fun insights_watchedChange() = insights(Made.patternFirst, watched = true)
     /** The watched change once the engine accepts End: End Trial at its foot. */
     @Test fun insights_watchedChangeCanEnd() = insights(Made.matured, watched = true)
-    /** Before the engine's first answers: the title and the gear, never a spinner. */
-    @Test fun insights_noAnswersYet() = insights(null)
+    /** w1-working.png, left: before the engine's first answers, while it works, the ring and its words. */
+    @Test fun insights_noAnswersYet() = insights(null, updating = true)
+    /** No answers and nothing being worked out: the title and the gear alone. */
+    @Test fun insights_empty() = insights(null)
+    /** Older answers while newer ones are worked out: "Updating" beside the gear. */
+    @Test fun insights_updating() = insights(Made.patternFirst, updating = true)
     /** u3-more, first: the list ends with Previous and Snoozed. */
     @Test fun insights_listEnd() = insights(Made.withLists) { rule.onNodeWithText("Snoozed").performScrollTo() }
     /** u3-more, second: every earlier Trial and its result. */
@@ -65,9 +69,9 @@ class InsightsPictureTests {
         rule.mainClock.advanceTimeBy(1_000)
     }
 
-    private fun insights(answers: InsightsAnswers?, watched: Boolean = false, then: () -> Unit = {}) {
+    private fun insights(answers: InsightsAnswers?, watched: Boolean = false, updating: Boolean = false, then: () -> Unit = {}) {
         rule.setContent {
-            HarmonicApp(badges = mapOf(Tab.Day to Badge.Count(1)), insights = FakeInsights(answers))
+            HarmonicApp(badges = mapOf(Tab.Day to Badge.Count(1)), insights = FakeInsights(answers).also { it.updating = updating })
         }
         rule.onNodeWithContentDescription("Insights").performClick()
         if (watched) rule.onNodeWithContentDescription("Watched change").performClick()
