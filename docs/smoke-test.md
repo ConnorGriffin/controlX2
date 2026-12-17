@@ -1,9 +1,15 @@
 # The phone smoke test
 
-`HarmonicSmokeTest` opens the real debug app on the engine's synthetic database and opens Now,
+`HarmonicSmokeTest` opens the real debug app on harmonic-data's test store and opens Now,
 Overview, Day, Insights and Pump in turn. It waits until Overview, Day and Insights show the
 engine's answers. It fails on a crash, on a screen that never shows its answers, and on any
 error the engine logs (an answer that failed, or an engine that would not load).
+
+The test store is the engine's synthetic database plus shapes real stores hold that it lacks,
+written by `harmonic-data/src/test/python/real_shapes.py` (`:harmonic-data:testStore`): a
+reading whose duplicate records disagree, so the engine withholds its value, and a Trial with no
+comparison context, so its comparison is unavailable. Add a shape there when real data shows one
+the tests missed; the Python tests and the engine answers the JVM tests read use the same store.
 
 Run it from the repo root:
 

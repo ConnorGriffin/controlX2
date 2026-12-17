@@ -47,14 +47,35 @@ chaquopy {
     }
 }
 
-// The device tests run the engine on a copy of its synthetic database.
-android.sourceSets.androidTest.assets.srcDir(harmonicEngine.assets.get().asFile)
+// The phone's test store: the engine's synthetic database plus shapes real stores hold
+// that it lacks (src/test/python/real_shapes.py). The Python tests, the engine answers
+// the JVM tests read, and the device tests all run on it.
+def testStoreDir = layout.buildDirectory.dir('harmonic-test-store')
+def testStore = tasks.register('testStore', Exec) {
+    description = 'Writes the test store: the synthetic database plus real-data shapes.'
+    dependsOn 'fetchHarmonicEngine'
+    def generator = file('src/test/python/real_shapes.py')
+    inputs.file(generator)
+    inputs.property('ref', harmonicEngine.ref)
+    outputs.dir(testStoreDir)
+    workingDir generator.parentFile
+    environment 'PYTHONPATH', [harmonicEngine.python.get().asFile.path, file('src/main/python').path]
+            .join(File.pathSeparator)
+    def out = testStoreDir.get().file('harmonic.sqlite').asFile
+    doFirst { out.parentFile.mkdirs(); out.delete() }
+    commandLine providers.gradleProperty('harmonic.testPython').getOrElse('python3'),
+            '-m', 'real_shapes', harmonicEngine.assets.get().file('harmonic.sqlite').asFile.path, out.path
+}
+
+// The device tests run the engine on a copy of the test store.
+android.sourceSets.androidTest.assets.srcDir(testStoreDir.get().asFile)
 
 tasks.configureEach { task ->
     if ((task.name.contains('Python') || task.name.contains('AndroidTestAssets'))
             && task.name != 'fetchHarmonicEngine' && task.name != 'testPython') {
         task.dependsOn 'fetchHarmonicEngine'
     }
+    if (task.name.contains('AndroidTestAssets')) task.dependsOn 'testStore'
 }
 
 // The Python half's tests, on this machine's Python against the same pinned
@@ -62,7 +83,7 @@ tasks.configureEach { task ->
 // picks the interpreter; the engine needs 3.9 or later.
 def testPython = tasks.register('testPython', Exec) {
     description = 'Runs the Python tests of Harmonic data against the pinned engine.'
-    dependsOn 'fetchHarmonicEngine'
+    dependsOn testStore
     def tests = file('src/test/python')
     inputs.dir(tests)
     inputs.dir('src/main/python')
@@ -73,25 +94,37 @@ def testPython = tasks.register('testPython', Exec) {
     environment 'PYTHONPATH', [harmonicEngine.python.get().asFile.path, file('src/main/python').path]
             .join(File.pathSeparator)
     environment 'HARMONIC_SYNTHETIC_DB', harmonicEngine.assets.get().file('harmonic.sqlite').asFile.path
+    environment 'HARMONIC_TEST_STORE', testStoreDir.get().file('harmonic.sqlite').asFile.path
     commandLine providers.gradleProperty('harmonic.testPython').getOrElse('python3'),
             '-m', 'unittest', '-v', 'test_harmonic_data'
     doLast { marker.get().asFile.text = 'ok\n' }
 }
 
-// The engine's answers for the synthetic database's latest day, computed on this
-// machine's Python, for the JVM tests of how the app reads them (EngineJsonTest).
-def engineAnswers = tasks.register('engineAnswers', Exec) {
+// The engine's answers for the synthetic database's latest day, and for the test store's
+// (in real-shapes/), computed on this machine's Python, for the JVM tests of how the app
+// reads them (EngineJsonTest, InsightsJsonTest).
+def engineAnswers = tasks.register('engineAnswers') {
     description = 'Computes the engine answers the JVM tests read.'
-    dependsOn 'fetchHarmonicEngine'
+    dependsOn testStore
     inputs.dir('src/main/python')
     inputs.property('ref', harmonicEngine.ref)
     def out = layout.buildDirectory.dir('engine-answers')
     outputs.dir(out)
-    environment 'PYTHONPATH', [harmonicEngine.python.get().asFile.path, file('src/main/python').path]
-            .join(File.pathSeparator)
-    def dir = out.get().asFile.path
-    commandLine providers.gradleProperty('harmonic.testPython').getOrElse('python3'),
-            '-m', 'harmonic_data.answers', harmonicEngine.assets.get().file('harmonic.sqlite').asFile.path, dir
+    def python = providers.gradleProperty('harmonic.testPython').getOrElse('python3')
+    def path = [harmonicEngine.python.get().asFile.path, file('src/main/python').path].join(File.pathSeparator)
+    def stores = [
+            (out.get().asFile.path)                 : harmonicEngine.assets.get().file('harmonic.sqlite').asFile.path,
+            (out.get().dir('real-shapes').asFile.path): testStoreDir.get().file('harmonic.sqlite').asFile.path,
+    ]
+    def ops = project.services.get(org.gradle.process.ExecOperations)
+    doLast {
+        stores.each { dir, store ->
+            ops.exec {
+                environment 'PYTHONPATH', path
+                commandLine python, '-m', 'harmonic_data.answers', store, dir
+            }
+        }
+    }
 }
 
 tasks.matching { it.name == 'testDebugUnitTest' }.configureEach {

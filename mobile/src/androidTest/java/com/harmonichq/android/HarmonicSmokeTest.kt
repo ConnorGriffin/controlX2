@@ -25,7 +25,7 @@ import timber.log.Timber
 import java.util.Collections
 
 /**
- * The real app on a phone, on the engine's synthetic database: Now, Overview, Day, Insights and
+ * The real app on a phone, on harmonic-data's test store: Now, Overview, Day, Insights and
  * Pump each open and show what they should, Overview, Day and Insights with the engine's answers.
  * A crash fails the run, and so does any answer the engine failed to give.
  *
