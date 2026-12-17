@@ -635,6 +635,12 @@ class CommService : Service(), CommServiceCallbacks {
             ).show()
             stopSelf()
             false
+        } catch (e: IllegalStateException) {
+            // Harmonic: Android 12+ refuses a foreground start from the background
+            // (ForegroundServiceStartNotAllowedException), as on a restart after a kill.
+            Timber.e(e, "Unable to start foreground service from the background")
+            stopSelf()
+            false
         }
     }
 

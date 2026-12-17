@@ -288,6 +288,19 @@ class CommServiceIntegrationTest {
         assertTrue(messageBus.hasMessage(MessagePaths.TO_SERVER_COMM_STARTED))
     }
 
+    // Harmonic: Android 12+ refuses a foreground start from the background, as when the
+    // system restarts the service after killing it. That must not crash the app.
+    @Test
+    @Config(shadows = [com.jwoglom.controlx2.testutil.RefusingForegroundService::class])
+    fun service_foregroundStartRefused_stopsWithoutCrashing() {
+        startServiceNormal()
+
+        serviceController.startCommand(0, 0)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue("Service did not stop itself", shadowOf(service).isStoppedBySelf)
+    }
+
     // =========================================================================
     // Message Routing
     // =========================================================================
