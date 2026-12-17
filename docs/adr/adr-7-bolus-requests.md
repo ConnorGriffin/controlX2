@@ -37,6 +37,7 @@
    - Otherwise it stays as it was. It never becomes `notSent`. The pump's last-bolus report can lag a bolus that has just finished, so a bolus that is not running and not yet the last one may still have delivered insulin. (The first version inferred `notSent` from a lower last-bolus number; review found that lag could make a delivered bolus read as never sent.)
    - A `sent` bolus reports `running` while the pump runs it, and what was delivered once the last-bolus report shows it. If the pump cannot be read, nothing changes.
    - A bolus number means something only on its own pump. Each bolus stores the serial of the pump that gave its number, and a status from any other pump never moves it on. Such a status still counts toward whether the connected pump is idle (decision 12).
+   - Once a pump with another serial is connected, a bolus from the old pump stops counting as in progress: it blocks neither Harmonic's next bolus nor ControlX2's, before or after a restart. Its stored outcome stays, `sent` included, and its delivered units stay unknown unless the old pump reconnects and reports them.
 6. **Cancel.**
    - A bolus the pump was never asked for is stopped on the phone and answers `canceled`, with delivered empty: only the pump reports a number.
    - Otherwise the phone asks the pump to cancel it, then reads the pump. Delivered is reported only from the pump's last-bolus report for this bolus's number, in thousandths of a unit, exactly as the pump reports it. It is never 0, or any other number, by inference.
@@ -44,7 +45,7 @@
    - Then: the last-bolus report shows it, `canceled` with that number; the pump shows it not running, `canceled` with delivered empty; no answer, or the bolus still running, `cancelNoAnswer`, and a cancel can be tried again.
    - A bolus the pump finished before the cancel answers `canceled` with everything delivered.
    - A cancel that stops mid-step, an error or a cancellation included, stores both the cancel and its bolus as `cancelNoAnswer`, so the same id again answers that rather than `canceling`.
-   - A cancel never waits behind the reads that watch a Harmonic bolus (decision 13): those reads give the pump up as soon as a cancel is waiting. ControlX2's own cancel never passes through this layer, so nothing of Harmonic's stands in front of it either.
+   - A cancel never waits behind reads: a check's reads and the reads that watch a Harmonic bolus (decision 13) give the pump up as soon as a cancel is waiting. ControlX2's own cancel never passes through this layer, so nothing of Harmonic's stands in front of it either.
    - A bolus whose number belongs to another pump than the one connected is not cancelled on this one; the cancel answers `cancelNoAnswer`.
    - A permission the bolus will not use (carbs refused, or the bolus late or stopped before its message) is cancelled with the pump's cancel message. This is Harmonic's own choice: ControlX2's Bolus window never hands back an unused permission. (The first version of this record said it followed ControlX2 here; it does not.)
 7. **A check or cancel naming a bolus the phone never got** records that bolus as `notSent`. If the bolus arrives later, it is not sent.

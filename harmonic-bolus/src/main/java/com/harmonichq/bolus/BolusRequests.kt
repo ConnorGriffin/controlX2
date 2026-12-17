@@ -136,7 +136,8 @@ class BolusRequests internal constructor(
                 log.write(report(id, Kind.CHECK, sentAt, bolusId, bolus))
                 bolus
             }
-            val seen = exchange.session { read() }
+            // A check only reads, so it gives the pump up to a cancel at once.
+            val seen = exchange.yieldingSession { read() }
             synchronized(state) {
                 settle(seen)
                 syncOwner()
@@ -525,10 +526,20 @@ class BolusRequests internal constructor(
 
     private fun Record.unresolved() = outcome == NO_ANSWER || outcome == CANCEL_NO_ANSWER
 
-    /** A Harmonic bolus that may still be on its way or running. */
+    /**
+     * A Harmonic bolus that may still be on its way or running on the pump
+     * now connected. Once another pump is connected, a bolus given its number
+     * by the old one holds nothing; its stored outcome stays.
+     */
     private fun Record.inProgress() = kind == Kind.BOLUS && (
-        outcome == SENDING || outcome == CANCELING || (unresolved() && !released) || (outcome == SENT && running)
-    )
+        outcome == SENDING || outcome == CANCELING ||
+            (!onAnotherPump() && ((unresolved() && !released) || (outcome == SENT && running)))
+        )
+
+    private fun Record.onAnotherPump(): Boolean {
+        val connected = pump.pumpSid
+        return pumpSid != null && connected != null && connected != pumpSid
+    }
 
     companion object {
         const val LATE_AFTER_S = 60L

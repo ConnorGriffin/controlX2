@@ -791,4 +791,46 @@ class BolusRequestsTest {
         file.setWritable(true)
         assertNull(r.pump.running)
     }
+
+    // --- Final check ---
+
+    @Test
+    fun aBolusOnAPumpNoLongerConnectedBlocksNothing() = rig { r ->
+        assertEquals(SENT, r.phone.bolus("b1", r.sentAt(), 45, 0).outcome)
+        r.pump.connected = false
+        r.pump.running = null
+        r.pump.pumpSid = 2002
+        r.pump.connected = true
+
+        advanceTimeBy(10_001)
+        assertTrue(r.owner.controlX2Acts(1_000))
+        advanceTimeBy(1_001)
+
+        assertEquals(SENT, r.phone.bolus("b2", r.sentAt(), 45, 0).outcome)
+        assertEquals(SENT, r.phone.check("c1", r.sentAt(), "b1").outcome)
+    }
+
+    @Test
+    fun afterARestartABolusOnAnotherPumpDoesNotStopTheNext() = rig { r ->
+        r.phone.bolus("b1", r.sentAt(), 45, 0)
+        r.pump.running = null
+        r.pump.pumpSid = 2002
+        r.restart()
+
+        assertEquals(SENT, r.phone.bolus("b2", r.sentAt(), 45, 0).outcome)
+    }
+
+    @Test
+    fun aCancelNeverWaitsBehindACheck() = rig { r ->
+        r.phone.bolus("b1", r.sentAt(), 45, 0)
+        r.pump.quietTo += CurrentBolusStatusRequest::class.java
+        val check = async { r.phone.check("c1", r.sentAt(), "b1") }
+        runCurrent()
+        r.pump.quietTo.clear()
+
+        val before = currentTime
+        assertEquals(CANCELED, r.phone.cancel("x1", r.sentAt(), "b1").outcome)
+        assertTrue(currentTime - before < 1_000)
+        check.await()
+    }
 }
