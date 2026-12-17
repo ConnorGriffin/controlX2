@@ -35,14 +35,16 @@ private fun share(context: Context, report: File) {
  * The debug logs ControlX2 writes (`debugLog-*.txt`, as its support bundle lists them), zipped,
  * with secrets taken out on the way:
  * - every value the app stores under a name for a code, secret, password, token, login or
- *   serial, in any of its preferences (the pump's pairing code among them), wherever it appears;
+ *   serial, in any of its preferences (the pump's pairing code among them), and the Tandem Source
+ *   email and password kept in [tandemSource], wherever they appear;
  * - on any line that mentions pair, code or nonce, every token shaped like a 6-digit or a
  *   16-character code, since ControlX2 and the pump library log codes they no longer store
  *   ("Pairing with saved code: …", "PUMP-PAIR(LONG_16CHAR, …)", "JpakeServerNonce=…");
  * - the rest of any line that names a pairing code, secret, nonce, password or token.
  */
-internal fun problemReport(context: Context): File {
-    val secrets = storedSecrets(context)
+internal fun problemReport(context: Context, tandemSource: TandemSourceLogin = TandemSourceLogin.of(context)): File {
+    val secrets = (storedSecrets(context) + listOfNotNull(tandemSource.state.value.email, tandemSource.password))
+        .filter { it.length >= 4 }.distinct().sortedByDescending { it.length }
     val logs = context.filesDir.listFiles { f -> f.isFile && f.name.startsWith("debugLog-") && f.name.endsWith(".txt") }
         ?.sortedBy { it.name }.orEmpty()
     val report = File(context.filesDir, "harmonic-problem-report.zip")

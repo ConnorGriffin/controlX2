@@ -6,8 +6,10 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
-    <!-- Harmonic: never back up the Dexcom sign-in or the glucose readings. -->
+    <!-- Harmonic: never back up the Dexcom or Tandem Source sign-in or the glucose readings. -->
     <exclude domain="root" path="no_backup/dexcom-share-login.bin"/>
+    <exclude domain="root" path="no_backup/tandem-source-password.bin"/>
+    <exclude domain="root" path="no_backup/tandem-source-account.json"/>
     <exclude domain="database" path="harmonic-glucose.db"/>
     <!--
    <include domain="sharedpref" path="."/>

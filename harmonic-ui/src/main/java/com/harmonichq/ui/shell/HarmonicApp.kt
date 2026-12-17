@@ -59,6 +59,9 @@ import com.harmonichq.ui.pump.PumpPage
 import com.harmonichq.ui.settings.GlossaryPage
 import com.harmonichq.ui.settings.SettingsPage
 import com.harmonichq.ui.settings.SettingsStatus
+import com.harmonichq.ui.tandemsource.TandemSourceLink
+import com.harmonichq.ui.tandemsource.TandemSourcePage
+import com.harmonichq.ui.tandemsource.settingsState as tandemSourceState
 import com.harmonichq.ui.theme.HarmonicColors
 import com.harmonichq.ui.theme.HarmonicTheme
 import java.time.Instant
@@ -73,6 +76,7 @@ private const val DAY_CHART = "day-chart"
 private const val WATCHED = "watched-change"
 private const val PREVIOUS = "insights-previous"
 private const val SNOOZED = "insights-snoozed"
+private const val TANDEM_SOURCE = "tandem-source"
 
 /**
  * Harmonic's phone app: five tabs with Now first, and Settings behind the gear.
@@ -95,8 +99,8 @@ private const val SNOOZED = "insights-snoozed"
  * [overview] feeds Overview with the engine's answers for each window.
  *
  * Settings reads [settings] when it opens and each time the app comes back to it. Its Dexcom row
- * follows [dexcom] and opens the Dexcom page; with no [dexcom] the row is hidden. Both tell a
- * reading's age by Now's clock. Its Glossary opens the glossary; Send a problem report calls
+ * follows [dexcom] and opens the Dexcom page; with no [dexcom] the row is hidden. Its Tandem Source
+ * row follows [tandemSource] the same way. All tell time by Now's clock. Its Glossary opens the glossary; Send a problem report calls
  * [onProblemReport].
  *
  * [controlX2] is ControlX2's own app, shown full screen from Settings until each of its
@@ -113,6 +117,7 @@ fun HarmonicApp(
     overview: OverviewLink = OverviewLink.None,
     insights: InsightsLink = InsightsLink.None,
     dexcom: DexcomLink? = null,
+    tandemSource: TandemSourceLink? = null,
     settings: () -> SettingsStatus = { SettingsStatus() },
     onProblemReport: () -> Unit = {},
     navController: NavHostController = rememberNavController(),
@@ -206,6 +211,8 @@ fun HarmonicApp(
                                     onBack = { navController.popBackStack() },
                                     dexcom = dexcom?.account?.settingsState(Instant.ofEpochMilli(now.state.nowMs)),
                                     onDexcom = { navController.navigate(DEXCOM) },
+                                    tandemSource = tandemSource?.account?.tandemSourceState(Instant.ofEpochMilli(now.state.nowMs)),
+                                    onTandemSource = { navController.navigate(TANDEM_SOURCE) },
                                     onGlossary = { navController.navigate(GLOSSARY) },
                                     onProblemReport = onProblemReport,
                                     onControlX2 = { navController.navigate(CONTROLX2) },
@@ -215,6 +222,12 @@ fun HarmonicApp(
                                 composable(DEXCOM) {
                                     KeepNowCurrent(now)
                                     DexcomPage(dexcom, Instant.ofEpochMilli(now.state.nowMs), onBack = { navController.popBackStack() })
+                                }
+                            }
+                            if (tandemSource != null) {
+                                composable(TANDEM_SOURCE) {
+                                    KeepNowCurrent(now)
+                                    TandemSourcePage(tandemSource, Instant.ofEpochMilli(now.state.nowMs), onBack = { navController.popBackStack() })
                                 }
                             }
                             composable(DAY_CHART) {

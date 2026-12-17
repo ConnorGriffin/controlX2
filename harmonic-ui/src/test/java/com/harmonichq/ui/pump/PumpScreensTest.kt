@@ -227,15 +227,15 @@ class PumpScreensTest {
 
     @Test
     fun settingsShowsWhatIsWiredAndRereadsItOnReturn() {
-        var tandemSource = ServiceState.Working("Off")
-        open(FakePump(), settings = { SettingsStatus(tandemSource = tandemSource) })
+        var watch = ServiceState.Working("Off")
+        open(FakePump(), settings = { SettingsStatus(watch = watch) })
         rule.onNodeWithContentDescription("Settings").performClick()
         rule.onNodeWithText("Off").assertExists()
         rule.onNodeWithText("Dexcom").assertDoesNotExist()
-        rule.onNodeWithText("Watch").assertDoesNotExist()
+        rule.onNodeWithText("Tandem Source").assertDoesNotExist()
         rule.onNodeWithText("Not built yet").assertDoesNotExist()
 
-        tandemSource = ServiceState.Working("On")
+        watch = ServiceState.Working("On")
         background()
         foreground()
         rule.onNodeWithText("On").assertExists()
@@ -243,10 +243,10 @@ class PumpScreensTest {
 
     @Test
     fun aStoppedServiceShowsItsState() {
-        open(FakePump(), settings = { SettingsStatus(watch = ServiceState.Working("Connected"), tandemSource = ServiceState.Stopped("Not synced")) })
+        open(FakePump(), settings = { SettingsStatus(watch = ServiceState.Stopped("Not connected")) })
         rule.onNodeWithContentDescription("Settings").performClick()
         rule.onNodeWithText("Watch").assertHasNoClickAction()
-        rule.onNodeWithText("Not synced").assertExists()
+        rule.onNodeWithText("Not connected").assertExists()
     }
 
     @Test

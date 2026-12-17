@@ -51,6 +51,10 @@ import com.harmonichq.ui.settings.GlossaryPage
 import com.harmonichq.ui.settings.ServiceState
 import com.harmonichq.ui.settings.SettingsStatus
 import com.harmonichq.ui.shell.HarmonicApp
+import com.harmonichq.ui.tandemsource.FakeTandemSource
+import com.harmonichq.ui.tandemsource.TandemSourceAccount
+import com.harmonichq.ui.tandemsource.TandemSourcePage
+import com.harmonichq.ui.tandemsource.UploadFailure
 import com.harmonichq.ui.theme.HarmonicColors
 import com.harmonichq.ui.theme.HarmonicIcons
 import com.harmonichq.ui.theme.HarmonicTheme
@@ -107,10 +111,10 @@ class HarmonicPictureTests {
 
     // Settings, as s1-settings.png draws it, when one stops, and as the app shows it today: Watch
     // hidden until A6 wires it up.
-    @Test fun settings_working() = settings(SettingsStatus(ServiceState.Working("Connected"), ServiceState.Working("Synced 2:05 PM")), FakeDexcom.signedIn())
-    @Test fun settings_stopped() = settings(SettingsStatus(ServiceState.Working("Connected"), ServiceState.Stopped("Not synced")), FakeDexcom.signedIn())
-    @Test fun settings_today() = settings(SettingsStatus(tandemSource = ServiceState.Working("Off")), DexcomAccount.SignedOut())
-    @Test fun settings_dexcomWrongPassword() = settings(SettingsStatus(tandemSource = ServiceState.Working("Off")), DexcomAccount.WrongPassword(FakeDexcom.USERNAME))
+    @Test fun settings_working() = settings(SettingsStatus(ServiceState.Working("Connected")), FakeDexcom.signedIn(), FakeTandemSource.synced())
+    @Test fun settings_stopped() = settings(SettingsStatus(ServiceState.Working("Connected")), FakeDexcom.signedIn(), FakeTandemSource.synced(UploadFailure.CantReach))
+    @Test fun settings_today() = settings(SettingsStatus(), DexcomAccount.SignedOut())
+    @Test fun settings_dexcomWrongPassword() = settings(SettingsStatus(), DexcomAccount.WrongPassword(FakeDexcom.USERNAME))
 
     // Dexcom, as dx1-dexcom.png draws it: signed out, signed in, and a refused password.
     @Test fun dexcom_signedOut() = dexcom(FakeDexcom()) {
@@ -123,12 +127,24 @@ class HarmonicPictureTests {
     @Test fun dexcom_wrongPassword() = dexcom(FakeDexcom(DexcomAccount.WrongPassword(FakeDexcom.USERNAME)))
     /** Readings stopped coming: the last one's age in amber, on the page and on the Settings row. */
     @Test fun dexcom_readingsStopped() = dexcom(FakeDexcom(FakeDexcom.signedIn(minutesAgo = 20).copy(readingsStopped = true)))
-    @Test fun settings_dexcomReadingsStopped() = settings(SettingsStatus(tandemSource = ServiceState.Working("Off")), FakeDexcom.signedIn(minutesAgo = 20).copy(readingsStopped = true))
+    @Test fun settings_dexcomReadingsStopped() = settings(SettingsStatus(), FakeDexcom.signedIn(minutesAgo = 20).copy(readingsStopped = true))
     // The two other refusals, in the place of "Wrong password".
     @Test fun dexcom_accountLocked() = dexcom(FakeDexcom(DexcomAccount.AccountLocked(FakeDexcom.USERNAME)))
     @Test fun dexcom_signInRefused() = dexcom(FakeDexcom(DexcomAccount.SignInRefused(FakeDexcom.USERNAME)))
-    @Test fun settings_dexcomAccountLocked() = settings(SettingsStatus(tandemSource = ServiceState.Working("Off")), DexcomAccount.AccountLocked(FakeDexcom.USERNAME))
-    @Test fun settings_dexcomSignInRefused() = settings(SettingsStatus(tandemSource = ServiceState.Working("Off")), DexcomAccount.SignInRefused(FakeDexcom.USERNAME))
+    @Test fun settings_dexcomAccountLocked() = settings(SettingsStatus(), DexcomAccount.AccountLocked(FakeDexcom.USERNAME))
+    @Test fun settings_dexcomSignInRefused() = settings(SettingsStatus(), DexcomAccount.SignInRefused(FakeDexcom.USERNAME))
+
+    // Tandem Source, built as the Dexcom page is: signed out, signed in, a failed upload, a refused password.
+    @Test fun tandemSource_signedOut() = tandemSource(FakeTandemSource()) {
+        rule.onNodeWithContentDescription("Email").performTextInput(FakeTandemSource.EMAIL)
+        rule.onNodeWithContentDescription("Password").performTextInput("made-up-1")
+        rule.runOnIdle { focus.clearFocus() }
+    }
+    @Test fun tandemSource_signedIn() = tandemSource(FakeTandemSource(FakeTandemSource.synced()))
+    @Test fun tandemSource_uploadsOff() = tandemSource(FakeTandemSource(FakeTandemSource.synced().copy(uploads = false)))
+    @Test fun tandemSource_uploadFailed() = tandemSource(FakeTandemSource(FakeTandemSource.synced(UploadFailure.CantReach)))
+    @Test fun tandemSource_wrongPassword() = tandemSource(FakeTandemSource(TandemSourceAccount.WrongPassword(FakeTandemSource.EMAIL)))
+    @Test fun settings_tandemSourceOff() = settings(SettingsStatus(), FakeDexcom.signedIn(), FakeTandemSource.synced().copy(uploads = false))
     @Test fun settings_glossary() = page { GlossaryPage(onBack = {}) }
 
     // The shared parts, each on a 360 x 780 dark screen where it sits.
@@ -227,8 +243,16 @@ class HarmonicPictureTests {
         save()
     }
 
-    private fun settings(status: SettingsStatus, dexcom: DexcomAccount) {
-        rule.setContent { HarmonicApp(pump = FakePump(Made.connected), now = FakeNow(NowState(nowMs = java.time.Instant.now().toEpochMilli())), dexcom = FakeDexcom(dexcom), settings = { status }) { Text("ControlX2") } }
+    private fun settings(status: SettingsStatus, dexcom: DexcomAccount, tandemSource: TandemSourceAccount? = null) {
+        rule.setContent {
+            HarmonicApp(
+                pump = FakePump(Made.connected),
+                now = FakeNow(NowState(nowMs = java.time.Instant.now().toEpochMilli())),
+                dexcom = FakeDexcom(dexcom),
+                tandemSource = tandemSource?.let { FakeTandemSource(it) },
+                settings = { status },
+            ) { Text("ControlX2") }
+        }
         rule.onNodeWithContentDescription("Settings").performClick()
         save()
     }
@@ -240,6 +264,19 @@ class HarmonicPictureTests {
             focus = androidx.compose.ui.platform.LocalFocusManager.current
             HarmonicTheme {
                 Box(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) { DexcomPage(dexcom, java.time.Instant.now(), onBack = {}) }
+            }
+        }
+        then()
+        save()
+    }
+
+    private fun tandemSource(tandemSource: FakeTandemSource, then: () -> Unit = {}) {
+        rule.setContent {
+            focus = androidx.compose.ui.platform.LocalFocusManager.current
+            HarmonicTheme {
+                Box(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) {
+                    TandemSourcePage(tandemSource, FakeTandemSource.today(14, 30), onBack = {})
+                }
             }
         }
         then()
@@ -270,7 +307,7 @@ class HarmonicPictureTests {
         save()
     }
 
-    private val Prefixes = listOf("shell_", "part_", "pump_", "pair_", "settings_", "dexcom_")
+    private val Prefixes = listOf("shell_", "part_", "pump_", "pair_", "settings_", "dexcom_", "tandemSource_")
 
     private fun save() {
         rule.waitForIdle()

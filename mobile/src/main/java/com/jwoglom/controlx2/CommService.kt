@@ -498,7 +498,7 @@ class CommService : Service(), CommServiceCallbacks {
     override fun onPumpConnectedSync(pumpSid: Int) {
         val ctx = applicationContext
         NightscoutSyncWorker.startIfEnabled(ctx, ctx.getSharedPreferences("controlx2", Context.MODE_PRIVATE), pumpSid)
-        tandemSourceUpload?.let { TandemSourceUploadWorker.startIfEnabled(it, Prefs(ctx)) }
+        tandemSourceUpload?.let { TandemSourceUploadWorker.startIfEnabled(it, ctx) }
     }
 
     private val xdripMessageDispatcher by lazy { XdripMessageDispatcher(applicationContext) }

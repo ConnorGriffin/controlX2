@@ -9,6 +9,7 @@ import com.jwoglom.controlx2.sync.tandemsource.upload.TandemSourceUploadExceptio
 import com.jwoglom.controlx2.sync.tandemsource.upload.TandemSourceUploadSession
 import com.jwoglom.controlx2.sync.tandemsource.upload.UploadClient
 import com.jwoglom.controlx2.sync.tandemsource.upload.UploadHistory
+import com.jwoglom.controlx2.sync.tandemsource.upload.UploadProblem
 import com.jwoglom.controlx2.sync.tandemsource.upload.UploadPumpReads
 import com.jwoglom.controlx2.sync.tandemsource.upload.UploaderApi
 import com.jwoglom.controlx2.util.HistoryLogFetcher
@@ -45,7 +46,7 @@ class TandemSourceUploadRuntime(
     fun onPumpError(error: TandemError) = transport.onPumpError(error)
 
     fun newSession(api: UploaderApi): TandemSourceUploadSession {
-        val sid = pumpSid() ?: throw TandemSourceUploadException("no pump paired")
+        val sid = pumpSid() ?: throw TandemSourceUploadException("no pump paired", problem = UploadProblem.PUMP)
         val fetcher = HistoryLogFetcher(
             historyLogRepo = historyLogRepo,
             pumpSid = sid,
