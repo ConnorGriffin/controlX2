@@ -45,9 +45,12 @@ class ControlX2NowTest {
     private val feed = FakeFeed()
     private val boluses = MutableLiveData<List<HistoryLogItem>>()
     private var requests: BolusRequests? = null
+    private val carbLog = mutableListOf<Pair<Long, Int>>()
+    private var carbLogFails = false
 
     private val now by lazy {
-        ControlX2Now(context, boluses, quotes = { _, _ -> null }, feed = feed, requests = { requests }, clockMs = { clockMs })
+        ControlX2Now(context, boluses, quotes = { _, _ -> null }, feed = feed, requests = { requests }, clockMs = { clockMs },
+            carbLog = { timeMs, grams -> if (carbLogFails) error("the store cannot be written") else carbLog += timeMs to grams })
     }
 
     @Test
@@ -100,7 +103,18 @@ class ControlX2NowTest {
         now.refresh()
         assertFalse(now.state.bolusAllowed)
         assertEquals(Outcome.NOT_SENT, now.bolus(670, 45).outcome)
-        assertEquals(Outcome.NOT_LOGGED, now.logCarbs(20).outcome)
+    }
+
+    @Test
+    fun logCarbsWritesHarmonicsCarbLogAtNow() = runBlocking {
+        // No bolus layer is needed: the carbs go in the carb log, not to the pump.
+        assertEquals(Outcome.LOGGED, now.logCarbs(20).outcome)
+        assertEquals(listOf(clockMs to 20), carbLog)
+
+        assertEquals(Outcome.NOT_LOGGED, now.logCarbs(0).outcome)
+        carbLogFails = true
+        assertEquals(Outcome.NOT_LOGGED, now.logCarbs(15).outcome)
+        assertEquals(listOf(clockMs to 20), carbLog)
     }
 
     @Test

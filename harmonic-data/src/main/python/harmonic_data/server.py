@@ -1,0 +1,276 @@
+"""The harmonic server's own code on the phone: Insights, and every write that moves
+follow-up state.
+
+The server's routes hold the follow-up rules: a snooze quotes the guidance it was
+drawn from and the card's state token, a Done records a Plan, ending a Trial
+saves its assessment, and each write reconciles the follow-up frontier. The phone
+builds the server's own app (``ciq_autotune.api.create_app``, over a stand-in for
+FastAPI) on its store and calls those route functions directly.
+
+``read`` composes what Insights draws from the server's reads as the website's
+Queue and Changes do (``frontend/ui/app/live.js``: ``composeQueue``, ``landQueue``,
+``changesRead``), keeping only the fields the screen prints.
+
+Every function here writes, at least the follow-up reconcile, so the app calls them
+on the store's one writer.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import uuid
+
+from fastapi import BackgroundTasks, HTTPException, Request
+
+from ciq_autotune.api import create_app
+from ciq_autotune.store import Store
+from ciq_autotune.watched_change import reconcile_ingested_follow_up
+
+
+class Refused(Exception):
+    """The engine refused a write: its status and its words."""
+
+    def __init__(self, status, detail):
+        super().__init__(f"{status}: {detail}")
+        self.status = status
+        self.detail = detail
+
+
+class _NoWebsite(logging.Filter):
+    """The server logs an error when it has no website to serve; the phone serves none."""
+
+    def filter(self, record):
+        return not record.getMessage().startswith("Frontend build is missing")
+
+
+logging.getLogger("ciq_autotune.api").addFilter(_NoWebsite())
+
+
+def _routes(store_path: str):
+    """The server's routes over ``store_path``, built fresh so no answer is held
+    in memory from before another writer's write; the server's saved answers
+    beside the store carry over. Its secret key would sit beside the store."""
+    key = os.path.join(os.path.dirname(os.path.abspath(store_path)), "secret.key")
+    return create_app(store_path, token="phone", key_path=key, enable_fetch_loop=False).routes
+
+
+def _call(route, *args, **kwargs):
+    """One route, its background tasks run after it as the server runs them."""
+    background = BackgroundTasks()
+    if "background" in route.__code__.co_varnames[:route.__code__.co_argcount]:
+        kwargs["background"] = background
+    try:
+        result = route(*args, **kwargs)
+    except HTTPException as refused:
+        raise Refused(refused.status_code, refused.detail) from None
+    for task, task_args, task_kwargs in background.tasks:
+        task(*task_args, **task_kwargs)
+    return getattr(result, "content", result)
+
+
+# --- Reads ------------------------------------------------------------------------------
+
+
+def _candidate(c: dict) -> dict:
+    """A guidance candidate as the Queue reads it: its preference and decision
+    flattened, and the website's Queue order rule (``frontend/ui/queue-order.js``):
+    queued when admitted, not snoozed and no Done on it waits for the pump."""
+    set_aside = bool(c["preference"]["set_aside"])
+    acknowledgment = c.get("acknowledgment")
+    return {
+        "subject": c["subject"], "kind": c["kind"], "title": c["title"], "units": c.get("units"),
+        "priority": c.get("priority"), "admitted": bool(c["admitted"]),
+        "queued": bool(c["admitted"]) and not set_aside and (acknowledgment or {}).get("state") != "waiting",
+        "set_aside": set_aside, "decided_at": (c.get("decision") or {}).get("decided_at"),
+        "acknowledgment": acknowledgment and {"state": acknowledgment.get("state")},
+        "state_token": c.get("state_token"),
+    }
+
+
+def _row(r: dict) -> dict:
+    return {
+        "id": r["id"], "kind": r["kind"], "title": r["title"], "chips": r.get("chips") or [],
+        "count_sentences": r.get("count_sentences"), "parameter": r.get("parameter"),
+        "span": r.get("span") and {"start_min": r["span"]["start_min"], "end_min": r["span"]["end_min"]},
+        "members": r.get("members") and [{"start_min": m["start_min"]} for m in r["members"]],
+        "served_as": r.get("served_as") and {"count_sentences": r["served_as"].get("count_sentences")},
+    }
+
+
+def _estimate(e: dict) -> dict:
+    return {"value": e["value"], "lo": e["lo"], "hi": e["hi"], "wide": bool(e.get("wide"))}
+
+
+def _slot(b: dict) -> dict:
+    """``stagedSlots``: a basal slot the engine stages a move for, with its nights."""
+    return {
+        "slot": b["slot"], "current": b["current"], "recommended": b["recommended"], "days": b["days"],
+        "estimate": _estimate(b["estimate"]),
+        "night_roster": [{"date": n["date"], "delivered_rate": n["delivered_rate"]}
+                         for n in b["evidence"]["night_roster"]],
+    }
+
+
+def _block(b: dict) -> dict:
+    """``icBlocks``: a carb-ratio block the engine stages a move for, with its runs."""
+    return {
+        "block_id": b["block_id"], "start_min": b["start_min"], "end_min": b["end_min"],
+        "current_values": b["current_values"], "recommended": b["recommended"],
+        "estimate": _estimate(b["estimate"]),
+        "counted_runs": [{"true_ic": run["true_ic"]} for run in b["evidence"]["counted_runs"]],
+    }
+
+
+def _bins(points: list) -> list:
+    return [{"minute": p["minute"], "median": p["median"], "p25": p["p25"], "p75": p["p75"]} for p in points]
+
+
+def _case(subject: str, case: dict) -> dict:
+    """``caseFile``: the trace chart, and a standalone habit's own count."""
+    traces = case["traces"]
+    out = {"traces": {"anchor": traces["anchor"], "window_min": traces["window_min"],
+                      "pattern": _bins(traces["pattern"]["points"]),
+                      "typical": _bins(traces["typical"]["points"])}}
+    if subject.startswith("habit:"):
+        summary = case["summary"]
+        out["summary"] = {k: summary[k] for k in ("claimed", "denominator", "noun")}
+    return out
+
+
+def _cases(routes, subjects: list) -> dict:
+    """Each subject's case file by its key; a subject with no inspectable member has none."""
+    if not subjects:
+        return {}
+    preparation = _call(routes[("GET", "/api/diagnose/finding-case-file-preparation")], Request())
+    files = {}
+    for subject in subjects:
+        kind, key = subject.split(":", 1)
+        finding = f"finding:{key}" if kind == "habit" else subject
+        answer = routes[("GET", "/api/diagnose/finding-case-file")](Request({
+            "projection_id": preparation["projection_id"], "finding_id": finding, "alignment": "event"}))
+        if getattr(answer, "status_code", 200) == 404:
+            continue
+        files[key] = _case(subject, getattr(answer, "content", answer))
+    return files
+
+
+def _trial(t: dict, comparison=None) -> dict:
+    ending = t.get("ending") or {}
+    assessed = (ending.get("assessment") or {}).get("outcomes")
+    return {
+        "id": t["id"], "parameter": t["parameter"], "before": t.get("before"), "after": t.get("after"),
+        "block": t.get("block"), "changed_at": t["changed_at"], "state": t["state"],
+        "maturing": {"days_elapsed": t["maturing"]["days_elapsed"], "days_required": t["maturing"]["days_required"]},
+        "target_metrics": t.get("target_metrics") or [],
+        "ending": assessed is not None and {"outcomes": [
+            {"key": o["key"], "state": (o.get("assessment") or {}).get("state")} for o in assessed]} or None,
+        "reassessment": comparison,
+    }
+
+
+def _comparison(c: dict) -> dict:
+    """``trimmed``: the active Trial's metrics before and after, and each arm's trace."""
+    def arm(name):
+        trace = c["views"][name]["trace"]
+        return {"episodes": trace["episodes"],
+                "bins": [{"t": b["t"], "median": b["median"], "p25": b["p25"], "p75": b["p75"]}
+                         for b in trace["bins"]]}
+    return {"outcomes": [{"key": o["key"], "unit": o["unit"], "before": o.get("before"), "after": o.get("after")}
+                         for o in c["outcomes"]],
+            "before": arm("before"), "after": arm("after")}
+
+
+def read(store_path: str) -> str:
+    """Everything Insights draws, as JSON. It first runs the follow-up reconcile the
+    server runs after each sync and carb write, so the pump history and carbs the
+    phone wrote since are counted."""
+    with Store.open(store_path) as store:
+        reconcile_ingested_follow_up(store)
+    routes = _routes(store_path)
+    guided = _call(routes[("GET", "/api/guidance")])
+    found = _call(routes[("GET", "/api/diagnose/findings")])
+    analysis = _call(routes[("GET", "/api/analyze")], window=30, ignore_changes=False, pool=True)
+    roster = _call(routes[("GET", "/api/verify/trials")], selected=None, kind="trial", assessment="original")
+
+    habits = [c["subject"] for c in guided["candidates"] if c["kind"] == "habit" and c["admitted"]]
+    ranked = [c["subject"] for c in guided["candidates"]
+              if c["kind"] == "pattern" and c["admitted"] and not c["preference"]["set_aside"]]
+    habit_rows = ({f"finding:{p['action'].split(':')[1]}" for p in found["outcome_patterns"]
+                   if p.get("collapse") == "collapse_to_member" and p.get("action")}
+                  | {f"finding:{s.split(':')[1]}" for s in habits})
+    rows = [r for r in found["rows"] if r["kind"] == "pattern" or r.get("claimed_by") or r["id"] in habit_rows
+            or (r["kind"] == "setting" and r.get("members"))]
+
+    admission = roster["admission"]
+    comparison = None
+    if admission.get("active_kind") == "trial":
+        selected = _call(routes[("GET", "/api/verify/trials")], selected=admission["active_id"],
+                         kind="trial", assessment="retained")["selected"]
+        reassessment = selected.get("reassessment") or {}
+        if reassessment.get("comparison"):
+            comparison = _comparison(reassessment["comparison"])
+
+    return json.dumps({
+        "analysis_generation": guided["analysis_generation"],
+        "input_revision": roster["input_revision"],
+        "guidance": {"candidates": [_candidate(c) for c in guided["candidates"] if not c.get("absent")]},
+        "findings": {"rows": [_row(r) for r in rows],
+                     "outcome_patterns": [{"key": p["key"], "title": p["title"], "collapse": p.get("collapse"),
+                                           "action": p.get("action"), "wide": bool(p.get("wide"))}
+                                          for p in found["outcome_patterns"]]},
+        "analyze": {"basal": [_slot(b) for b in analysis["basal"] if b.get("asserts_move")],
+                    "ic_blocks": [_block(b) for b in analysis["ic_blocks"] if b.get("asserts_move")]},
+        "cases": _cases(routes, ranked + habits),
+        "changes": {
+            "active_id": admission.get("active_id"), "active_kind": admission.get("active_kind"),
+            "can_finish_trial": bool(admission.get("can_finish_trial")),
+            "trials": [_trial(t, comparison if t["id"] == admission.get("active_id") else None)
+                       for t in roster["trials"]],
+        },
+    })
+
+
+# --- Writes -----------------------------------------------------------------------------
+
+
+def snooze(store_path: str, subject: str, state_token: str) -> None:
+    """``PUT /api/guidance/preferences/{subject}``: set the card aside. The engine
+    refuses it when the card drawn as ``state_token`` is no longer served."""
+    routes = _routes(store_path)
+    guided = _call(routes[("GET", "/api/guidance")])
+    _call(routes[("PUT", "/api/guidance/preferences/{subject:path}")], subject,
+          {"generation": guided["analysis_generation"], "state_token": state_token, "reason": None})
+
+
+def restore(store_path: str, subject: str) -> None:
+    """``DELETE /api/guidance/preferences/{subject}``: bring a snoozed card back."""
+    _call(_routes(store_path)[("DELETE", "/api/guidance/preferences/{subject:path}")], subject)
+
+
+def done(store_path: str, subject: str, state_token: str, request_id: str | None = None) -> None:
+    """``POST /api/plan/apply``: the card's suggestion was programmed into the pump."""
+    routes = _routes(store_path)
+    guided = _call(routes[("GET", "/api/guidance")])
+    _call(routes[("POST", "/api/plan/apply")], {
+        "subject": subject, "request_id": request_id or uuid.uuid4().hex, "input_revision": guided["input_revision"],
+        "analysis_generation": guided["analysis_generation"], "state_token": state_token})
+
+
+def end_trial(store_path: str, trial_id: str, request_id: str | None = None) -> None:
+    """``POST /api/verify/trials/{id}/finish``: end the watched Trial."""
+    routes = _routes(store_path)
+    roster = _call(routes[("GET", "/api/verify/trials")], selected=None, kind="trial", assessment="original")
+    _call(routes[("POST", "/api/verify/trials/{trial_id}/finish")], trial_id,
+          {"request_id": request_id or uuid.uuid4().hex, "input_revision": roster["input_revision"]})
+
+
+def answer_prompt(store_path: str, detector: str, anchor_t: str, answer: str, grams=None) -> str:
+    """``POST /api/prompts/answer``: his answer to a Day prompt. Any earlier answer
+    is cleared first, and a carbs answer logs its carbs at the prompt's time in the
+    same write; carbs remembered later are an estimate."""
+    payload = {"detector": detector, "anchor_t": anchor_t, "answer": answer}
+    if answer == "carbs":
+        payload["entry"] = {"grams": grams, "certainty": "estimate"}
+    return json.dumps(_call(_routes(store_path)[("POST", "/api/prompts/answer")], payload=payload))

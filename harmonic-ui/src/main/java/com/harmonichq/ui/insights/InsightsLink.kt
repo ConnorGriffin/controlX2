@@ -19,6 +19,12 @@ package com.harmonichq.ui.insights
 interface InsightsLink {
     val answers: InsightsAnswers?
 
+    /**
+     * The answers shown are older than the phone's history: newer ones are being worked out in
+     * the background, and replace them when they land.
+     */
+    val updating: Boolean get() = false
+
     /** Insights is on screen: read the answers again. The last ones stay until new ones land. */
     fun refresh()
 

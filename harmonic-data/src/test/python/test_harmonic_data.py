@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from ciq_autotune.events import CarbEntry
 from ciq_autotune.store import Store
 
-from harmonic_data import feed, move
+from harmonic_data import answers, feed, move, server
 
 TZ = "America/Phoenix"  # UTC-7 all year: no daylight saving to reason about
 EPOCH_2008 = 1199145600
@@ -233,6 +233,164 @@ class CompareWithWebsite(Folder):
         # The delivery before the gap then runs to the next one, so its length differs too.
         self.assertEqual(line.split()[-4:], ["6", "0", "1", "1"])
         self.assertIn("duration_mins differs in 1 rows, first at seq_num 102", missed.text())
+
+
+class Answers(Folder):
+    """Day's and Overview's answers, against the engine's own functions on the same store."""
+
+    def store(self):
+        path = self.path("harmonic.sqlite")
+        shutil.copyfile(os.environ["HARMONIC_SYNTHETIC_DB"], path)
+        return path
+
+    def test_nothing_is_saved_before_the_first_computation(self):
+        path = self.store()
+        self.assertEqual({"answer": {"14": None, "30": None, "90": None}, "current": False},
+                         json.loads(answers.overview(path, saved=True)))
+        self.assertEqual({"answer": None, "current": False}, json.loads(answers.basal(path, 30, saved=True)))
+        self.assertEqual({"answer": None, "current": False}, json.loads(answers.day(path, "2024-06-30", saved=True)))
+        self.assertIsNone(json.loads(answers.status(path, saved=True))["answer"]["prompts"])
+
+    def test_answers_are_the_engines_and_a_restart_opens_on_them(self):
+        from ciq_autotune.analyze import analyze
+        from ciq_autotune.day_navigator import build_day_navigator
+        from ciq_autotune.outcomes import summarize_outcomes
+        from ciq_autotune.timeline import timeline
+        path = self.store()
+        computed = {
+            "overview": answers.overview(path), "frame": answers.status(path),
+            "day": answers.day(path, "2024-06-30"), "navigator": answers.navigator(path, "2024-06"),
+            **{f"basal {w}": answers.basal(path, w) for w in (14, 30, 90)},
+        }
+        self.assertTrue(all(json.loads(a)["current"] for a in computed.values()))
+        got = {k: json.loads(a)["answer"] for k, a in computed.items()}
+        with Store.open(path) as store:
+            outcomes = {w: summarize_outcomes(store, window_days=w).to_dict() for w in (14, 30, 90)}
+            slots = analyze(store, window_days=90, carb_entries=store.carb_entries(),
+                            prompt_responses=store.prompt_responses()).to_dict()["basal"]
+            today = timeline(store, datetime(2024, 6, 30), datetime(2024, 7, 1))
+            june = build_day_navigator(store, "2024-06")
+        for w in (14, 30, 90):
+            self.assertEqual(outcomes[w], got["overview"][str(w)]["outcomes"])
+            self.assertEqual(48, len(got[f"basal {w}"]))
+        self.assertEqual([s["estimate"] for s in slots], [s["estimate"] for s in got["basal 90"]])
+        self.assertEqual(json.loads(json.dumps(today)), got["day"]["timeline"])
+        self.assertEqual(json.loads(json.dumps(june)), got["navigator"])
+        self.assertEqual(("2024-05-20", "2024-06-30"),
+                         (got["frame"]["earliest_data_day"], got["frame"]["latest_data_day"]))
+        self.assertEqual({"low": 70, "high": 180}, got["frame"]["target_range"])
+        # A restart reads them back without computing, as current.
+        self.assertEqual(json.loads(computed["overview"]), json.loads(answers.overview(path, saved=True)))
+        self.assertEqual(json.loads(computed["basal 90"]), json.loads(answers.basal(path, 90, saved=True)))
+        self.assertEqual(json.loads(computed["day"]), json.loads(answers.day(path, "2024-06-30", saved=True)))
+        self.assertEqual(json.loads(computed["navigator"]), json.loads(answers.navigator(path, "2024-06", saved=True)))
+
+    def test_after_a_write_the_last_answers_stay_marked_older_until_computed_again(self):
+        path = self.store()
+        before = json.loads(answers.day(path, "2024-06-30"))["answer"]
+        overview = json.loads(answers.overview(path))["answer"]
+        feed.log_carbs(path, TZ, "2024-06-30 15:00:00", 30.0)
+        # Saved answers are now from before the write: still served, as the server does, and not current.
+        self.assertEqual({"answer": before, "current": False}, json.loads(answers.day(path, "2024-06-30", saved=True)))
+        self.assertEqual({"answer": overview, "current": False}, json.loads(answers.overview(path, saved=True)))
+        after = json.loads(answers.day(path, "2024-06-30"))
+        self.assertTrue(after["current"])
+        self.assertEqual([(e["t"], e["grams"]) for e in after["answer"]["carb_entries"]],
+                         [("2024-06-30 15:00:00", 30.0)])
+        self.assertEqual(after, json.loads(answers.day(path, "2024-06-30", saved=True)))
+
+    def test_one_read_is_shared_only_while_the_store_is_unchanged(self):
+        from harmonic_data.shared_reads import one_read
+        path = self.store()
+        with one_read():
+            with Store.open(path) as store:
+                first = store.basal_events()
+                self.assertEqual(first, store.basal_events())
+                self.assertIsNot(first, store.basal_events())
+            feed.record_pump_history(path, TZ, json.dumps([basal(900, "2024-06-30 23:50:00", 700)]))
+            with Store.open(path) as store:
+                self.assertEqual(len(first) + 1, len(store.basal_events()))
+
+
+class Server(Folder):
+    """Insights and the writes that move follow-up state, through the server's own routes."""
+
+    def store(self):
+        path = self.path("harmonic.sqlite")
+        shutil.copyfile(os.environ["HARMONIC_SYNTHETIC_DB"], path)
+        return path
+
+    def candidate(self, insights, subject):
+        return next(c for c in insights["guidance"]["candidates"] if c["subject"] == subject)
+
+    def test_insights_reads_the_engines_queue_and_watched_change(self):
+        insights = json.loads(server.read(self.store()))
+        basal = self.candidate(insights, "setting:basal_rate")
+        self.assertEqual((True, True, False, 54), (basal["admitted"], basal["queued"], basal["set_aside"],
+                                                   basal["priority"]))
+        self.assertFalse(self.candidate(insights, "setting:carb_ratio")["queued"])
+        self.assertEqual([(6, 0.6, 0.48, 30)], [(s["slot"], s["current"], s["recommended"], s["days"])
+                                               for s in insights["analyze"]["basal"]][:1])
+        self.assertEqual(["highs_after_treating_lows"], list(insights["cases"]))
+        sentence = self.candidate_row(insights, "finding:over_treated_low")["count_sentences"][0]
+        self.assertEqual((1, 5, "lows"), (sentence["count"], sentence["denominator"], sentence["noun"]))
+        changes = insights["changes"]
+        self.assertEqual(("carb_ratio-all-20240616080000", "trial", True),
+                         (changes["active_id"], changes["active_kind"], changes["can_finish_trial"]))
+        trial = changes["trials"][0]
+        self.assertEqual((12.0, 10.0, 14, 14), (trial["before"], trial["after"], trial["maturing"]["days_elapsed"],
+                                                trial["maturing"]["days_required"]))
+        self.assertEqual(("tir", 100.0, 96.1), tuple(trial["reassessment"]["outcomes"][0][k]
+                                                     for k in ("key", "before", "after")))
+
+    def candidate_row(self, insights, row_id):
+        return next(r for r in insights["findings"]["rows"] if r["id"] == row_id)
+
+    def test_snooze_and_restore_are_the_engines_preference_writes(self):
+        path = self.store()
+        basal = self.candidate(json.loads(server.read(path)), "setting:basal_rate")
+        server.snooze(path, basal["subject"], basal["state_token"])
+        snoozed = self.candidate(json.loads(server.read(path)), "setting:basal_rate")
+        self.assertEqual((False, True), (snoozed["queued"], snoozed["set_aside"]))
+        self.assertIsNotNone(snoozed["decided_at"])
+        self.assertEqual([("setting:basal_rate",)], rows(path, "SELECT subject FROM guidance_preferences"))
+        server.restore(path, "setting:basal_rate")
+        restored = self.candidate(json.loads(server.read(path)), "setting:basal_rate")
+        self.assertEqual((True, False, None), (restored["queued"], restored["set_aside"], restored["decided_at"]))
+
+    def test_a_card_the_engine_no_longer_serves_is_refused(self):
+        path = self.store()
+        with self.assertRaises(server.Refused) as refused:
+            server.snooze(path, "setting:basal_rate", "a token from before")
+        self.assertEqual(412, refused.exception.status)
+        self.assertEqual("superseded_suggestion", refused.exception.detail["code"])
+        self.assertTrue(self.candidate(json.loads(server.read(path)), "setting:basal_rate")["queued"])
+
+    def test_done_waits_for_the_pump_and_ending_the_trial_saves_its_verdicts(self):
+        path = self.store()
+        basal = self.candidate(json.loads(server.read(path)), "setting:basal_rate")
+        server.done(path, basal["subject"], basal["state_token"])
+        after = json.loads(server.read(path))
+        self.assertEqual((False, {"state": "waiting"}),
+                         (self.candidate(after, "setting:basal_rate")["queued"],
+                          self.candidate(after, "setting:basal_rate")["acknowledgment"]))
+        server.end_trial(path, after["changes"]["active_id"])
+        ended = json.loads(server.read(path))["changes"]
+        self.assertEqual((None, False), (ended["active_id"], ended["can_finish_trial"]))
+        self.assertEqual(("tir", "unclear"), tuple(ended["trials"][0]["ending"]["outcomes"][0].values()))
+
+    def test_answering_a_prompt_records_it_as_the_website_does(self):
+        path = self.store()
+        server.answer_prompt(path, "low", "2024-06-30 03:00:00", "carbs", 15)
+        self.assertEqual([("2024-06-30 03:00:00", 15.0, "estimate", "low-prompt")],
+                         rows(path, "SELECT t, grams, certainty, source FROM carb_entries"))
+        self.assertEqual([("low", "2024-06-30 03:00:00", "carbs")],
+                         rows(path, "SELECT detector, anchor_t, answer FROM prompt_responses"))
+        # Answering again replaces the answer, and its carbs go with it.
+        server.answer_prompt(path, "low", "2024-06-30 03:00:00", "false-low")
+        self.assertEqual([], rows(path, "SELECT t FROM carb_entries"))
+        self.assertEqual([("low", "2024-06-30 03:00:00", "false-low")],
+                         rows(path, "SELECT detector, anchor_t, answer FROM prompt_responses"))
 
 
 if __name__ == "__main__":
