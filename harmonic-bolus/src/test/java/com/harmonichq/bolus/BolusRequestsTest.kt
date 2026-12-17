@@ -582,6 +582,51 @@ class BolusRequestsTest {
         assertTrue(r.pump.boluses.isEmpty())
     }
 
+    // --- The bolus in progress, as Now and the watch show it ---
+
+    @Test
+    fun aRunningBolusIsCurrentUntilThePumpFinishesIt() = rig { r ->
+        assertNull(r.phone.current())
+        r.phone.bolus("b1", r.sentAt(), tenths = 67, carbs = 45)
+
+        assertEquals(CurrentBolus("b1", tenths = 67, carbs = 45, outcome = SENT, running = true), r.phone.current())
+
+        r.pump.finish()
+        advanceTimeBy(10_001)
+        assertNull(r.phone.current())
+    }
+
+    @Test
+    fun aBolusNotSentIsNotCurrent() = rig { r ->
+        r.pump.connected = false
+        r.phone.bolus("b1", r.sentAt(), tenths = 45, carbs = 0)
+
+        assertNull(r.phone.current())
+    }
+
+    @Test
+    fun anUnansweredBolusIsCurrentUntilThePumpReadsIdle() = rig { r ->
+        r.pump.losesBolus = true
+        r.pump.quietTo += InitiateBolusRequest::class.java
+        r.phone.bolus("b1", r.sentAt(), tenths = 45, carbs = 0)
+        r.pump.losesBolus = false
+        r.pump.quietTo.clear()
+
+        assertEquals(CurrentBolus("b1", tenths = 45, carbs = 0, outcome = NO_ANSWER, running = false), r.phone.current())
+
+        advanceTimeBy(21_000)
+        assertNull(r.phone.current())
+    }
+
+    @Test
+    fun aCanceledBolusIsNotCurrent() = rig { r ->
+        r.phone.bolus("b1", r.sentAt(), tenths = 67, carbs = 0)
+
+        assertEquals(CANCELED, r.phone.cancel("x1", r.sentAt(), "b1").outcome)
+
+        assertNull(r.phone.current())
+    }
+
     // --- Storage ---
 
     @Test
