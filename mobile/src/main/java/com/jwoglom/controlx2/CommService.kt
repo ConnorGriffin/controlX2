@@ -234,6 +234,7 @@ class CommService : Service(), CommServiceCallbacks {
         }
 
         com.harmonichq.glucose.Glucose.start(this) // Harmonic: Dexcom Share, kept alive by this service
+        com.harmonichq.android.InsulinActionsOn.apply(applicationContext) // Harmonic: bolus on before the pump session starts
 
         // Start up the thread running the service. Note that we create a
         // separate thread because the service normally runs in the process's
