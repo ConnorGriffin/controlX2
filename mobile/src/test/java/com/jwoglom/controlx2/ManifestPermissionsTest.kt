@@ -53,6 +53,7 @@ class ManifestPermissionsTest {
             "android.permission.WAKE_LOCK",
             "android.permission.RECEIVE_BOOT_COMPLETED",
             "android.permission.INTERNET",
+            "android.permission.SCHEDULE_EXACT_ALARM", // harmonic-glucose: Dexcom Share asks on time
             // Merged in by libraries at every SDK
             "android.permission.BLUETOOTH_ADVERTISE", // blessed-android
             "com.jwoglom.controlx2.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION", // androidx.core
