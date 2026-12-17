@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import timber.log.Timber
 import java.io.File
-import java.util.PriorityQueue
+import com.harmonichq.ui.components.Tab
 
 /**
  * The engine's answers on the phone (`harmonic_data/answers.py`). A saved answer is read at once,
@@ -36,17 +36,18 @@ internal class Engine(context: Context) {
     /** One answer, and whether it is for the store as it is now. */
     class Answer(val json: String, val current: Boolean)
 
-    suspend fun overview(saved: Boolean) = read(Turns.OVERVIEW, saved) { answers.callAttr("overview", store, it) }
+    suspend fun overview(saved: Boolean) = read(Turns.OVERVIEW, saved) { answers.callAttr("overview", store, it) }!!
+    /** A window's basal analysis; null when its turn came after Overview closed ([Turns.Piece.onlyWhileOpen]). */
     suspend fun basal(days: Int, saved: Boolean) = read(Turns.basal(days), saved) { answers.callAttr("basal", store, days, it) }
-    suspend fun status(saved: Boolean) = read(Turns.DAY_FRAME, saved) { answers.callAttr("status", store, it) }
-    suspend fun day(iso: String, saved: Boolean) = read(Turns.DAY, saved) { answers.callAttr("day", store, iso, it) }
-    suspend fun navigator(month: String, saved: Boolean) = read(Turns.MONTH, saved) { answers.callAttr("navigator", store, month, it) }
+    suspend fun status(saved: Boolean) = read(Turns.DAY_FRAME, saved) { answers.callAttr("status", store, it) }!!
+    suspend fun day(iso: String, saved: Boolean) = read(Turns.DAY, saved) { answers.callAttr("day", store, iso, it) }!!
+    suspend fun navigator(month: String, saved: Boolean) = read(Turns.MONTH, saved) { answers.callAttr("navigator", store, month, it) }!!
 
-    private suspend fun read(turn: Int, saved: Boolean, call: (Kwarg) -> PyObject): Answer {
+    private suspend fun read(piece: Turns.Piece, saved: Boolean, call: (Kwarg) -> PyObject): Answer? {
         val json = if (saved) {
             withContext(Dispatchers.IO) { forgetOtherEngines(app); call(Kwarg("saved", true)).toString() }
         } else {
-            Turns.take(turn) { withContext(Dispatchers.IO) { forgetOtherEngines(app); call(Kwarg("saved", false)).toString() } }
+            Turns.take(piece) { withContext(Dispatchers.IO) { forgetOtherEngines(app); call(Kwarg("saved", false)).toString() } } ?: return null
         }
         val o = JSONObject(json)
         return Answer(o.get("answer").toString(), o.getBoolean("current"))
@@ -75,41 +76,83 @@ internal class Engine(context: Context) {
 }
 
 /**
- * The engine computes one answer at a time, and the waiting one with the lowest turn goes next.
- * The order is by cost and need, measured on Connor's S22 at 378 days: the Overview's light
- * pieces (about 20 s together before sharing their read), Day's frame, the day open on Day
- * (8 s) and its picker, each window's basal analysis (up to 16 s for 90 days), then Insights.
+ * The engine computes one piece at a time. When one ends, the next is a waiting piece of the tab
+ * on screen ([open]), if any, so the open tab goes first at the next piece boundary; among those
+ * (or, with none, among all) the lowest turn goes first. The turns are by cost and need, measured
+ * on Connor's S22 at 378 days: the Overview's light pieces (about 20 s together before sharing
+ * their read), Day's frame, the day open on Day (8 s) and its picker, the 14- and 30-day basal
+ * analyses, Insights, then the 90-day basal analysis (up to 16 s, far longer on a memory-tight
+ * phone). That last one runs only while Overview is open, so it never holds up another tab's
+ * piece: its turn is skipped when Overview has closed by then.
+ *
+ * Each piece logs when it starts, how long it waited and how long it took; never its values.
  */
 internal object Turns {
-    const val OVERVIEW = 0
-    const val DAY_FRAME = 1
-    const val DAY = 2
-    const val MONTH = 3
-    fun basal(days: Int) = when (days) { 14 -> 4; 30 -> 5; else -> 7 }
-    const val INSIGHTS = 6
+    /** One kind of piece: its name in the log, the tab it is for, and its turn. */
+    class Piece(val name: String, val tab: Tab, val turn: Int, val onlyWhileOpen: Boolean = false)
 
-    private class Waiting(val turn: Int, val order: Long, val go: CompletableDeferred<Unit>)
+    val OVERVIEW = Piece("Overview's light pieces", Tab.Overview, 0)
+    val DAY_FRAME = Piece("Day's frame", Tab.Day, 1)
+    val DAY = Piece("Day's open day", Tab.Day, 2)
+    val MONTH = Piece("Day's picker month", Tab.Day, 3)
+    private val BASAL_14 = Piece("Overview's 14-day basal", Tab.Overview, 4)
+    private val BASAL_30 = Piece("Overview's 30-day basal", Tab.Overview, 5)
+    val INSIGHTS = Piece("Insights", Tab.Insights, 6)
+    private val BASAL_90 = Piece("Overview's 90-day basal", Tab.Overview, 7, onlyWhileOpen = true)
+    fun basal(days: Int) = when (days) { 14 -> BASAL_14; 30 -> BASAL_30; else -> BASAL_90 }
 
-    private val waiting = PriorityQueue<Waiting>(compareBy<Waiting>({ it.turn }, { it.order }))
+    private class Waiting(val piece: Piece, val order: Long, val since: Long, val go: CompletableDeferred<Boolean>)
+
+    private val waiting = mutableListOf<Waiting>()
     private var busy = false
     private var asked = 0L
 
-    suspend fun <T> take(turn: Int, compute: suspend () -> T): T {
-        val go = CompletableDeferred<Unit>()
-        synchronized(this) {
-            if (busy) waiting.add(Waiting(turn, asked++, go)) else {
-                busy = true
-                go.complete(Unit)
-            }
+    /** The tab on screen: its pieces go first. Null while no tab of the engine's is open. */
+    @Volatile
+    var open: Tab? = null
+        set(tab) {
+            field = tab
+            Timber.i("Harmonic engine: %s is open", tab?.name ?: "no engine tab")
         }
-        go.await()
+
+    /**
+     * Runs [compute] as one [piece] in its turn. Null, with nothing computed, when the piece runs
+     * only while its tab is open and the tab has closed by its turn.
+     */
+    suspend fun <T> take(piece: Piece, compute: suspend () -> T): T? {
+        val since = System.currentTimeMillis()
+        val go = CompletableDeferred<Boolean>()
+        synchronized(this) {
+            waiting.add(Waiting(piece, asked++, since, go))
+            if (!busy) next()
+        }
+        if (!go.await()) return null
+        val start = System.currentTimeMillis()
+        Timber.i("Harmonic engine: %s started after waiting %d ms", piece.name, start - since)
+        var ok = false
         try {
-            return compute()
+            return compute().also { ok = true }
         } finally {
-            synchronized(this) {
-                val next = waiting.poll()
-                if (next == null) busy = false else next.go.complete(Unit)
+            Timber.i("Harmonic engine: %s %s after %d ms", piece.name, if (ok) "ended" else "failed", System.currentTimeMillis() - start)
+            synchronized(this) { next() }
+        }
+    }
+
+    /** Starts the next piece, skipping those whose tab has closed; none waiting leaves the engine idle. */
+    private fun next() {
+        busy = false
+        while (waiting.isNotEmpty()) {
+            val tab = open
+            val first = waiting.minWith(compareBy<Waiting>({ it.piece.tab != tab }, { it.piece.turn }, { it.order }))
+            waiting.remove(first)
+            if (first.piece.onlyWhileOpen && first.piece.tab != tab) {
+                Timber.i("Harmonic engine: %s skipped; %s is closed", first.piece.name, first.piece.tab.name)
+                first.go.complete(false)
+                continue
             }
+            busy = true
+            first.go.complete(true)
+            return
         }
     }
 }

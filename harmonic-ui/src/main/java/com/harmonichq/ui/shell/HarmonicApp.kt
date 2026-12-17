@@ -100,7 +100,8 @@ private const val TANDEM_SOURCE = "tandem-source"
  * Settings reads [settings] when it opens and each time the app comes back to it. Its Dexcom row
  * follows [dexcom] and opens the Dexcom page; with no [dexcom] the row is hidden. Its Tandem Source
  * row follows [tandemSource] the same way. All tell time by Now's clock. Its Glossary opens the glossary; Send a problem report calls
- * [onProblemReport].
+ * [onProblemReport]. [onTab] hears which tab is on screen (the Day chart counts as Day; a page of
+ * no tab, such as Settings, is null).
  */
 @Composable
 fun HarmonicApp(
@@ -115,6 +116,7 @@ fun HarmonicApp(
     tandemSource: TandemSourceLink? = null,
     settings: () -> SettingsStatus = { SettingsStatus() },
     onProblemReport: () -> Unit = {},
+    onTab: (Tab?) -> Unit = {},
     navController: NavHostController = rememberNavController(),
 ) {
     val activity = LocalContext.current as? ComponentActivity
@@ -135,6 +137,9 @@ fun HarmonicApp(
         val route = entry?.destination?.route
         // The watched change, Previous and Snoozed sit inside Insights, under its tab bar (u2-open, u3-more).
         val tab = Tab.entries.firstOrNull { it.name == route } ?: Tab.Insights.takeIf { route in listOf(WATCHED, PREVIOUS, SNOOZED) }
+        // The tab on screen, the Day chart counting as Day, for the engine to compute for first.
+        val shownTab = tab ?: Tab.Day.takeIf { route == DAY_CHART }
+        LaunchedEffect(shownTab) { onTab(shownTab) }
         val wide = LocalConfiguration.current.screenWidthDp >= 600
         val onSelect: (Tab) -> Unit = { navController.selectTab(it) }
         val pumpShown = if (pump.status.needsAttention) badges + (Tab.Pump to Badge.Alert) else badges - Tab.Pump
