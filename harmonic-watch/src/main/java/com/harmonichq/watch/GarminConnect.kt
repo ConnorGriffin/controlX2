@@ -9,8 +9,9 @@ import com.garmin.android.connectiq.IQDevice
 import timber.log.Timber
 
 /**
- * Garmin Connect on the phone, as the watch link reaches the watch app through
- * it. In the app it is Garmin's Connect IQ companion SDK ([SdkGarminConnect]);
+ * Garmin Connect on the phone, as the watch link reaches Harmonic on the watch
+ * through it: the watch app, and the activity data field, which reads the same
+ * state. In the app it is Garmin's Connect IQ companion SDK ([SdkGarminConnect]);
  * in the tests a fake.
  */
 interface GarminConnect {
@@ -20,10 +21,14 @@ interface GarminConnect {
     /** Disconnects; safe to call when not connected. */
     fun stop()
 
-    /** Listens to the watch app on every watch Garmin Connect knows now; [heard] gets each batch of messages. How many watches. */
+    /** Listens to the watch app and the data field on every watch Garmin Connect knows now; [heard] gets each batch of messages. How many watches. */
     fun listen(heard: (List<Any?>) -> Unit): Int
 
-    /** Sends [message] to the watch app on every connected watch; [failed] runs, at most once, if it reached none. */
+    /**
+     * Sends [message] to the watch app and the data field on every connected watch; [failed] runs, at most once,
+     * if it reached no watch app. The field is sent it as it is: it is running only during an activity, and asks
+     * again for the state every 5 minutes.
+     */
     fun send(message: Map<String, Any>, failed: () -> Unit)
 }
 
@@ -36,6 +41,8 @@ interface GarminConnect {
  */
 class SdkGarminConnect(private val context: Context, toSimulator: Boolean = false) : GarminConnect {
     private val app = IQApp(WatchLink.APP_ID)
+    // The simulator link carries the watch app only.
+    private val field = if (toSimulator) null else IQApp(WatchLink.FIELD_APP_ID)
     // The tethered SDK labels every message from the simulator with an empty app id
     // ("Simulator App"), and hands a message only to the listener for its app id.
     private val heardFrom = if (toSimulator) IQApp("") else app
@@ -66,8 +73,10 @@ class SdkGarminConnect(private val context: Context, toSimulator: Boolean = fals
     override fun listen(heard: (List<Any?>) -> Unit): Int {
         val devices = ciq.knownDevices.orEmpty()
         for (device in devices) {
-            ciq.registerForAppEvents(device, heardFrom) { _, _, messages, status ->
-                if (status == ConnectIQ.IQMessageStatus.SUCCESS) heard(messages.orEmpty())
+            for (from in listOfNotNull(heardFrom, field)) {
+                ciq.registerForAppEvents(device, from) { _, _, messages, status ->
+                    if (status == ConnectIQ.IQMessageStatus.SUCCESS) heard(messages.orEmpty())
+                }
             }
         }
         return devices.size
@@ -89,6 +98,7 @@ class SdkGarminConnect(private val context: Context, toSimulator: Boolean = fals
                     failed()
                 }
             }
+            field?.let { ciq.sendMessage(device, it, message) { _, _, _ -> } }
         }
     }
 }
