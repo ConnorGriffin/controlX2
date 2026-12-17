@@ -7,7 +7,7 @@ This document summarizes the structure, design, and common workflows inside the 
 ## High-level architecture
 - The project is an Android multi-module Gradle build. `mobile` is the app: ControlX2's engine (background service, pump connection, bolus handling, history log) under Harmonic's screens from the `harmonic-*` modules. `shared`, `pumpcomm`, `clientcomm` and `db` are ControlX2's libraries. ControlX2's own phone screens and its Wear OS app were removed; ControlX2 is a framework the app imports (see the ADR in `docs/HARMONIC.md`).
 - The app depends on the external PumpX2 libraries (`pumpx2-android`, `pumpx2-messages`, `pumpx2-shared`) for the Tandem pump protocol, alongside Android Jetpack (Compose, Room, DataStore) and Google Play Services for Wearable messaging.
-- `harmonic-oref` is OpenAPS oref0, unmodified, in QuickJS: an advisor that suggests microboluses and cannot dose. It is a plain Kotlin/JVM module, so its tests (oref0's own included) run with `./gradlew :harmonic-oref:test`. See `docs/oref0.md`.
+- `harmonic-oref` is OpenAPS oref0, unmodified, in QuickJS: an advisor that suggests microboluses and cannot dose; `HarmonicSuggestions` shows its suggestions on Now and in a notification, and only his Deliver sends one. It is a plain Kotlin/JVM module, so its tests (oref0's own included) run with `./gradlew :harmonic-oref:test`. See `docs/oref0.md`.
 - The mobile app runs a long-lived `CommService` that speaks Bluetooth to the pump. `MainActivity` fills the `DataStore` (`MutableLiveData` fields) from the service's messages, and Harmonic's links (`ControlX2PumpLink`, `ControlX2Now`, `ControlX2Quotes`) read it for Harmonic's screens.
 
 ## Build & dependency notes

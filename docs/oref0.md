@@ -1,9 +1,10 @@
 # oref0 as an advisor
 
 Issue #53. Harmonic runs OpenAPS oref0 on the phone to suggest microboluses (SMB) while
-Control-IQ keeps running the pump. This page covers pieces 1 and 2: oref0 in the app, and
-the inputs Harmonic gives it. The advisor cannot dose: nothing in `:harmonic-oref` can
-reach the pump or the bolus layer, and nothing calls the advisor yet.
+Control-IQ keeps running the pump. This page covers oref0 in the app, the inputs Harmonic
+gives it, and how the phone turns its answers into suggested boluses. oref0 cannot dose:
+nothing in `:harmonic-oref` can reach the pump or the bolus layer. Only his tap on Deliver
+sends a bolus, through the bolus layer like any other.
 
 ## What runs
 
@@ -58,7 +59,34 @@ the reader turns them into instants with the pump's zone.
   (the pump's smallest step), the `rapid-acting` curve. Everything else is oref0's default,
   including `maxSMBBasalMinutes` and `maxUAMSMBBasalMinutes` of 30, which cap one SMB at
   30 minutes of the current profile basal, and the 3-minute wait after any bolus.
-- Piece 5 (settings) will let Connor change these.
+- Settings → Suggested boluses gives Max on board (`max_iob`, 10.00 U until changed) and
+  Largest (`maxSMBBasalMinutes` and `maxUAMSMBBasalMinutes`, 30). The phone sets
+  `max_basal` to four times the profile's highest rate; it shapes only the temp basal,
+  which is never sent.
+
+## Suggested boluses on the phone
+
+The design is locked in `docs/design/harmonic-app.md` ("Suggested boluses").
+`Suggestions` (in `:harmonic-oref`) holds the rules; `HarmonicSuggestions` (in `:mobile`)
+runs them while CommService runs.
+
+- At each new Dexcom reading the phone asks the pump for Control-IQ's mode and its last
+  bolus, waits up to 5 seconds, then asks oref0. The pump's last bolus is added when the
+  store's history (synced every 5 minutes) does not have it yet.
+- Nothing is suggested while Suggestions is off, Control-IQ's Sleep is on, the pump has
+  given no Sleep answer in 15 minutes, the pump is not connected, a Harmonic bolus is
+  running or has no answer, the store has no profile, or oref0 returns an error (an old
+  reading is one).
+- A suggestion starts at 0.05 U; back-to-back readings with one are one run, updated in
+  place; it ends when oref0 suggests nothing. Dismiss hides the run until it ends. Deliver
+  sends only the amount on screen, and ends the run.
+- The notification alerts when a run starts, updates silently, and goes when the run ends,
+  is dismissed or is delivered. Its Deliver and Dismiss do what Now's do.
+- Every offer, delivery, dismissal and lapse is a line in
+  `files/harmonic-suggestions/runs.jsonl` on the phone, with oref0's answer at that moment.
+- Heading to is oref0's eventual BG. It is the end of oref0's carbs or unannounced-meal
+  forecast only when that forecast is the larger; on 7 days of Connor's history, 399 of
+  625 suggestions had no forecast ending there (130 had no carbs or meal forecast at all).
 
 ## What oref0 needs that Harmonic cannot supply
 
