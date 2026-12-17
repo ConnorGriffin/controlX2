@@ -7,7 +7,9 @@ real time, back to a day ago.
 
     python3 harmonic-dexcom-test/fake_share_server.py 8765
 
-Point the test app at it before first launch (emulator only):
+Install the fakeServer build of the test app (`./gradlew :harmonic-dexcom-test:assembleFakeServer`);
+the build Connor installs cannot be pointed anywhere but Dexcom. Then point it here
+before first launch (emulator only):
 
     adb -s <emulator> shell "run-as com.harmonichq.dexcomtest sh -c 'mkdir -p shared_prefs && echo \
       \"<map><string name=\\\"share_url\\\">http://10.0.2.2:8765/ShareWebServices/Services</string></map>\" \

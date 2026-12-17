@@ -53,6 +53,8 @@ The account id is kept, so later sign-ins need only request 2.
 - `SSO_AuthenticateMaxAttemptsExceeded` means the account is locked. Confirmed: pydexcom.
 - Repeated wrong logins lock a Dexcom account for 10 to 15 minutes. Confirmed that Nightscout says so: [Nightscout troubleshooting](https://nightscout.github.io/troubleshoot/dexcom_bridge/).
 - The app never retries a refused sign-in. It stops and says "Wrong username or password" or "Account locked" until Connor signs in again.
+- Any other answer to a sign-in request that is not a success also stops the feed: an unknown code, a 4xx, or a web page. The screen says "Dexcom refused the sign-in". Only failing to reach Dexcom, or no answer in time, is tried again.
+- The refusal is kept in memory as well as saved. If saving it fails, the sign-in is deleted, so no restart can try the password again.
 - How long a session lasts is not documented. Guess: about a day. The app renews it whenever Dexcom says it expired.
 
 ## How the app uses it
@@ -60,16 +62,20 @@ The account id is kept, so later sign-ins need only request 2.
 - Each reading keeps Dexcom's time and trend, LOW or HIGH with no number, and the time the phone received it.
 - Readings are keyed by Dexcom's time, so a reading sent twice is kept once.
 - A reading timed after the phone's clock is neither stored nor served. When the clock is set right, the next ask brings it in.
+- Share counts the minutes asked for back from its own clock. The app reads Dexcom's clock from each answer's Date header and widens the next ask by however much the phone runs slow (15 minutes before the first answer), so a slow phone clock loses no readings.
+- An entry that is not a usable reading (no time, or no number) is skipped and counted, and the rest of the answer is kept. The test screen shows the count.
 - After a gap, the app asks for everything since its newest reading, up to a day, so nothing Share kept is lost.
 - The app asks 20 seconds after the next reading is due, five minutes after the last. While no new reading comes, it asks after 30 seconds, then every minute, then every two minutes, then every five.
 - With no internet or with Dexcom erring, it backs off from 30 seconds to five minutes.
-- States for the screens: Signed out, Working, No internet, Dexcom not answering, Wrong username or password, Account locked, No readings. No readings means signed in but nothing in the last 15 minutes: Share off, or the sensor not sending.
-- The sign-in is encrypted with an AES key held in the Android Keystore. It is stored in the app's no-backup folder, so backups leave it out; a restored copy could not be decrypted anyway.
+- States for the screens: Signed out, Working, No internet, Dexcom not answering, Wrong username or password, Account locked, Dexcom refused the sign-in, No readings. No readings means signed in but nothing in the last 15 minutes: Share off, or the sensor not sending.
+- The sign-in is encrypted with an AES key held in the Android Keystore. It is stored in the app's no-backup folder; a restored copy could not be decrypted anyway.
+- Both apps' backup and device-transfer rules leave out the sign-in file and the glucose database. The rest of ControlX2's data is backed up as before.
 - The password is never logged. The sign-in's printed form shows only the server.
 - Signing out deletes the sign-in and the readings.
 
 ## Staying alive with the screen off
-- A wake-up alarm (`setExactAndAllowWhileIdle`) runs each ask. A short wake lock is held while it runs.
+- A wake-up alarm (`setExactAndAllowWhileIdle`) runs each ask. A wake lock is held while it runs, long enough for every request in the ask to time out (about three minutes).
+- Starting the feed again (the service restarting) keeps the ask already planned rather than moving it.
 - A foreground service keeps the process alive. Apps with a running foreground service have network access in Doze. Confirmed: [power details](https://developer.android.com/topic/performance/power/power-details).
 - In the main app, that service is ControlX2's own pump service, `CommService`. It gains one line that starts the feed, and no second service is added.
   - Limit: when ControlX2's service is off, or the phone is set as a client of the watch, nothing keeps the feed running.
