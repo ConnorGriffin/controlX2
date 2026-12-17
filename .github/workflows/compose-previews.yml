@@ -50,8 +50,33 @@ jobs:
           use_local_pumpx2=false
           PROPS
 
+      # CI=true runs Robolectric offline (harmonic-ui/build.gradle), so its framework jar
+      # must already be in ~/.robolectric. Every picture test pins sdk = [35]; the jar is
+      # Robolectric 4.16.1's for API 35, as in android.yml.
+      - name: Cache Robolectric jar
+        uses: actions/cache@v4
+        with:
+          path: ~/.robolectric
+          key: robolectric-snapshots-${{ runner.os }}-${{ hashFiles('.github/workflows/compose-previews.yml') }}
+
+      - name: Download Robolectric jar
+        run: |
+          v=15-robolectric-13954326-i7
+          jar=~/.robolectric/android-all-instrumented-$v.jar
+          mkdir -p ~/.robolectric
+          if [ ! -f "$jar" ] || [ "$(stat -c%s "$jar")" -lt 50000000 ]; then
+            curl -L --fail --retry 5 --retry-delay 10 --retry-all-errors -o "$jar" \
+              "https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/$v/android-all-instrumented-$v.jar"
+          fi
+          size=$(stat -c%s "$jar")
+          if [ "$size" -lt 50000000 ]; then
+            echo "Robolectric framework jar too small ($size bytes): not the real jar."
+            exit 1
+          fi
+
+      # A manual run takes the push path, so a change to it can be proved on its branch.
       - name: Record snapshots (push to main/dev)
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: ./gradlew --stacktrace :harmonic-ui:recordRoborazziDebug
 
       - name: Verify snapshots (pull request)
