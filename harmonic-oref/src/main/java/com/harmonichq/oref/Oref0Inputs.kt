@@ -1,0 +1,72 @@
+package com.harmonichq.oref
+
+import java.time.Instant
+
+/**
+ * What oref0 is asked at one moment. [Oref0History.inputsAt] builds it from Harmonic's
+ * store; docs/oref0.md says where each part comes from.
+ *
+ * Times of day (the profile's segments) are read on this process's clock zone, as
+ * oref0 itself reads them. On the phone that is the pump's zone (`HarmonicData.pumpZone`).
+ */
+data class Oref0Inputs(
+    val now: Instant,
+    /** CGM readings with a value. A reading with no value is a gap, and is left out. */
+    val glucose: List<Glucose>,
+    /** Every bolus delivered: Connor's own and Control-IQ's automatic ones. */
+    val boluses: List<Bolus>,
+    /** What the pump delivered as basal, row by row, at the rate it actually ran. */
+    val basal: List<BasalDelivery>,
+    val carbs: List<Carbs>,
+    val profile: PumpProfile,
+    val settings: Oref0Settings,
+)
+
+data class Glucose(val time: Instant, val mgdl: Double)
+
+data class Bolus(val time: Instant, val units: Double)
+
+/** [unitsPerHour] ran from [start] for [minutes]. */
+data class BasalDelivery(val start: Instant, val minutes: Double, val unitsPerHour: Double)
+
+data class Carbs(val time: Instant, val grams: Double)
+
+/** The pump's active profile: its segments by start time, and its insulin duration. */
+data class PumpProfile(val segments: List<ProfileSegment>, val insulinHours: Double)
+
+/** One segment of the pump's profile, from [startMinute] after midnight until the next one. */
+data class ProfileSegment(
+    val startMinute: Int,
+    val basalRate: Double,
+    /** mg/dL per unit. */
+    val isf: Double,
+    /** grams per unit. */
+    val carbRatio: Double,
+    val targetBg: Double,
+)
+
+/**
+ * How oref0 is set up. [maxIob] and [maxBasal] have no safe default, so they are asked
+ * for. [preferences] are oref0's own preference names over oref0's defaults; [ADVISOR]
+ * holds what the advisor sets.
+ */
+data class Oref0Settings(
+    /** oref0's `max_iob`: it suggests nothing that would take IOB above this. */
+    val maxIob: Double,
+    /** oref0's `max_basal`, for its informational temp basal only. */
+    val maxBasal: Double,
+    val preferences: Map<String, Any> = ADVISOR,
+) {
+    companion object {
+        /**
+         * Microboluses whenever oref0's own checks allow them, with unannounced-meal
+         * detection, in the pump's 0.05 U steps. The rest is oref0's defaults.
+         */
+        val ADVISOR: Map<String, Any> = mapOf(
+            "enableSMB_always" to true,
+            "enableUAM" to true,
+            "bolus_increment" to 0.05,
+            "curve" to "rapid-acting",
+        )
+    }
+}

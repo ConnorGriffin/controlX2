@@ -40,3 +40,5 @@ include ':harmonic-bolus'
 include ':harmonic-watch'
 // Harmonic: the engine's store on the phone (issue #11).
 include ':harmonic-data'
+// Harmonic: oref0 as an advisor that cannot dose (docs/oref0.md).
+include ':harmonic-oref'

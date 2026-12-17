@@ -140,6 +140,7 @@ dependencies {
     implementation project(path: ':harmonic-bolus') // Harmonic: bolus requests (#7)
     implementation project(path: ':harmonic-watch') // Harmonic: the watch's messages (#8)
     implementation project(path: ':harmonic-data') // Harmonic: the engine's store (#11)
+    implementation project(path: ':harmonic-oref') // Harmonic: oref0 as an advisor that cannot dose
 
     // pumpx2-android dependencies
     implementation 'com.github.weliem:blessed-android:2.4.0'
@@ -234,4 +235,7 @@ android.sourceSets.androidTest.assets.srcDir(project(':harmonic-data').layout.bu
 tasks.configureEach { task ->
     if (task.name.contains('AndroidTestAssets')) task.dependsOn ':harmonic-data:testStore'
 }
+
+// Oref0DeviceTest reads harmonic-oref's made-up scenarios and Node's answers to them.
+android.sourceSets.androidTest.resources.srcDir(project(':harmonic-oref').file('src/test/resources'))
 
