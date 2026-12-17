@@ -27,6 +27,8 @@ interface CommServiceCallbacks {
     fun showToast(text: String, duration: Int)
     fun getWearPrefs(): SharedPreferences?
     fun sendPumpCommMessages(pumpMsgBytes: ByteArray)
+    /** Harmonic (#7): this pump message answers a Harmonic bolus request, so ControlX2 leaves it alone. */
+    fun isHarmonicReply(message: com.jwoglom.pumpx2.pump.messages.Message): Boolean = false
 
     // --- Preference accessors (replaces Prefs(context).xxx()) ---
     fun prefAutoFetchHistoryLogs(): Boolean

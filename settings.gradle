@@ -31,3 +31,5 @@ include ':harmonic-ui'
 if (providers.gradleProperty('harmonic.engineBench').getOrElse('false') == 'true') {
     include ':harmonic-engine-bench'
 }
+// Harmonic: the bolus request layer every bolus path goes through (issue #7).
+include ':harmonic-bolus'
