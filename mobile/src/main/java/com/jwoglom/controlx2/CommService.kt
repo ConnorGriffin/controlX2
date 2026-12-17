@@ -650,9 +650,7 @@ class CommService : Service(), CommServiceCallbacks {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         Timber.w("CommService onTaskRemoved")
-        triggerAppReload(applicationContext)
-        Toast.makeText(this, "ControlX2 service removed", Toast.LENGTH_SHORT).show()
-        stopSelf()
+        // Harmonic: keep running when the app is swiped away, as Tandem's app does.
     }
 
     private data class DisplayablePumpData(

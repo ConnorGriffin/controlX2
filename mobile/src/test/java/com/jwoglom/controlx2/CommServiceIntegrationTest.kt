@@ -267,6 +267,27 @@ class CommServiceIntegrationTest {
         assertTrue(messageBus.hasMessage(MessagePaths.TO_SERVER_COMM_STARTED))
     }
 
+    // Harmonic: swiping the app away from recents must not end the service,
+    // or Dexcom readings, the pump link and the watch stop until it is reopened.
+    @Test
+    fun service_onTaskRemoved_keepsRunningInForeground() {
+        mockkStatic("com.jwoglom.controlx2.shared.util.AppReloadKt")
+        every { com.jwoglom.controlx2.shared.util.triggerAppReload(any(), any()) } returns Unit
+        startServiceNormal()
+        serviceController.startCommand(0, 0)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        service.onTaskRemoved(null)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        io.mockk.verify(exactly = 0) { com.jwoglom.controlx2.shared.util.triggerAppReload(any(), any()) }
+        assertFalse("Service stopped itself", shadowOf(service).isStoppedBySelf)
+        assertFalse("Service left the foreground", shadowOf(service).isForegroundStopped)
+        assertNotNull(shadowOf(service).lastForegroundNotification)
+        sendMessage(MessagePaths.TO_SERVER_REQUEST_SERVICE_STATUS)
+        assertTrue(messageBus.hasMessage(MessagePaths.TO_SERVER_COMM_STARTED))
+    }
+
     // =========================================================================
     // Message Routing
     // =========================================================================
