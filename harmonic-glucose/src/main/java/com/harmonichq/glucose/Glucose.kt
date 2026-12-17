@@ -116,7 +116,12 @@ object Glucose {
                 if (keepPlan && planned != null && planned > SystemClock.elapsedRealtime()) {
                     setAlarm(app, planned)
                 } else {
-                    reschedule(app, feed(app).poll())
+                    val feed = feed(app)
+                    val next = feed.poll()
+                    // Never the reading itself: only the state and how old the newest one is.
+                    val age = feed.newestAgeMs()?.let { "${it / 60_000} min old" } ?: "none"
+                    Timber.i("Glucose ask: %s, newest reading %s", feed.state.value, age)
+                    reschedule(app, next)
                 }
             } catch (e: Exception) {
                 // Anything a poll did not expect, such as a failed write: try again later.
@@ -142,7 +147,8 @@ object Glucose {
             return
         }
         setAlarm(app, SystemClock.elapsedRealtime() + delayMs)
-        Timber.d("Next glucose ask in %d s, state %s", delayMs / 1000, feed(app).state.value)
+        val late = if (exactAlarmsAllowed(app)) "" else "; exact alarms not allowed, so Android may run it late"
+        Timber.i("Next glucose ask in %d s, state %s%s", delayMs / 1000, feed(app).state.value, late)
     }
 
     private fun setAlarm(app: Context, at: Long) {
@@ -167,5 +173,8 @@ object Glucose {
 
 /** The wake-up alarm: asks Share now. */
 class PollReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = Glucose.pollNow(context.applicationContext)
+    override fun onReceive(context: Context, intent: Intent) {
+        Timber.i("Glucose: wake-up alarm fired")
+        Glucose.pollNow(context.applicationContext)
+    }
 }

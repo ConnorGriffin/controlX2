@@ -22,6 +22,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import timber.log.Timber
 
 /** The watch link's running: what it survives, and how it finds Garmin Connect again. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -63,9 +64,11 @@ class ConnectIqWatchTest {
 
     private val garmin = FakeGarmin()
     private val pump = FakePump()
+    /** What the feed holds; the link reads them into each state. */
+    private val readings = mutableListOf<GlucoseReading>()
     private val feed = object : GlucoseFeed {
-        override fun latest(): GlucoseReading? = null
-        override fun since(sinceMs: Long) = emptyList<GlucoseReading>()
+        override fun latest(): GlucoseReading? = readings.lastOrNull()
+        override fun since(sinceMs: Long) = readings.filter { it.timeMs >= sinceMs }
         override val changes = MutableStateFlow<GlucoseReading?>(null)
         override val state = MutableStateFlow(FeedState.WORKING)
     }
@@ -293,5 +296,55 @@ class ConnectIqWatchTest {
             runCurrent()
             assertTrue(garmin.sent.any { it["type"] == "state" })
         }
+    }
+
+    /** The messages the link logs while [block] runs. */
+    private inline fun logged(block: () -> Unit): List<String> {
+        val lines = mutableListOf<String>()
+        val tree = object : Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) { lines += message }
+        }
+        Timber.plant(tree)
+        try { block() } finally { Timber.uproot(tree) }
+        return lines
+    }
+
+    @Test fun `each state sent is logged with how many readings it carries and the newest one's age, never a glucose value`() = runTest {
+        val lines = logged {
+            running {
+                garmin.ready()
+                runCurrent()
+                val reading = GlucoseReading(System.currentTimeMillis() - 3 * 60_000L, 187, Trend.FLAT)
+                readings += reading
+                feed.changes.value = reading
+                runCurrent()
+            }
+        }
+        assertTrue(lines.toString(), lines.any { it.startsWith("ConnectIqWatch: sending state") && "1 reading, newest 3 min old" in it })
+        assertTrue(lines.toString(), lines.none { "187" in it })
+    }
+
+    @Test fun `a state dropped because Garmin Connect is not ready is logged`() = runTest {
+        val lines = logged {
+            running {
+                feed.changes.value = GlucoseReading(System.currentTimeMillis(), 120, Trend.FLAT)
+                runCurrent()
+            }
+        }
+        assertTrue(garmin.sent.isEmpty())
+        assertTrue(lines.toString(), lines.any { it.startsWith("ConnectIqWatch: state") && "not sent: Garmin Connect not ready" in it })
+    }
+
+    @Test fun `each message from the watch and each listen are logged`() = runTest {
+        val lines = logged {
+            running {
+                garmin.ready()
+                runCurrent()
+                garmin.heard(listOf(request("refresh", "r1")))
+                runCurrent()
+            }
+        }
+        assertTrue(lines.toString(), lines.any { it == "ConnectIqWatch: listening to 1 watch" })
+        assertTrue(lines.toString(), lines.any { it == "ConnectIqWatch: heard refresh r1" })
     }
 }

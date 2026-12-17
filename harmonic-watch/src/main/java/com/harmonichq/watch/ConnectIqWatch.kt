@@ -126,10 +126,15 @@ class ConnectIqWatch(
     )
 
     private fun listen() {
+        val before = watches
         watches = garmin.listen { messages ->
             heardMs = clockMs()
-            for (m in messages) scope.launch { safely("message") { link.handle(m) } }
+            for (m in messages) {
+                Timber.i("ConnectIqWatch: heard ${label(m)}")
+                scope.launch { safely("message") { link.handle(m) } }
+            }
         }
+        if (watches != before || watches > 0) Timber.i("ConnectIqWatch: listening to $watches ${if (watches == 1) "watch" else "watches"}")
     }
 
     private fun awake() = clockMs() - heardMs < AWAKE_MS
@@ -141,9 +146,13 @@ class ConnectIqWatch(
 
     /** One message; a refusal is logged, so what is sent after it still goes. */
     private fun send(message: Map<String, Any>) {
-        if (!ready) return
+        if (!ready) {
+            Timber.w("ConnectIqWatch: ${label(message)} not sent: Garmin Connect not ready")
+            return
+        }
+        Timber.i("ConnectIqWatch: sending ${describe(message)}")
         val again = !resending
-        safely("sending ${message["type"]} ${message["id"] ?: ""}") {
+        safely("sending ${label(message)}") {
             garmin.send(message) { if (again) sendAgain() }
         }
     }
@@ -158,6 +167,23 @@ class ConnectIqWatch(
                 try { sendState() } finally { resending = false }
             }
         }
+    }
+
+    /** A message's type and id, as the log names it. */
+    private fun label(message: Any?): String {
+        val m = message as? Map<*, *> ?: return "a message that is not a map"
+        return listOfNotNull(m["type"], m["id"]).joinToString(" ")
+    }
+
+    /**
+     * A message as the log names it; a state with how many readings it carries
+     * and how old the newest is. Never a glucose value.
+     */
+    private fun describe(message: Map<String, Any>): String {
+        val readings = message["readings"] as? List<*> ?: return label(message)
+        val newest = (readings.lastOrNull() as? List<*>)?.firstOrNull() as? Int
+        val age = newest?.let { ", newest ${(clockMs() / 1000 - it) / 60} min old" } ?: ""
+        return "${label(message)} (${readings.size} ${if (readings.size == 1) "reading" else "readings"}$age)"
     }
 
     /** Runs [block], logging anything it throws but a cancellation, so the link keeps going. */
