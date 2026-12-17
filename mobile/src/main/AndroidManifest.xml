@@ -84,6 +84,10 @@
             android:icon="@drawable/pump">
         </service>
 
+        <!-- Harmonic (#53): a suggested bolus's Deliver and Dismiss, from its notification. -->
+        <receiver
+            android:name="com.harmonichq.android.HarmonicSuggestions$Actions"
+            android:exported="false" />
         <receiver
             android:name=".BolusNotificationBroadcastReceiver"
             android:exported="false">
