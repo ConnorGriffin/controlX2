@@ -22,8 +22,8 @@ data class Moment(
 
 /**
  * The live suggestion. [id] names this reading's amount, so Deliver sends only what is on screen;
- * [runId] names the run of back-to-back readings it belongs to. [forecast] is the next hour of
- * oref0's forecast as epoch milliseconds and mg/dL. [answer] is oref0's whole answer, kept with it.
+ * [runId] names the run of back-to-back readings it belongs to. [answer] is oref0's whole answer,
+ * kept with it.
  */
 data class Live(
     val runId: String,
@@ -31,7 +31,6 @@ data class Live(
     val hundredths: Int,
     val headingTo: Int?,
     val stillNeeded: Int?,
-    val forecast: List<Pair<Long, Int>>,
     val dismissed: Boolean,
     val answer: Oref0Suggestion,
 )
@@ -79,7 +78,6 @@ class Suggestions(
             hundredths = hundredths,
             headingTo = answer!!.eventualBg?.roundToInt(),
             stillNeeded = answer.insulinReq?.let { (it * 100).roundToInt() },
-            forecast = forecast(answer, moment.now),
             dismissed = was?.dismissed ?: false,
             answer = answer,
         )
@@ -107,20 +105,5 @@ class Suggestions(
     companion object {
         /** The pump's smallest bolus step: a suggestion is 0.05 U or more. */
         const val MIN_HUNDREDTHS = 5
-        /** The chart draws an hour of forecast: 12 five-minute steps after the reading. */
-        private const val STEPS = 12
-
-        /**
-         * The forecast Heading to comes from, for its next hour: oref0's eventual BG is the end of
-         * its carbs or unannounced-meal forecast when one is the larger; otherwise its meal, carbs
-         * or insulin forecast, in that order.
-         */
-        fun forecast(answer: Oref0Suggestion, now: Instant): List<Pair<Long, Int>> {
-            val p = answer.predictions
-            val ending = answer.eventualBg?.roundToInt()
-            val curve = listOfNotNull(p.cob, p.uam).firstOrNull { it.lastOrNull()?.roundToInt() == ending }
-                ?: p.uam ?: p.cob ?: p.iob ?: return emptyList()
-            return curve.take(STEPS + 1).mapIndexed { i, g -> now.toEpochMilli() + i * 5 * 60_000L to g.roundToInt() }
-        }
     }
 }

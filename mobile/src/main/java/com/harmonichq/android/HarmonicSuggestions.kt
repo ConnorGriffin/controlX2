@@ -223,7 +223,7 @@ object HarmonicSuggestions {
 
     /** Shows [live] on Now and in the notification, or takes both away; a dismissed one shows nowhere. */
     private fun show(app: Context, live: Live?, alert: Boolean = false) {
-        val s = live?.takeIf { !it.dismissed }?.let { Suggestion(it.id, it.hundredths, it.headingTo, it.stillNeeded, it.forecast) }
+        val s = live?.takeIf { !it.dismissed }?.let { Suggestion(it.id, it.hundredths, it.headingTo, it.stillNeeded) }
         shown = s
         val nm = NotificationManagerCompat.from(app)
         if (s == null) return nm.cancel(NOTIFICATION_ID)

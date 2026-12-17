@@ -80,16 +80,6 @@ class SuggestionsTest {
         assertNull("delivering ends the run", s.live)
     }
 
-    /** Heading to is oref0's eventual BG; the forecast drawn is the one that ends there, an hour of it. */
-    @Test fun theForecastIsTheOneEndingAtHeadingTo() {
-        val uam = (0..30).map { 150.0 + it }
-        val cob = (0..30).map { 150.0 - it }
-        val a = answer(0.3, null).copy(eventualBg = 120.0, predictions = Predictions(iob = listOf(150.0), zeroTemp = null, cob = cob, uam = uam))
-        val f = Suggestions.forecast(a, now)
-        assertEquals(13, f.size)
-        assertEquals(now.toEpochMilli() + 60 * 60_000L, f.last().first)
-        assertEquals(138, f.last().second)
-    }
 
     private fun answer(units: Double, error: String?) = Oref0Suggestion(
         smbUnits = units, reason = "", eventualBg = 172.0, predictions = Predictions(null, null, null, null),

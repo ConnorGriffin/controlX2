@@ -84,9 +84,8 @@ runs them while CommService runs.
   is dismissed or is delivered. Its Deliver and Dismiss do what Now's do.
 - Every offer, delivery, dismissal and lapse is a line in
   `files/harmonic-suggestions/runs.jsonl` on the phone, with oref0's answer at that moment.
-- Heading to is oref0's eventual BG. It is the end of oref0's carbs or unannounced-meal
-  forecast only when that forecast is the larger; on 7 days of Connor's history, 399 of
-  625 suggestions had no forecast ending there (130 had no carbs or meal forecast at all).
+- Heading to is oref0's eventual BG; Still needed is its insulinReq. Now's chart draws no
+  forecast (see the lock's amendment of 2026-12-17).
 
 ## What oref0 needs that Harmonic cannot supply
 

@@ -76,13 +76,11 @@ data class NowState(
 /**
  * oref0's suggested bolus (docs/oref0.md), good until the next reading. [hundredths] is the amount
  * on show; [headingTo] is oref0's eventual BG in mg/dL and [stillNeeded] its insulin still needed,
- * in hundredths. [forecast] is the next hour of the forecast the chart draws, as epoch
- * milliseconds and mg/dL, oldest first.
+ * in hundredths.
  */
 data class Suggestion(
     val id: String,
     val hundredths: Int,
     val headingTo: Int?,
     val stillNeeded: Int?,
-    val forecast: List<Pair<Long, Int>> = emptyList(),
 )
