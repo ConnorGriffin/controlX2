@@ -1,9 +1,11 @@
 package com.harmonichq.glucose.share
 
 import android.security.keystore.KeyGenParameterSpec
+import com.harmonichq.glucose.FeedState
 import android.security.keystore.KeyProperties
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -26,7 +28,11 @@ internal data class Login(
     override fun toString() = "Login(server=$server, refused=$refused)"
 }
 
-internal enum class Refusal { WRONG_PASSWORD, ACCOUNT_LOCKED }
+internal enum class Refusal(val state: FeedState) {
+    WRONG_PASSWORD(FeedState.WRONG_PASSWORD),
+    ACCOUNT_LOCKED(FeedState.ACCOUNT_LOCKED),
+    SIGN_IN_REFUSED(FeedState.SIGN_IN_REFUSED),
+}
 
 /**
  * Keeps the sign-in encrypted with a key that never leaves the phone, in the
@@ -54,6 +60,7 @@ internal class LoginStore(private val file: File, private val key: () -> SecretK
         }
     }
 
+    /** Replaces the stored sign-in. Throws [IOException] when it could not be written. */
     @Synchronized
     fun save(login: Login) {
         val json = JSONObject()
@@ -65,7 +72,10 @@ internal class LoginStore(private val file: File, private val key: () -> SecretK
             .put("refused", login.refused?.name ?: "")
         val tmp = File(file.parentFile, file.name + ".tmp")
         tmp.writeBytes(encrypt(json.toString().toByteArray(Charsets.UTF_8)))
-        tmp.renameTo(file)
+        if (!tmp.renameTo(file)) {
+            tmp.delete()
+            throw IOException("could not replace the stored sign-in")
+        }
     }
 
     @Synchronized

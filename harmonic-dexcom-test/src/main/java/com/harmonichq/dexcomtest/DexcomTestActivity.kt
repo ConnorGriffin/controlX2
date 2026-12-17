@@ -67,7 +67,8 @@ class DexcomTestActivity : ComponentActivity() {
     }
 }
 
-private val SIGN_IN_STATES = setOf(FeedState.SIGNED_OUT, FeedState.WRONG_PASSWORD, FeedState.ACCOUNT_LOCKED)
+private val SIGN_IN_STATES =
+    setOf(FeedState.SIGNED_OUT, FeedState.WRONG_PASSWORD, FeedState.ACCOUNT_LOCKED, FeedState.SIGN_IN_REFUSED)
 
 @Composable
 private fun TestScreen() {
@@ -149,6 +150,7 @@ private fun Readings(feed: com.harmonichq.glucose.share.ShareFeed, latest: Gluco
     Line("Longest gap", minutes(stats.longestGapMs))
     Line("Usual delay after reading time", stats.medianDelayMs?.let { "${it / 1000} s" } ?: "—")
     Line("Fetched late, after a gap", stats.filledLate.toString())
+    Line("Bad readings skipped", feed.skippedReadings.toString())
 
     HorizontalDivider()
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -199,6 +201,7 @@ private fun stateText(state: FeedState) = when (state) {
     FeedState.DEXCOM_NOT_ANSWERING -> "Dexcom not answering"
     FeedState.WRONG_PASSWORD -> "Wrong username or password"
     FeedState.ACCOUNT_LOCKED -> "Account locked: too many tries"
+    FeedState.SIGN_IN_REFUSED -> "Dexcom refused the sign-in"
     FeedState.NO_READINGS -> "No readings: is Share on?"
 }
 

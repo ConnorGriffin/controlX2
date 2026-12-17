@@ -41,7 +41,7 @@ class ShareFeedTest {
     @Before fun setUp() {
         context.deleteDatabase("test-readings.db")
         loginFile.delete()
-        server = FakeShareServer().start()
+        server = FakeShareServer(clock = { now }).start()
         feed = newFeed()
     }
 
@@ -174,7 +174,7 @@ class ShareFeedTest {
         assertEquals(120_000L, feed.poll())
         assertEquals(300_000L, feed.poll())
         assertEquals(300_000L, feed.poll())
-        server = FakeShareServer(port).also { it.entries += day(t0 + 5 * min, hours = 1) }.start()
+        server = FakeShareServer(port, clock = { now }).also { it.entries += day(t0 + 5 * min, hours = 1) }.start()
         server.sessions.clear()
         feed.poll()
         assertEquals(FeedState.WORKING, feed.state.value)
@@ -245,6 +245,102 @@ class ShareFeedTest {
         assertNull(feed.latest())
         assertEquals(FeedState.SIGNED_OUT, feed.state.value)
         assertNull(feed.poll())
+    }
+
+    @Test fun `an unknown answer to a sign-in stops and is never asked again`() {
+        server.entries += day(t0, hours = 1)
+        server.signInAnswer = 500 to """{"Code":"SomethingNew","Message":"made-up","TypeName":"FaultException"}"""
+        assertEquals(FeedState.SIGN_IN_REFUSED, signIn())
+        assertNull(feed.poll())
+        assertNull(newFeed().poll())
+        assertEquals(1, server.authenticateCalls + server.loginByIdCalls)
+    }
+
+    @Test fun `a 4xx or a web page in answer to a sign-in stops too`() {
+        for (answer in listOf(403 to "", 200 to "<html>Maintenance</html>")) {
+            server.stop()
+            setUp()
+            server.signInAnswer = answer
+            assertEquals(FeedState.SIGN_IN_REFUSED, signIn())
+            assertNull(feed.poll())
+            assertEquals(1, server.authenticateCalls + server.loginByIdCalls)
+        }
+    }
+
+    @Test fun `a sign-in with no internet is tried again`() {
+        server.stop()
+        assertEquals(FeedState.NO_INTERNET, signIn())
+        assertNotNull(feed.poll())
+        assertEquals(FeedState.NO_INTERNET, feed.state.value)
+    }
+
+    @Test fun `a refusal that cannot be saved still stops, and the sign-in is deleted`() {
+        server.entries += day(t0, hours = 1)
+        signIn()
+        File(loginFile.path + ".tmp").mkdirs() // saving now fails
+        server.expireSessions()
+        server.locked = true
+        now += 5 * min
+        assertNull(feed.poll())
+        val calls = server.authenticateCalls + server.loginByIdCalls
+        assertNull(feed.poll())
+        assertFalse(loginFile.exists())
+        assertEquals(FeedState.SIGNED_OUT, newFeed().state.value)
+        assertNull(newFeed().poll())
+        assertEquals(calls, server.authenticateCalls + server.loginByIdCalls)
+        File(loginFile.path + ".tmp").delete()
+    }
+
+    @Test fun `switching accounts drops the old account's reading`() {
+        server.entries += day(t0, hours = 1)
+        signIn()
+        assertNotNull(feed.changes.value)
+        feed.signIn(ShareServer.US, "someone-else", "made-up-other-password")
+        assertNull(feed.changes.value)
+    }
+
+    /** Polls as the app does, for [hours], while Share gets a reading every five minutes by its own clock. */
+    private fun runFor(hours: Int, serverAhead: Long) {
+        server.clock = { now + serverAhead }
+        val end = now + hours * 60 * min
+        var next = server.entries.maxOf { it.timeMs } + 5 * min
+        while (true) {
+            while (next <= now + serverAhead) { server.entries += FakeShareServer.Entry(next, 120); next += 5 * min }
+            val wait = feed.poll()!!
+            if (now >= end) return
+            now += wait
+        }
+    }
+
+    @Test fun `a phone clock ten minutes slow loses no readings`() {
+        now = t0
+        server.clock = { now + 10 * min }
+        server.entries += day(t0 + 10 * min, hours = 1)
+        signIn()
+        runFor(hours = 3, serverAhead = 10 * min)
+        val held = feed.since(0).map { it.timeMs }
+        // The store takes readings up to a minute past the phone's clock; later ones come once it catches up.
+        val expected = server.entries.map { it.timeMs }.filter { it <= now + min }.sorted()
+        assertEquals(expected, held)
+    }
+
+    @Test fun `a phone clock ten minutes fast loses no readings`() {
+        now = t0
+        server.clock = { now - 10 * min }
+        server.entries += day(t0 - 10 * min, hours = 1)
+        signIn()
+        runFor(hours = 3, serverAhead = -10 * min)
+        assertEquals(server.entries.map { it.timeMs }.sorted(), feed.since(0).map { it.timeMs })
+    }
+
+    @Test fun `a malformed reading is skipped and the rest are kept`() {
+        server.entries += day(t0, hours = 1)
+        server.malformed += org.json.JSONObject().put("Value", 120) // no time
+        server.malformed += org.json.JSONObject().put("WT", "Date(${t0 - 2 * min})").put("Value", "abc")
+        server.malformed += "not a reading"
+        assertEquals(FeedState.WORKING, signIn())
+        assertEquals(12, feed.since(0).size)
+        assertEquals(3, feed.skippedReadings)
     }
 
     @Test fun `the password never shows in the sign-in's text form`() {

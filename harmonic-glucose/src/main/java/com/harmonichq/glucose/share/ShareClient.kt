@@ -25,6 +25,8 @@ internal sealed class ShareError(message: String) : Exception(message) {
     class WrongPassword : ShareError("wrong password")
     /** Dexcom refused the sign-in after too many attempts. Never retried. */
     class AccountLocked : ShareError("account locked")
+    /** Dexcom answered a sign-in with anything else that is not a success. Never retried. */
+    class SignInRefused(why: String) : ShareError("sign-in refused: $why")
     /** The session is no longer valid; a new sign-in renews it. */
     class SessionExpired : ShareError("session expired")
     /** The phone could not reach the server. */
@@ -32,6 +34,15 @@ internal sealed class ShareError(message: String) : Exception(message) {
     /** The server answered with an error, an odd answer, or not in time. */
     class NotAnswering(why: String) : ShareError("not answering: $why")
 }
+
+/** What one read brought back. */
+internal class Read(
+    val readings: List<GlucoseReading>,
+    /** Entries that were not a reading this app can use, and were left out. */
+    val skipped: Int,
+    /** Dexcom's clock when it answered, from the answer's Date header, or null. */
+    val serverTimeMs: Long?,
+)
 
 /**
  * The three Share requests a follower app makes: find the account, open a
@@ -42,43 +53,49 @@ internal class ShareClient(private val baseUrlOverride: String? = null) {
 
     /** Dexcom's id for the account behind [username] (email, phone number or Dexcom username). */
     fun accountId(server: ShareServer, username: String, password: String): String =
-        uuid(post(server, "General/AuthenticatePublisherAccount", JSONObject()
+        signInId(post(server, "General/AuthenticatePublisherAccount", signIn = true, json = JSONObject()
             .put("accountName", username)
             .put("password", password)
             .put("applicationId", server.applicationId)))
 
     /** A new session for the account. */
     fun sessionId(server: ShareServer, accountId: String, password: String): String =
-        uuid(post(server, "General/LoginPublisherAccountById", JSONObject()
+        signInId(post(server, "General/LoginPublisherAccountById", signIn = true, json = JSONObject()
             .put("accountId", accountId)
             .put("password", password)
             .put("applicationId", server.applicationId)))
 
-    /** Readings from the last [minutes], at most [maxCount], newest first as Dexcom sends them. */
-    fun readings(server: ShareServer, sessionId: String, minutes: Int, maxCount: Int, nowMs: Long): List<GlucoseReading> {
+    /**
+     * Readings from the last [minutes], at most [maxCount], newest first as Dexcom
+     * sends them. An entry that is not a usable reading is skipped and counted.
+     */
+    fun readings(server: ShareServer, sessionId: String, minutes: Int, maxCount: Int, nowMs: Long): Read {
+        var serverTime: Long? = null
         val body = post(
             server,
             "Publisher/ReadPublisherLatestGlucoseValues?sessionId=$sessionId&minutes=$minutes&maxCount=$maxCount",
-            JSONObject(),
-        )
+            signIn = false,
+            json = JSONObject(),
+        ) { serverTime = it }
         val array = try {
             JSONArray(body)
         } catch (e: Exception) {
             throw ShareError.NotAnswering("readings were not a list")
         }
-        return (0 until array.length()).map { i -> entry(array.getJSONObject(i), nowMs) }
+        val readings = (0 until array.length()).mapNotNull { i -> (array.opt(i) as? JSONObject)?.let { entry(it, nowMs) } }
+        return Read(readings, array.length() - readings.size, serverTime)
     }
 
-    private fun entry(o: JSONObject, nowMs: Long): GlucoseReading {
-        val time = DATE.find(o.optString("WT"))?.groupValues?.get(1)?.toLongOrNull()
-            ?: throw ShareError.NotAnswering("a reading had no time")
-        val value = o.optInt("Value", -1)
+    /** The reading in [o], or null when it has no time or no usable value. */
+    private fun entry(o: JSONObject, nowMs: Long): GlucoseReading? {
+        val time = DATE.find(o.optString("WT"))?.groupValues?.get(1)?.toLongOrNull() ?: return null
+        val value = (o.opt("Value") as? Number)?.toInt() ?: return null
+        if (value <= 0) return null
         val bound = when {
-            value in 1 until LOW_LIMIT -> Bound.BELOW
+            value < LOW_LIMIT -> Bound.BELOW
             value > HIGH_LIMIT -> Bound.ABOVE
             else -> Bound.NONE
         }
-        if (value <= 0) throw ShareError.NotAnswering("a reading had no value")
         return GlucoseReading(
             timeMs = time,
             mgdl = if (bound == Bound.NONE) value else null,
@@ -88,7 +105,18 @@ internal class ShareClient(private val baseUrlOverride: String? = null) {
         )
     }
 
-    private fun post(server: ShareServer, path: String, json: JSONObject): String {
+    /**
+     * Sends one request. Any answer to a sign-in request that is not a success
+     * is a refusal, never retried; failing to reach Dexcom, or no answer in time,
+     * is not. [onDate] gets Dexcom's clock from the answer's Date header.
+     */
+    private fun post(
+        server: ShareServer,
+        path: String,
+        signIn: Boolean,
+        json: JSONObject,
+        onDate: (Long) -> Unit = {},
+    ): String {
         val url = URL("${baseUrlOverride ?: server.baseUrl}/$path")
         val conn = try {
             url.openConnection() as HttpURLConnection
@@ -104,10 +132,11 @@ internal class ShareClient(private val baseUrlOverride: String? = null) {
             conn.doOutput = true
             conn.outputStream.use { it.write(json.toString().toByteArray(Charsets.UTF_8)) }
             val status = conn.responseCode
+            conn.getHeaderFieldDate("Date", 0L).takeIf { it > 0 }?.let(onDate)
             val text = (if (status in 200..299) conn.inputStream else conn.errorStream)
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (status in 200..299) return text
-            throw errorFor(status, text)
+            throw errorFor(status, text, signIn)
         } catch (e: UnknownHostException) {
             throw ShareError.NoInternet(e)
         } catch (e: ConnectException) {
@@ -123,7 +152,7 @@ internal class ShareClient(private val baseUrlOverride: String? = null) {
         }
     }
 
-    private fun errorFor(status: Int, body: String): ShareError {
+    private fun errorFor(status: Int, body: String, signIn: Boolean): ShareError {
         val json = try {
             JSONObject(body)
         } catch (e: Exception) {
@@ -136,13 +165,14 @@ internal class ShareClient(private val baseUrlOverride: String? = null) {
             code in PASSWORD_CODES -> ShareError.WrongPassword()
             code == "SSO_InternalError" && REFUSED_MESSAGES.any { message.contains(it) } -> ShareError.WrongPassword()
             code in LOCKED_CODES -> ShareError.AccountLocked()
+            signIn -> ShareError.SignInRefused("HTTP $status ${code.ifEmpty { "no code" }}")
             else -> ShareError.NotAnswering("HTTP $status ${code.ifEmpty { "no code" }}")
         }
     }
 
-    private fun uuid(body: String): String {
+    private fun signInId(body: String): String {
         val id = body.trim().removeSurrounding("\"")
-        if (!UUID.matches(id)) throw ShareError.NotAnswering("no id in the answer")
+        if (!UUID.matches(id)) throw ShareError.SignInRefused("no id in the answer")
         // Dexcom answers a refused sign-in with the all-zero id.
         if (id == NULL_ID) throw ShareError.WrongPassword()
         return id

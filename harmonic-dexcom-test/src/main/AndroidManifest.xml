@@ -7,11 +7,11 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
-        android:name=".DexcomTestApp"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@android:drawable/ic_menu_info_details"
-        android:label="Dexcom test"
-        android:networkSecurityConfig="@xml/network_security_config">
+        android:label="Dexcom test">
 
         <activity
             android:name=".DexcomTestActivity"

@@ -28,12 +28,21 @@ class ShareFeed internal constructor(
     /** Failed polls in a row, for backing off. */
     private var failures = 0
 
+    /**
+     * Dexcom's refusal of the sign-in, kept here as well as in the stored
+     * sign-in, so the feed stops even when saving the refusal fails.
+     */
+    @Volatile private var refusal: Refusal? = logins.load()?.refused
+
+    /** Dexcom's clock minus the phone's, from the last read; null until one is measured. */
+    @Volatile private var clockOffsetMs: Long? = null
+
     /** What the last [poll] returned: how long to wait, or null to stop. */
     @Volatile var nextAskMs: Long? = null
         private set
 
-    /** When the last [poll] ran, by the phone's clock; 0 before the first. */
-    @Volatile var lastAskAtMs: Long = 0
+    /** Entries Share sent that were not a usable reading, skipped since the app started. */
+    @Volatile var skippedReadings: Int = 0
         private set
 
     override fun latest(): GlucoseReading? = store.latest()
@@ -53,8 +62,12 @@ class ShareFeed internal constructor(
     @Synchronized
     fun signIn(server: ShareServer, username: String, password: String): FeedState {
         val previous = logins.load()
-        if (previous == null || previous.username != username || previous.server != server) store.clear()
+        if (previous == null || previous.username != username || previous.server != server) {
+            store.clear()
+            latestFlow.value = null
+        }
         logins.save(Login(server, username, password))
+        refusal = null
         failures = 0
         poll()
         return stateFlow.value
@@ -65,6 +78,7 @@ class ShareFeed internal constructor(
     fun signOut() {
         logins.clear()
         store.clear()
+        refusal = null
         latestFlow.value = null
         stateFlow.value = FeedState.SIGNED_OUT
     }
@@ -75,18 +89,12 @@ class ShareFeed internal constructor(
      * be asked until the next sign-in.
      */
     @Synchronized
-    fun poll(): Long? = askShare().also {
-        nextAskMs = it
-        lastAskAtMs = clock()
-    }
+    fun poll(): Long? = askShare().also { nextAskMs = it }
 
     private fun askShare(): Long? {
+        refusal?.let { return stop(it.state) }
         var login = logins.load() ?: return stop(FeedState.SIGNED_OUT)
-        when (login.refused) {
-            Refusal.WRONG_PASSWORD -> return stop(FeedState.WRONG_PASSWORD)
-            Refusal.ACCOUNT_LOCKED -> return stop(FeedState.ACCOUNT_LOCKED)
-            null -> Unit
-        }
+        login.refused?.let { refusal = it; return stop(it.state) }
         return try {
             if (login.sessionId == null) login = openSession(login)
             val fetched = try {
@@ -106,16 +114,30 @@ class ShareFeed internal constructor(
             }
             nextAsk(latest)
         } catch (e: ShareError.WrongPassword) {
-            logins.save(login.copy(sessionId = null, refused = Refusal.WRONG_PASSWORD))
-            stop(FeedState.WRONG_PASSWORD)
+            refuse(login, Refusal.WRONG_PASSWORD)
         } catch (e: ShareError.AccountLocked) {
-            logins.save(login.copy(sessionId = null, refused = Refusal.ACCOUNT_LOCKED))
-            stop(FeedState.ACCOUNT_LOCKED)
+            refuse(login, Refusal.ACCOUNT_LOCKED)
+        } catch (e: ShareError.SignInRefused) {
+            refuse(login, Refusal.SIGN_IN_REFUSED)
         } catch (e: ShareError.NoInternet) {
             fail(FeedState.NO_INTERNET)
         } catch (e: ShareError) {
             fail(FeedState.DEXCOM_NOT_ANSWERING)
         }
+    }
+
+    /**
+     * Stops asking until the next sign-in. If the refusal cannot be saved, the
+     * sign-in is deleted instead, so no later start can try the password again.
+     */
+    private fun refuse(login: Login, why: Refusal): Long? {
+        refusal = why
+        try {
+            logins.save(login.copy(sessionId = null, refused = why))
+        } catch (e: Exception) {
+            logins.clear()
+        }
+        return stop(why.state)
     }
 
     /** Opens a session, finding the account id first when it is not yet known. */
@@ -125,13 +147,22 @@ class ShareFeed internal constructor(
         return login.copy(accountId = accountId, sessionId = session).also { logins.save(it) }
     }
 
+    /**
+     * Asks for everything since the newest reading held. Share counts back
+     * from its own clock, so a phone clock running slow is made up for with
+     * the difference measured at the last read, or a fixed margin before one.
+     */
     private fun fetch(login: Login): List<GlucoseReading> {
         val now = clock()
         val newest = store.latest()
+        val slowBy = clockOffsetMs?.coerceAtLeast(0) ?: UNKNOWN_CLOCK_MARGIN_MS
         val minutes = if (newest == null) MAX_MINUTES
-        else (((now - newest.timeMs) / 60_000) + MARGIN_MINUTES).toInt().coerceIn(MIN_MINUTES, MAX_MINUTES)
+        else (((now + slowBy - newest.timeMs) / 60_000) + MARGIN_MINUTES).toInt().coerceIn(MIN_MINUTES, MAX_MINUTES)
         val maxCount = (minutes / 5 + 2).coerceAtMost(MAX_COUNT)
-        return client.readings(login.server, login.sessionId!!, minutes, maxCount, now)
+        val read = client.readings(login.server, login.sessionId!!, minutes, maxCount, now)
+        read.serverTimeMs?.let { clockOffsetMs = it - now }
+        skippedReadings += read.skipped
+        return read.readings
     }
 
     /**
@@ -165,11 +196,7 @@ class ShareFeed internal constructor(
 
     private fun initialState(): FeedState {
         val login = logins.load() ?: return FeedState.SIGNED_OUT
-        return when (login.refused) {
-            Refusal.WRONG_PASSWORD -> FeedState.WRONG_PASSWORD
-            Refusal.ACCOUNT_LOCKED -> FeedState.ACCOUNT_LOCKED
-            null -> FeedState.WORKING
-        }
+        return login.refused?.state ?: FeedState.WORKING
     }
 
     companion object {
@@ -187,5 +214,13 @@ class ShareFeed internal constructor(
         const val MAX_COUNT = 288
         const val MIN_MINUTES = 10
         const val MARGIN_MINUTES = 5L
+        /** How far the phone's clock might run slow, before Dexcom's clock has been read. */
+        const val UNKNOWN_CLOCK_MARGIN_MS = 15 * 60_000L
+
+        /**
+         * The most requests one [poll] makes: find the account, open a session,
+         * read, then on an expired session open another and read again.
+         */
+        const val MAX_REQUESTS_PER_POLL = 5
     }
 }

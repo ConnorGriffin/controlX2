@@ -14,6 +14,7 @@ import com.harmonichq.glucose.share.ShareFeed
 import com.harmonichq.glucose.share.ShareServer
 import timber.log.Timber
 import java.io.File
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 /**
@@ -23,7 +24,12 @@ import java.util.concurrent.Executors
  */
 object Glucose {
     @Volatile private var feed: ShareFeed? = null
-    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "harmonic-glucose") }
+
+    /** Runs every ask, sign-in and sign-out, one at a time. Tests run them in place. */
+    internal var worker: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "harmonic-glucose") }
+
+    /** When the next ask is set for, on the elapsed-time clock, or null when none is. */
+    @Volatile private var plannedAt: Long? = null
 
     /**
      * A test build may point the feed at a fake server. It is read once, when the
@@ -37,6 +43,12 @@ object Glucose {
             feed ?: make(context.applicationContext).also { feed = it }
         }
 
+    /** Tests put in a feed that talks to a fake server, and forget any planned ask. */
+    internal fun useForTesting(feed: ShareFeed?) {
+        this.feed = feed
+        plannedAt = null
+    }
+
     private fun make(app: Context) = ShareFeed(
         store = ReadingStore(app),
         logins = LoginStore(File(app.noBackupFilesDir, LoginStore.FILE_NAME), LoginStore::keystoreKey),
@@ -45,40 +57,51 @@ object Glucose {
 
     /**
      * Starts asking Share for readings, if signed in. Safe to call more than
-     * once: right after an ask, it only sets the alarm for the next one.
+     * once: when an ask is already planned, it keeps that time.
      */
-    fun start(context: Context) = ask(context.applicationContext, skipIfRecent = true)
+    fun start(context: Context) = ask(context.applicationContext, keepPlan = true)
 
     /** Signs in off the main thread, then keeps asking. [done] runs on the worker thread. */
     fun signIn(context: Context, server: ShareServer, username: String, password: String, done: (FeedState) -> Unit = {}) {
         val app = context.applicationContext
         worker.execute {
-            val state = feed(app).signIn(server, username, password)
-            reschedule(app, feed(app).nextAskMs)
-            done(state)
+            val feed = feed(app)
+            try {
+                feed.signIn(server, username, password)
+                reschedule(app, feed.nextAskMs)
+            } catch (e: Exception) {
+                Timber.e(e, "Glucose sign-in failed")
+                reschedule(app, ShareFeed.SLOWEST_MS)
+            }
+            done(feed.state.value)
         }
     }
 
     fun signOut(context: Context) {
         val app = context.applicationContext
         worker.execute {
-            cancel(app)
+            reschedule(app, null)
             feed(app).signOut()
         }
     }
 
-    internal fun pollNow(app: Context) = ask(app, skipIfRecent = false)
+    internal fun pollNow(app: Context) = ask(app, keepPlan = false)
 
-    private fun ask(app: Context, skipIfRecent: Boolean) {
+    private fun ask(app: Context, keepPlan: Boolean) {
         val wakeLock = app.getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "harmonic:glucose")
             .apply { acquire(WAKE_LOCK_TIMEOUT_MS) }
         worker.execute {
             try {
-                val feed = feed(app)
-                val recent = System.currentTimeMillis() - feed.lastAskAtMs < RECENT_ASK_MS
-                reschedule(app, if (skipIfRecent && recent) feed.nextAskMs else feed.poll())
+                val planned = plannedAt
+                if (keepPlan && planned != null && planned > SystemClock.elapsedRealtime()) {
+                    setAlarm(app, planned)
+                } else {
+                    reschedule(app, feed(app).poll())
+                }
             } catch (e: Exception) {
+                // Anything a poll did not expect, such as a failed write: try again later.
+                // A refusal is already kept by the feed, so this never retries a password.
                 Timber.e(e, "Glucose poll failed")
                 reschedule(app, ShareFeed.SLOWEST_MS)
             } finally {
@@ -92,20 +115,25 @@ object Glucose {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
 
+    /** Sets the next ask [delayMs] from now, or cancels it when null. */
     private fun reschedule(app: Context, delayMs: Long?) {
-        if (delayMs == null) return cancel(app)
+        if (delayMs == null) {
+            plannedAt = null
+            app.getSystemService(AlarmManager::class.java).cancel(pending(app))
+            return
+        }
+        setAlarm(app, SystemClock.elapsedRealtime() + delayMs)
+        Timber.d("Next glucose ask in %d s, state %s", delayMs / 1000, feed(app).state.value)
+    }
+
+    private fun setAlarm(app: Context, at: Long) {
+        plannedAt = at
         val alarms = app.getSystemService(AlarmManager::class.java)
-        val at = SystemClock.elapsedRealtime() + delayMs
         if (exactAlarmsAllowed(app)) {
             alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending(app))
         } else {
             alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending(app))
         }
-        Timber.d("Next glucose ask in %d s, state %s", delayMs / 1000, feed(app).state.value)
-    }
-
-    private fun cancel(app: Context) {
-        app.getSystemService(AlarmManager::class.java).cancel(pending(app))
     }
 
     private fun pending(app: Context): PendingIntent = PendingIntent.getBroadcast(
@@ -113,8 +141,9 @@ object Glucose {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    private const val WAKE_LOCK_TIMEOUT_MS = 2 * 60_000L
-    private const val RECENT_ASK_MS = 60_000L
+    /** Outlasts the longest ask: every request in it timing out, plus a minute to spare. */
+    internal const val WAKE_LOCK_TIMEOUT_MS =
+        ShareFeed.MAX_REQUESTS_PER_POLL * (ShareClient.CONNECT_TIMEOUT_MS + ShareClient.READ_TIMEOUT_MS) + 60_000L
 }
 
 /** The wake-up alarm: asks Share now. */

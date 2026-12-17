@@ -64,6 +64,8 @@ enum class FeedState {
     WRONG_PASSWORD,
     /** Dexcom refused the sign-in after too many attempts. The feed stops until the next sign-in. */
     ACCOUNT_LOCKED,
+    /** Dexcom answered the sign-in some other way than success. The feed stops until the next sign-in. */
+    SIGN_IN_REFUSED,
     /** Signed in, but Share has no recent readings: Share is off, or the sensor is not sending. */
     NO_READINGS,
 }

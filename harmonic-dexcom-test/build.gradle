@@ -25,6 +25,13 @@ android {
         versionCode 1
         versionName '1'
     }
+    buildTypes {
+        // Only for the emulator check against the fake Share server. Never published.
+        fakeServer {
+            initWith debug
+            matchingFallbacks = ['debug']
+        }
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
