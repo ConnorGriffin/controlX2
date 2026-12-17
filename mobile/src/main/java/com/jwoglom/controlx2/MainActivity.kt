@@ -171,7 +171,7 @@ class MainActivity : ComponentActivity() {
         val startDestination = determineStartDestination()
         Timber.d("startDestination=%s", startDestination)
         logIncomingIntent("onCreate", intent)
-        if (startDestination == Screen.Landing.route) {
+        if (startDestination == Screen.Landing.route && savedInstanceState == null) {
             sheetLaunchRequestState.value = parseSheetLaunchRequest(intent, "onCreate")
         }
 

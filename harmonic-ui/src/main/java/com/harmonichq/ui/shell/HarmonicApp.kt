@@ -6,6 +6,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -13,6 +14,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -26,6 +28,7 @@ import com.harmonichq.ui.components.Badge
 import com.harmonichq.ui.components.BottomBar
 import com.harmonichq.ui.components.CardRow
 import com.harmonichq.ui.components.HarmonicCard
+import com.harmonichq.ui.components.NavRail
 import com.harmonichq.ui.components.Tab
 import com.harmonichq.ui.components.TopBar
 import com.harmonichq.ui.theme.HarmonicColors
@@ -37,9 +40,9 @@ private const val CONTROLX2 = "controlx2"
 /**
  * Harmonic's phone app: five tabs with Now first, and Settings behind the gear.
  *
- * Each tab keeps its place when he switches away and back. Back from another tab
- * returns to Now, and Back from Now leaves the app. Settings opens over any tab and
- * Back returns to that tab.
+ * The tabs sit on a bottom bar, or on a rail from 600 dp wide. Each tab keeps its place
+ * when he switches away and back. Back from another tab returns to Now, and Back from Now
+ * leaves the app. Settings opens over any tab and Back returns to that tab.
  *
  * [controlX2] is ControlX2's own app, shown full screen from Settings until each of its
  * screens is replaced. [openControlX2] opens it directly, for ControlX2's launcher shortcuts.
@@ -52,10 +55,11 @@ fun HarmonicApp(
     controlX2: @Composable () -> Unit,
 ) {
     val activity = LocalContext.current as? ComponentActivity
+    // Draw edge to edge behind see-through system bars, with light icons on the dark canvas.
+    // ControlX2's theme repaints the bars, so the shell paints them again when ControlX2 leaves.
+    val shellBars = { activity?.enableEdgeToEdge(statusBarStyle = DarkBars, navigationBarStyle = DarkBars) }
     DisposableEffect(activity) {
-        // Draw edge to edge behind see-through system bars, with light icons on the dark canvas.
-        val dark = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-        activity?.enableEdgeToEdge(statusBarStyle = dark, navigationBarStyle = dark)
+        shellBars()
         onDispose {}
     }
     LaunchedEffect(openControlX2) {
@@ -65,27 +69,35 @@ fun HarmonicApp(
     HarmonicTheme {
         val entry by navController.currentBackStackEntryAsState()
         val tab = Tab.entries.firstOrNull { it.name == entry?.destination?.route }
-        Column(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) {
-            Box(Modifier.weight(1f)) {
-                NavHost(navController, startDestination = Tab.Now.name) {
-                    Tab.entries.forEach { t ->
-                        composable(t.name) { TabPage(t, onSettings = { navController.navigate(SETTINGS) }) }
+        val wide = LocalConfiguration.current.screenWidthDp >= 600
+        val onSelect: (Tab) -> Unit = { navController.selectTab(it) }
+        Row(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) {
+            if (tab != null && wide) NavRail(selected = tab, badges = badges, onSelect = onSelect)
+            Column(Modifier.weight(1f)) {
+                Box(Modifier.weight(1f)) {
+                    NavHost(navController, startDestination = Tab.Now.name) {
+                        Tab.entries.forEach { t ->
+                            composable(t.name) { TabPage(t, onSettings = { navController.navigate(SETTINGS) }) }
+                        }
+                        composable(SETTINGS) {
+                            SettingsPage(
+                                onBack = { navController.popBackStack() },
+                                onControlX2 = { navController.navigate(CONTROLX2) },
+                            )
+                        }
+                        composable(CONTROLX2) {
+                            controlX2()
+                            DisposableEffect(Unit) { onDispose { shellBars() } }
+                        }
                     }
-                    composable(SETTINGS) {
-                        SettingsPage(
-                            onBack = { navController.popBackStack() },
-                            onControlX2 = { navController.navigate(CONTROLX2) },
-                        )
-                    }
-                    composable(CONTROLX2) { controlX2() }
                 }
-            }
-            if (tab != null) {
-                BottomBar(selected = tab, badges = badges, onSelect = { navController.selectTab(it) })
+                if (tab != null && !wide) BottomBar(selected = tab, badges = badges, onSelect = onSelect)
             }
         }
     }
 }
+
+private val DarkBars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
 
 /** Switches tab, saving the one he leaves and restoring the one he opens. */
 private fun NavHostController.selectTab(tab: Tab) = navigate(tab.name) {

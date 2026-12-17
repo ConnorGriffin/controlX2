@@ -3,6 +3,7 @@ package com.harmonichq.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,14 +23,19 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.harmonichq.ui.theme.HarmonicColors
 import com.harmonichq.ui.theme.HarmonicIcons
@@ -102,13 +108,7 @@ fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit, badges: Map<Tab, Badge> = 
                         .weight(1f)
                         .fillMaxHeight()
                         .selectable(selected = on, onClick = { onSelect(tab) }, role = Role.Tab)
-                        .semantics {
-                            contentDescription = when (badge) {
-                                null -> tab.title
-                                Badge.Alert -> "${tab.title}, needs attention"
-                                is Badge.Count -> "${tab.title}, ${badge.count} waiting"
-                            }
-                        }
+                        .semantics { contentDescription = describe(tab, badge) }
                         .padding(top = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -120,11 +120,7 @@ fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit, badges: Map<Tab, Badge> = 
                             .background(if (on) HarmonicColors.NavIndicator else HarmonicColors.Surface, RoundedCornerShape(15.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(tab.icon, contentDescription = null, tint = if (on) HarmonicColors.Primary else HarmonicColors.Meta)
-                        if (badge != null) {
-                            // The pictures put the badge's right edge 8 dp in from the pill's, 3 dp above it.
-                            BadgeDot(badge, Modifier.align(Alignment.TopStart).offset(x = 31.dp, y = (-3).dp))
-                        }
+                        TabIcon(tab, on, badge, badgeAt = DpOffset(31.dp, (-3).dp))
                     }
                     Text(tab.title, style = HarmonicType.Tab.copy(color = if (on) HarmonicColors.Ink else HarmonicColors.Meta))
                 }
@@ -132,4 +128,51 @@ fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit, badges: Map<Tab, Badge> = 
         }
         Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
     }
+}
+
+/**
+ * The bottom bar's wide-window form: Material's navigation rail down the left edge, with the
+ * same tabs, icons, badges and colours. The shell uses it from 600 dp wide.
+ */
+@Composable
+fun NavRail(selected: Tab, onSelect: (Tab) -> Unit, badges: Map<Tab, Badge> = emptyMap()) {
+    NavigationRail(containerColor = HarmonicColors.Surface, contentColor = HarmonicColors.Meta) {
+        Spacer(Modifier.weight(1f))
+        Tab.entries.forEach { tab ->
+            val on = tab == selected
+            val badge = badges[tab]
+            NavigationRailItem(
+                selected = on,
+                onClick = { onSelect(tab) },
+                icon = { Box { TabIcon(tab, on, badge, badgeAt = DpOffset(15.dp, (-6).dp)) } },
+                label = { Text(tab.title, style = HarmonicType.Tab.copy(color = Color.Unspecified)) },
+                modifier = Modifier.semantics { contentDescription = describe(tab, badge) },
+                colors = NavigationRailItemDefaults.colors(
+                    selectedIconColor = HarmonicColors.Primary,
+                    selectedTextColor = HarmonicColors.Ink,
+                    indicatorColor = HarmonicColors.NavIndicator,
+                    unselectedIconColor = HarmonicColors.Meta,
+                    unselectedTextColor = HarmonicColors.Meta,
+                ),
+            )
+        }
+        Spacer(Modifier.weight(1f))
+    }
+}
+
+/**
+ * A tab's icon with its badge. The pictures put the badge's right edge 8 dp in from the 56 x 30 dp
+ * pill's and 3 dp above it; [badgeAt] places it from the top left of whatever box holds the icon.
+ */
+@Composable
+private fun BoxScope.TabIcon(tab: Tab, on: Boolean, badge: Badge?, badgeAt: DpOffset) {
+    Icon(tab.icon, contentDescription = null, tint = if (on) HarmonicColors.Primary else HarmonicColors.Meta)
+    if (badge != null) BadgeDot(badge, Modifier.align(Alignment.TopStart).offset(x = badgeAt.x, y = badgeAt.y))
+}
+
+/** What TalkBack says for a tab, so a badge is never colour alone. */
+private fun describe(tab: Tab, badge: Badge?) = when (badge) {
+    null -> tab.title
+    Badge.Alert -> "${tab.title}, needs attention"
+    is Badge.Count -> "${tab.title}, ${badge.count} waiting"
 }

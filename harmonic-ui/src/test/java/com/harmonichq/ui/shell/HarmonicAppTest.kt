@@ -54,6 +54,18 @@ class HarmonicAppTest {
     }
 
     @Test
+    @Config(qualifiers = "w800dp-h360dp-land-night-xhdpi")
+    fun aWideWindowPutsTheTabsOnARail() {
+        open()
+        rule.onNodeWithContentDescription("Now").assertIsSelected()
+        rule.onNodeWithContentDescription("Pump, needs attention").performClick()
+        rule.onNodeWithContentDescription("Pump, needs attention").assertIsSelected()
+        rule.onNodeWithContentDescription("Settings").performClick()
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithContentDescription("Pump, needs attention").assertIsSelected()
+    }
+
+    @Test
     fun backFromAnotherTabReturnsToNowThenLeaves() {
         open()
         rule.onNodeWithContentDescription("Overview").performClick()

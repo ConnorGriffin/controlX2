@@ -67,6 +67,9 @@ class HarmonicPictureTests {
     @Test fun shell_overview() = shell("Overview")
     @Test fun shell_pump() = shell("Pump, needs attention")
     @Test fun shell_settings() = shell("Settings")
+    /** A wide window, such as the phone turned sideways: the tabs move to a rail. */
+    @Config(qualifiers = "w800dp-h360dp-land-night-xhdpi")
+    @Test fun shell_wide() = shell("Day, 1 waiting")
     @Test fun shell_noBadges() = picture {
         HarmonicApp { Text("ControlX2") }
     }
