@@ -35,10 +35,14 @@ class FeedStatsTest {
         assertEquals(120 * min, s.longestGapMs)
     }
 
-    @Test fun `a feed started two hours ago is judged on two hours`() {
-        val s = FeedStats.of(every5(115, 0), now, firstArrivedMs = now - 120 * min)
-        assertEquals(24, s.received)
-        assertEquals(24, s.expected)
+    @Test fun `the day fetched at sign-in counts as received but not as late`() {
+        val signIn = now - 120 * min
+        val backfill = every5(1435, 125).map { it.copy(arrivedMs = signIn) }
+        val s = FeedStats.of(backfill + every5(120, 0), now, firstArrivedMs = signIn)
+        assertEquals(288, s.received)
+        assertEquals(288, s.expected)
+        assertEquals(0, s.filledLate)
+        assertEquals(30_000L, s.medianDelayMs)
     }
 
     @Test fun `readings fetched after a gap are counted as late, not in the median`() {
@@ -52,7 +56,8 @@ class FeedStatsTest {
     @Test fun `no readings at all`() {
         val s = FeedStats.of(emptyList(), now, firstArrivedMs = null)
         assertEquals(0, s.received)
-        assertEquals(0, s.expected)
+        assertEquals(288, s.expected)
+        assertEquals(FeedStats.DAY_MS, s.longestGapMs)
         assertNull(s.medianDelayMs)
     }
 }

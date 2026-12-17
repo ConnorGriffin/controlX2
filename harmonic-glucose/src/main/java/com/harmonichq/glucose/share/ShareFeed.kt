@@ -32,6 +32,10 @@ class ShareFeed internal constructor(
     @Volatile var nextAskMs: Long? = null
         private set
 
+    /** When the last [poll] ran, by the phone's clock; 0 before the first. */
+    @Volatile var lastAskAtMs: Long = 0
+        private set
+
     override fun latest(): GlucoseReading? = store.latest()
 
     override fun since(sinceMs: Long): List<GlucoseReading> = store.since(sinceMs)
@@ -71,7 +75,10 @@ class ShareFeed internal constructor(
      * be asked until the next sign-in.
      */
     @Synchronized
-    fun poll(): Long? = askShare().also { nextAskMs = it }
+    fun poll(): Long? = askShare().also {
+        nextAskMs = it
+        lastAskAtMs = clock()
+    }
 
     private fun askShare(): Long? {
         var login = logins.load() ?: return stop(FeedState.SIGNED_OUT)

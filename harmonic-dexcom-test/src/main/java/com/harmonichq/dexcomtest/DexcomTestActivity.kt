@@ -146,7 +146,6 @@ private fun Readings(feed: com.harmonichq.glucose.share.ShareFeed, latest: Gluco
     Line("Age", latest?.let { minutes(now - it.timeMs) } ?: "—")
     Line("Trend", latest?.trend?.name?.lowercase()?.replace('_', ' ') ?: "none")
     Line("Readings, last 24 h", "${stats.received} of ${stats.expected}")
-    Line("Counting since", DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(stats.windowStartMs)))
     Line("Longest gap", minutes(stats.longestGapMs))
     Line("Usual delay after reading time", stats.medianDelayMs?.let { "${it / 1000} s" } ?: "—")
     Line("Fetched late, after a gap", stats.filledLate.toString())

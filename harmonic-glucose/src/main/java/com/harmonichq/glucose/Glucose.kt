@@ -43,8 +43,11 @@ object Glucose {
         client = ShareClient(serverOverrideForTesting),
     )
 
-    /** Starts asking Share for readings, if signed in. Safe to call more than once. */
-    fun start(context: Context) = pollNow(context.applicationContext)
+    /**
+     * Starts asking Share for readings, if signed in. Safe to call more than
+     * once: right after an ask, it only sets the alarm for the next one.
+     */
+    fun start(context: Context) = ask(context.applicationContext, skipIfRecent = true)
 
     /** Signs in off the main thread, then keeps asking. [done] runs on the worker thread. */
     fun signIn(context: Context, server: ShareServer, username: String, password: String, done: (FeedState) -> Unit = {}) {
@@ -64,13 +67,17 @@ object Glucose {
         }
     }
 
-    internal fun pollNow(app: Context) {
+    internal fun pollNow(app: Context) = ask(app, skipIfRecent = false)
+
+    private fun ask(app: Context, skipIfRecent: Boolean) {
         val wakeLock = app.getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "harmonic:glucose")
             .apply { acquire(WAKE_LOCK_TIMEOUT_MS) }
         worker.execute {
             try {
-                reschedule(app, feed(app).poll())
+                val feed = feed(app)
+                val recent = System.currentTimeMillis() - feed.lastAskAtMs < RECENT_ASK_MS
+                reschedule(app, if (skipIfRecent && recent) feed.nextAskMs else feed.poll())
             } catch (e: Exception) {
                 Timber.e(e, "Glucose poll failed")
                 reschedule(app, ShareFeed.SLOWEST_MS)
@@ -107,6 +114,7 @@ object Glucose {
     )
 
     private const val WAKE_LOCK_TIMEOUT_MS = 2 * 60_000L
+    private const val RECENT_ASK_MS = 60_000L
 }
 
 /** The wake-up alarm: asks Share now. */
