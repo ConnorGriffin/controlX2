@@ -363,6 +363,18 @@ class ControlX2PumpLinkTest {
     }
 
     @Test
+    fun aPumpPairedHereMayBolus() {
+        finderRunning()
+        prefs.setInsulinDeliveryActions(false)
+        val link = link()
+        found()
+        link.pair("417256", long = false)
+        ds.pumpSetupStage.value = PumpSetupStage.PUMPX2_PUMP_CONNECTED
+        assertTrue(prefs.insulinDeliveryActions())
+        assertTrue(PumpState.actionsAffectingInsulinDeliveryEnabled())
+    }
+
+    @Test
     fun theLinkOutlivesRotationWithItsAttemptAndAlertTimes() {
         finderRunning()
         val before = ControlX2PumpLink.of { link() }
