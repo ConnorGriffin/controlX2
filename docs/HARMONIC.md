@@ -44,3 +44,21 @@ Decided 2026-12-17. Connor: "Shouldn't we just treat it like a framework that we
 - `mobile/src/test/snapshots/**` and the tests of the removed screens.
 
 Check each such conflict for a change to a piece that was moved out (the pairing stages in `PumpSetup.kt`, the status reads in `Dashboard.kt`, the calculator calls in `BolusWindow.kt`, the error rule in `PumpSetupStageDescription.kt`) and copy it to the piece's new home by hand. `DataStore.kt` and `ShouldLogToFile.kt` were moved whole, so Git follows them.
+
+## ADR 53 — oref0 runs in QuickJS
+
+Decided 2026-12-17, for the oref0 advisor (issue #53, [`oref0.md`](oref0.md)).
+
+**Decision.** oref0's JavaScript runs in QuickJS, through quickjs-kt 1.1.3 (Apache 2.0), in a plain Kotlin/JVM module, `:harmonic-oref`.
+
+**Why.**
+- The same engine runs in the app and in ordinary JVM unit tests: quickjs-kt publishes QuickJS for Android and for the JVM (macOS, Linux, Windows), and Gradle picks the right one for each. So oref0's own tests run, unmodified, in the app's engine on every `./gradlew test`, with no emulator.
+- It is synchronous JavaScript in the app's own process, with no WebView. oref0 needs nothing more: no browser APIs, no network, no files.
+- It is small: about 1 MB of native library per ABI.
+
+**Not chosen.**
+- `androidx.javascriptengine` runs in a sandboxed WebView process. It needs a WebView that supports it, every call crosses processes asynchronously, and it does not run on the JVM, so oref0's tests could only run on a device.
+- HarlonWang's quickjs-wrapper publishes no native library for the JVM.
+- Rhino or GraalJS would run tests on the JVM but are not what runs on the phone, or are too large for it.
+
+**Cost.** QuickJS is an interpreter: one suggestion takes about 1 s of CPU on an M-series Mac, against 25 ms in Node. quickjs-kt also moves the app's kotlinx-coroutines from 1.9.0 to 1.11.0.
