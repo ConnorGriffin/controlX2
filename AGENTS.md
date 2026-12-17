@@ -1,5 +1,7 @@
 # ControlX2 – Repository Guide
 
+**This fork is becoming Harmonic's phone app. Read `docs/HARMONIC.md` first; it wins where the two disagree.**
+
 This document summarizes the structure, design, and common workflows inside the ControlX2 project. It is intended to help future AI agents orient themselves quickly when making changes.
 
 ## High-level architecture
