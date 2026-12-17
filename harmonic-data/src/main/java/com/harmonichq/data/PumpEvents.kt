@@ -1,0 +1,134 @@
+package com.harmonichq.data
+
+import com.jwoglom.pumpx2.pump.messages.helpers.Bytes
+import com.jwoglom.pumpx2.pump.messages.response.historyLog.BGHistoryLog
+import com.jwoglom.pumpx2.pump.messages.response.historyLog.BasalDeliveryHistoryLog
+import com.jwoglom.pumpx2.pump.messages.response.historyLog.BolusCompletedHistoryLog
+import com.jwoglom.pumpx2.pump.messages.response.historyLog.BolusRequestedMsg1HistoryLog
+import com.jwoglom.pumpx2.pump.messages.response.historyLog.BolusRequestedMsg2HistoryLog
+import com.jwoglom.pumpx2.pump.messages.response.historyLog.BolusRequestedMsg3HistoryLog
+import com.jwoglom.pumpx2.pump.messages.response.historyLog.CannulaFilledHistoryLog
+import com.jwoglom.pumpx2.pump.messages.response.historyLog.CartridgeFilledHistoryLog
+import com.jwoglom.pumpx2.pump.messages.response.historyLog.CgmDataFsl2HistoryLog
+import com.jwoglom.pumpx2.pump.messages.response.historyLog.ControlIQUserModeChangeHistoryLog
+import com.jwoglom.pumpx2.pump.messages.response.historyLog.DexcomG6CGMHistoryLog
+import com.jwoglom.pumpx2.pump.messages.response.historyLog.DexcomG7CGMHistoryLog
+import com.jwoglom.pumpx2.pump.messages.response.historyLog.HistoryLog
+import com.jwoglom.pumpx2.pump.messages.response.historyLog.PumpingSuspendedHistoryLog
+import com.jwoglom.pumpx2.pump.messages.response.historyLog.TubingFilledHistoryLog
+
+/**
+ * The pump's own history, as the records Harmonic's engine reads.
+ *
+ * The website's engine reads Tandem Source events through tconnectsync, by class
+ * name and raw field (`LidBasalDelivery.commandedRate`, ...). The phone has the same
+ * events from the pump over Bluetooth, parsed by pumpX2 under other names. This only
+ * renames each event and field to tconnectsync's; the engine's own Python turns
+ * them into store rows (`harmonic_data.feed`).
+ *
+ * The two parsers read the same 26-byte record in two layouts: Tandem Source keeps
+ * each 4-byte word from byte 10 on in reverse order, so tconnectsync's big-endian
+ * field at offset 16 is pumpX2's little-endian field at 14, and so on. Every field
+ * below lines up under that rule. Events the engine does not read are skipped.
+ */
+object PumpEvents {
+    /** The pump history types the engine reads, by pumpX2's (and the pump's) type id. */
+    val TYPE_IDS: List<Int> = listOf(279, 256, 399, 372, 16, 20, 64, 65, 66, 33, 61, 63, 11, 229)
+
+    /**
+     * The record for one pump event: `name`, `seqNum`, `pumpTimeSec` (the pump's
+     * wall clock, seconds since 2008) and the event's fields, or null for an event
+     * the engine does not read.
+     */
+    fun record(log: HistoryLog): Map<String, Any>? {
+        val fields: Pair<String, Map<String, Any>> = when (log) {
+            is BasalDeliveryHistoryLog -> "LidBasalDelivery" to mapOf(
+                "commandedRateSourceRaw" to log.commandedRateSource,
+                "commandedRate" to log.commandedRate,
+                "profileBasalRate" to log.profileBasalRate,
+                "algorithmRate" to log.algorithmRate,
+                "tempRate" to log.tempRate,
+            )
+            is DexcomG6CGMHistoryLog -> "LidCgmDataGxb" to mapOf(
+                "glucoseValueStatusRaw" to log.glucoseValueStatusRaw,
+                "cgmDataTypeRaw" to log.cgmDataTypeRaw,
+                "currentGlucoseDisplayValue" to log.currentGlucoseDisplayValue,
+                "egvTimeStamp" to log.timeStampSeconds,
+                "interval" to log.interval,
+            )
+            is DexcomG7CGMHistoryLog -> "LidCgmDataG7" to mapOf(
+                "glucoseValueStatusRaw" to log.glucoseValueStatusRaw,
+                "cgmDataTypeRaw" to log.cgmDataTypeRaw,
+                "currentGlucoseDisplayValue" to log.currentGlucoseDisplayValue,
+                "egvTimeStamp" to log.egvTimestamp,
+                "interval" to log.interval,
+            )
+            // pumpX2 reads status and data type as one short; tconnectsync's status is its low byte.
+            is CgmDataFsl2HistoryLog -> "LidCgmDataFsl2" to mapOf(
+                "glucoseValueStatusRaw" to (log.status and 0xFF),
+                "currentGlucoseDisplayValue" to log.value,
+                "egvTimeStamp" to log.timestamp,
+            )
+            is BGHistoryLog -> "LidBgReadingTaken" to mapOf(
+                "bg" to log.bg,
+                "iob" to exact(log.iob),
+                "isf" to log.isf,
+                "targetBg" to log.targetBG,
+            )
+            is BolusCompletedHistoryLog -> "LidBolusCompleted" to mapOf(
+                "bolusId" to log.bolusId,
+                "completionStatusRaw" to log.completionStatusId,
+                "insulinDelivered" to exact(log.insulinDelivered),
+                "insulinRequested" to exact(log.insulinRequested),
+                "iob" to exact(log.iob),
+            )
+            is BolusRequestedMsg1HistoryLog -> "LidBolusRequestedMsg1" to mapOf(
+                "bolusId" to log.bolusId,
+                "carbAmount" to log.carbAmount,
+                "bg" to log.bg,
+                "iob" to exact(log.iob),
+                "carbRatioRaw" to log.carbRatio,
+            )
+            is BolusRequestedMsg2HistoryLog -> "LidBolusRequestedMsg2" to mapOf(
+                "bolusId" to log.bolusId,
+                "optionsRaw" to log.options,
+                "standardPercent" to log.standardPercent,
+                "duration" to log.duration,
+                "isf" to log.isf,
+                "targetBg" to log.targetBG,
+                "userOverrideRaw" to if (log.userOverride) 1 else 0,
+                "declinedCorrectionRaw" to if (log.declinedCorrection) 1 else 0,
+                "selectedIobRaw" to log.selectedIOB,
+            )
+            is BolusRequestedMsg3HistoryLog -> "LidBolusRequestedMsg3" to mapOf(
+                "bolusId" to log.bolusId,
+                "foodBolusSize" to exact(log.foodBolusSize),
+                "correctionBolusSize" to exact(log.correctionBolusSize),
+                "totalBolusSize" to exact(log.totalBolusSize),
+            )
+            is CartridgeFilledHistoryLog -> "LidCartridgeFilled" to emptyMap()
+            is CannulaFilledHistoryLog -> "LidCannulaFilled" to emptyMap()
+            is TubingFilledHistoryLog -> "LidTubingFilled" to emptyMap()
+            is PumpingSuspendedHistoryLog -> "LidPumpingSuspended" to emptyMap()
+            // pumpX2 does not read Exercise's planned minutes: tconnectsync's
+            // big-endian short at 18, which is the little-endian short at 20 here.
+            is ControlIQUserModeChangeHistoryLog -> "LidAaUserModeChange" to mapOf(
+                "currentUserModeRaw" to log.currentUserMode,
+                "previousUserModeRaw" to log.previousUserMode,
+                "exerciseTime" to Bytes.readShort(log.cargo, 20),
+            )
+            else -> return null
+        }
+        return mapOf(
+            "name" to fields.first,
+            "seqNum" to log.sequenceNum,
+            "pumpTimeSec" to log.pumpTimeSec,
+        ) + fields.second
+    }
+
+    /**
+     * The pump's 32-bit float as the exact double tconnectsync reads, so 1.15 U
+     * stays 1.149999976158142 as on the website and never turns into 1.15.
+     */
+    private fun exact(value: Float): Double = value.toDouble()
+}

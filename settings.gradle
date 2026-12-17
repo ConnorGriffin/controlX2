@@ -37,3 +37,5 @@ if (providers.gradleProperty('harmonic.engineBench').getOrElse('false') == 'true
 include ':harmonic-bolus'
 // Harmonic: the watch's messages, phone side (issue #8).
 include ':harmonic-watch'
+// Harmonic: the engine's store on the phone (issue #11).
+include ':harmonic-data'

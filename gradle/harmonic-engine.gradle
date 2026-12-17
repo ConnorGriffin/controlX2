@@ -1,0 +1,62 @@
+// Harmonic's engine, for every module that runs it on the phone: the pinned
+// commit of harmonichq/harmonic, extracted into this module's build folder.
+// See docs/phone-engine.md.
+//
+// The build fetches the commit from GitHub, or reads it from a local clone given
+// with -Pharmonic.engineDir=<path>. Either way only that commit is read, through
+// `git archive`, so a dirty or checked-out-elsewhere clone changes nothing.
+// -Pharmonic.engineRef=<commit> moves the pin.
+//
+// After `apply from:` the module has:
+//   harmonicEngine.ref     the pinned commit
+//   harmonicEngine.python  folder holding `ciq_autotune/`, for Chaquopy's sourceSets
+//   harmonicEngine.assets  folder holding the synthetic `harmonic.sqlite`
+//   fetchHarmonicEngine    the task that fills both
+
+def engineRef = providers.gradleProperty('harmonic.engineRef')
+        .getOrElse('c78047a81e1658950c64ce734d1be3206af89639')
+def engineDir = providers.gradleProperty('harmonic.engineDir').getOrElse('')
+def engineUrl = 'https://github.com/harmonichq/harmonic.git'
+def engineOut = layout.buildDirectory.dir('harmonic-engine')
+
+ext.harmonicEngine = [
+        ref   : engineRef,
+        out   : engineOut,
+        python: layout.buildDirectory.dir('harmonic-engine/python'),
+        assets: layout.buildDirectory.dir('harmonic-engine/assets'),
+]
+
+tasks.register('fetchHarmonicEngine') {
+    description = 'Extracts the pinned engine and its synthetic database.'
+    inputs.property('ref', engineRef)
+    inputs.property('dir', engineDir)
+    outputs.dir(engineOut.map { it.dir('python') })
+    outputs.file(engineOut.map { it.file('assets/harmonic.sqlite') })
+    def out = engineOut.get().asFile
+    def ops = project.services.get(org.gradle.process.ExecOperations)
+    def fs = project.services.get(FileSystemOperations)
+    doLast {
+        def repo = engineDir ?: new File(out, 'git').path
+        if (!engineDir) {
+            if (!new File(repo, 'HEAD').exists()) {
+                ops.exec { commandLine 'git', 'init', '--bare', '--quiet', repo }
+            }
+            ops.exec { commandLine 'git', '-C', repo, 'fetch', '--quiet', '--depth', '1', engineUrl, engineRef }
+        }
+        def python = new File(out, 'python')
+        def assets = new File(out, 'assets')
+        fs.delete { delete python, assets }
+        python.mkdirs()
+        assets.mkdirs()
+        def archive = new File(out, 'engine.tar')
+        ops.exec {
+            commandLine 'git', '-C', repo, 'archive', '--output', archive.path, engineRef,
+                    'ciq_autotune', 'mockups/qa-e2e.synthetic/harmonic.sqlite'
+        }
+        ops.exec { commandLine 'tar', '-x', '-f', archive.path, '-C', out.path, 'ciq_autotune' }
+        ops.exec { commandLine 'tar', '-x', '-f', archive.path, '-C', out.path, 'mockups' }
+        new File(out, 'ciq_autotune').renameTo(new File(python, 'ciq_autotune'))
+        new File(out, 'mockups/qa-e2e.synthetic/harmonic.sqlite').renameTo(new File(assets, 'harmonic.sqlite'))
+        fs.delete { delete new File(out, 'mockups'), archive }
+    }
+}
