@@ -19,4 +19,5 @@ Real glucose, insulin, carb or account data; passwords or tokens; pump serial nu
 ## Working rules
 
 - Agents use an emulator, made-up data and a fake pump. They never install on Connor's phone, pair with a real pump, or send anything to one.
+- To test with the watch, link the emulator to the Connect IQ simulator: [`docs/watch-simulator.md`](watch-simulator.md).
 - The coordinator reviews and merges. Steps only Connor can do are listed in the spec.

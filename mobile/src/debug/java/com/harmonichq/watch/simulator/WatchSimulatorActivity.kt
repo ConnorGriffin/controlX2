@@ -1,0 +1,75 @@
+package com.harmonichq.watch.simulator
+
+import android.app.Activity
+import android.graphics.Typeface
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.widget.TextView
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Debug builds only. Starts [WatchSimulator] and shows what the simulated pump
+ * and the made-up readings are doing, once a second. Opened over adb, which
+ * holds DUMP; other apps cannot open it:
+ *
+ *   adb shell am start -n com.harmonichq.android/com.harmonichq.watch.simulator.WatchSimulatorActivity
+ *
+ * Add `--ez stop true` to stop the link. The garmin repo's
+ * `tools/simulator-link.sh` does all of this.
+ */
+class WatchSimulatorActivity : Activity() {
+    private val main = Handler(Looper.getMainLooper())
+    private lateinit var text: TextView
+    private val clock = SimpleDateFormat("HH:mm:ss", Locale.US)
+
+    private val tick = object : Runnable {
+        override fun run() {
+            text.text = status()
+            main.postDelayed(this, 1_000)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        text = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 14f
+            setPadding(32, 96, 32, 32)
+        }
+        setContentView(text)
+        if (intent.getBooleanExtra("stop", false)) WatchSimulator.stop() else WatchSimulator.start(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        main.post(tick)
+    }
+
+    override fun onPause() {
+        main.removeCallbacks(tick)
+        super.onPause()
+    }
+
+    private fun status(): String {
+        val r = WatchSimulator.running ?: return "Watch simulator link: stopped"
+        val reading = r.glucose.latest()
+        val last = r.pump.lastBolus
+        return buildString {
+            appendLine("Watch simulator link (debug build)")
+            appendLine("Connect IQ: tethered, adb port 7381")
+            appendLine()
+            appendLine("Made-up reading: ${reading.mgdl} mg/dL ${reading.trend?.arrow ?: ""} at ${clock.format(Date(reading.timeMs))}")
+            appendLine()
+            appendLine("Simulated pump")
+            appendLine("  On board: ${r.pump.onBoardMilliunits} thousandths")
+            appendLine("  Running: ${r.pump.runningText() ?: "none"}")
+            appendLine("  Last: ${last?.let { "${it.milliunits} thousandths at ${clock.format(Date(it.time * 1000))}" } ?: "none"}")
+            appendLine()
+            appendLine("Pump log")
+            r.pump.events().forEach { appendLine("  $it") }
+        }
+    }
+}
