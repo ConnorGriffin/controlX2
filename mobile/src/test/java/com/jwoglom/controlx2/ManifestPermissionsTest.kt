@@ -55,7 +55,7 @@ class ManifestPermissionsTest {
             "android.permission.INTERNET",
             // Merged in by libraries at every SDK
             "android.permission.BLUETOOTH_ADVERTISE", // blessed-android
-            "com.jwoglom.controlx2.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION", // androidx.core
+            "com.harmonichq.android.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION", // androidx.core
         )
 
         // Only present on API <= 30. BLUETOOTH and BLUETOOTH_ADMIN are
