@@ -1,0 +1,27 @@
+# Testing with the watch simulator
+
+Harmonic's debug build can talk to the Garmin watch app running in Connect IQ's simulator on the Mac, with the phone app in an Android emulator. The runbook and the script that sets it up are in the garmin repo: [`docs/simulator.md`](https://github.com/harmonichq/garmin/blob/main/docs/simulator.md) and `tools/simulator-link.sh`.
+
+## What the debug build adds
+
+- A screen that only adb can open: `com.harmonichq.watch.simulator.WatchSimulatorActivity`, in `mobile/src/debug`. Release builds do not have it.
+
+  ```bash
+  adb -s emulator-5620 shell am start -n com.harmonichq.android/com.harmonichq.watch.simulator.WatchSimulatorActivity
+  ```
+
+- The screen runs Harmonic's own watch link, bolus layer and ControlX2's calculator, with two stand-ins:
+  - **Simulated pump** (`SimulatedPump`). It answers the PumpX2 messages those ask for, 300 ms later, and delivers a bolus at 0.05 U a second, so there is time to cancel one. Its bolus settings are made up: 1 U per 10 g, target 110 mg/dL, 1 U per 40 mg/dL.
+  - **Made-up readings** (`MadeUpGlucose`). One reading every 5 minutes, on a slow wave between about 80 and 200 mg/dL.
+
+  Nothing on the screen reaches Bluetooth, a pump, Dexcom or Tandem.
+- Garmin's SDK runs in its tethered mode (`SdkGarminConnect(context, toSimulator = true)`). Harmonic listens on port 7381; `adb -s <emulator> forward tcp:7381 tcp:7381` joins it to the simulator.
+- The screen stops the app's normal watch link first: Garmin's SDK is one per process. Use a fresh emulator install, with no pump paired.
+
+## What to know
+
+- In tethered mode every message from the simulator carries an empty app id, so the link listens under that id.
+- The tethered SDK holds each message about 7 seconds ("Simulating BLE"), so answers on the watch take 7 to 15 seconds.
+- Do not reinstall or stop Harmonic while the simulator is connected. In one run, the simulator then stopped loading apps until it was restarted.
+- Every adb command names the emulator: Connor's phone is often attached. Take `/tmp/harmonic-emulator.lock` before starting an emulator, and run one at a time.
+- `adb -s emulator-5620 logcat -s WatchSimulator WatchLink BolusRequests ConnectIqWatch ConnectIQ-AdbConnection` shows the phone's side. `WatchSimulator` lines are the simulated pump's.

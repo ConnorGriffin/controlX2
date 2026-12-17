@@ -8,5 +8,11 @@
             android:name=".sync.tandemsource.TandemSourceDryRunReceiver"
             android:exported="true"
             android:permission="android.permission.DUMP" />
+        <!-- Debug builds only: the watch link joined to the Connect IQ simulator, with a
+             simulated pump and made-up readings, opened over adb (DUMP, as above). -->
+        <activity
+            android:name="com.harmonichq.watch.simulator.WatchSimulatorActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
     </application>
 </manifest>

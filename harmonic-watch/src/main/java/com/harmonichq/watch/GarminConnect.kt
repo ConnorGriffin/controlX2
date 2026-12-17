@@ -28,12 +28,21 @@ interface GarminConnect {
 }
 
 /**
- * Garmin's Connect IQ companion SDK, in its wireless mode. The SDK must be
- * started on the main thread, so [start] and [stop] run there.
+ * Garmin's Connect IQ companion SDK. The app uses its wireless mode, through
+ * Garmin Connect. Its tethered mode talks to the Connect IQ simulator over adb
+ * instead (port 7381): [toSimulator]. Only the debug build's watch simulator link uses it.
+ * The SDK is one per process: asking for the other mode shuts the first one
+ * down. It must be started on the main thread, so [start] and [stop] run there.
  */
-class SdkGarminConnect(private val context: Context) : GarminConnect {
+class SdkGarminConnect(private val context: Context, toSimulator: Boolean = false) : GarminConnect {
     private val app = IQApp(WatchLink.APP_ID)
-    private val ciq: ConnectIQ = ConnectIQ.getInstance(context, ConnectIQ.IQConnectType.WIRELESS)
+    // The tethered SDK labels every message from the simulator with an empty app id
+    // ("Simulator App"), and hands a message only to the listener for its app id.
+    private val heardFrom = if (toSimulator) IQApp("") else app
+    private val ciq: ConnectIQ = ConnectIQ.getInstance(
+        context,
+        if (toSimulator) ConnectIQ.IQConnectType.TETHERED else ConnectIQ.IQConnectType.WIRELESS,
+    )
     private val main = Handler(Looper.getMainLooper())
 
     override fun start(ready: () -> Unit, gone: (String) -> Unit) {
@@ -57,7 +66,7 @@ class SdkGarminConnect(private val context: Context) : GarminConnect {
     override fun listen(heard: (List<Any?>) -> Unit): Int {
         val devices = ciq.knownDevices.orEmpty()
         for (device in devices) {
-            ciq.registerForAppEvents(device, app) { _, _, messages, status ->
+            ciq.registerForAppEvents(device, heardFrom) { _, _, messages, status ->
                 if (status == ConnectIQ.IQMessageStatus.SUCCESS) heard(messages.orEmpty())
             }
         }
