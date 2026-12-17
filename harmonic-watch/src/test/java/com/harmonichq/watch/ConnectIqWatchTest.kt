@@ -224,43 +224,35 @@ class ConnectIqWatchTest {
         }
     }
 
-    // Watch 16657cc, which worked with the phone before #32, showed no state with the phone after it:
-    // a state on every reading to a watch app that is closed leaves the watch taking in none.
-    @Test fun `a new reading is not sent to a watch app that has not spoken in 15 minutes`() = runTest {
+    @Test fun `each new reading is sent, even long after the watch last spoke`() = runTest {
+        running {
+            garmin.ready()
+            runCurrent()
+            advanceTimeBy(ConnectIqWatch.AWAKE_MS + ConnectIqWatch.STATE_EVERY_MS)
+            assertTrue("nothing on the minute without the watch", garmin.sent.none { it["type"] == "state" })
+
+            feed.changes.value = GlucoseReading(System.currentTimeMillis(), 120, Trend.FLAT)
+            runCurrent()
+            assertEquals(1, garmin.sent.count { it["type"] == "state" })
+
+            advanceTimeBy(ConnectIqWatch.STATE_EVERY_MS * 3)
+            assertEquals("still nothing on the minute", 1, garmin.sent.count { it["type"] == "state" })
+        }
+    }
+
+    @Test fun `a new reading that does not reach a closed watch app is sent again 5 seconds later`() = runTest {
         running {
             garmin.ready()
             runCurrent()
             advanceTimeBy(ConnectIqWatch.AWAKE_MS + ConnectIqWatch.STATE_EVERY_MS)
 
-            feed.changes.value = GlucoseReading(System.currentTimeMillis(), 120, Trend.FLAT)
-            runCurrent()
-            assertTrue(garmin.sent.none { it["type"] == "state" })
-
-            garmin.heard(listOf(request("refresh", "r1")))
-            runCurrent()
-            assertEquals("the watch asking gets the state", 1, garmin.sent.count { it["type"] == "state" })
-        }
-    }
-
-    @Test fun `a new reading is sent at once to a watch app that spoke lately`() = runTest {
-        running {
-            heardFrom()
-            feed.changes.value = GlucoseReading(System.currentTimeMillis(), 120, Trend.FLAT)
-            runCurrent()
-            assertEquals(1, garmin.sent.count { it["type"] == "state" })
-        }
-    }
-
-    @Test fun `a state that does not reach a watch app gone quiet is not sent again`() = runTest {
-        running {
-            heardFrom()
-            advanceTimeBy(ConnectIqWatch.AWAKE_MS - ConnectIqWatch.RESEND_MS / 2)
-            garmin.sent.clear()
             garmin.fails = 1
             feed.changes.value = GlucoseReading(System.currentTimeMillis(), 120, Trend.FLAT)
             runCurrent()
-            advanceTimeBy(ConnectIqWatch.RESEND_MS + 1)
             assertTrue(garmin.sent.none { it["type"] == "state" })
+
+            advanceTimeBy(ConnectIqWatch.RESEND_MS + 1)
+            assertEquals(1, garmin.sent.count { it["type"] == "state" })
         }
     }
 
@@ -320,7 +312,8 @@ class ConnectIqWatchTest {
     @Test fun `each state sent is logged with how many readings it carries and the newest one's age, never a glucose value`() = runTest {
         val lines = logged {
             running {
-                heardFrom()
+                garmin.ready()
+                runCurrent()
                 val reading = GlucoseReading(System.currentTimeMillis() - 3 * 60_000L, 187, Trend.FLAT)
                 readings += reading
                 feed.changes.value = reading
@@ -334,8 +327,6 @@ class ConnectIqWatchTest {
     @Test fun `a state dropped because Garmin Connect is not ready is logged`() = runTest {
         val lines = logged {
             running {
-                heardFrom()
-                garmin.gone("shut down")
                 feed.changes.value = GlucoseReading(System.currentTimeMillis(), 120, Trend.FLAT)
                 runCurrent()
             }
