@@ -66,12 +66,14 @@ fun PumpPage(
     now: Instant = Instant.now(),
 ) {
     // Each minute while the app is in front, as ControlX2's Dashboard reads; not in the background.
+    // The profile is read on opening and on each return to the front only.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(pump, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            pump.refresh(profile = true)
             while (true) {
-                pump.refresh()
                 delay(60_000)
+                pump.refresh(profile = false)
             }
         }
     }
@@ -243,7 +245,7 @@ private fun Profile(profile: PumpProfile, live: Boolean) {
     HarmonicCard {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(profile.name, style = HarmonicType.Body.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f))
+                Text(profile.name, style = HarmonicType.Body.copy(color = ink, fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f))
                 Text("Active profile", style = HarmonicType.Secondary.copy(fontSize = 13.sp))
             }
             Row(Modifier.padding(top = 10.dp, bottom = 2.dp)) {

@@ -27,7 +27,6 @@ internal val Terms = listOf(
     "Control-IQ" to "Tandem's automated insulin delivery, which adjusts the programmed basal in real time.",
     "Correction factor" to "How far one unit of insulin drops glucose, in mg/dL.",
     "Insulin left" to "Units left in the cartridge, as the pump reports them.",
-    "Pairing code" to "The code the pump shows to connect a phone: 6 digits or 16 characters.",
     "Sensor" to "The CGM sensor, and the time left in its session.",
     "Site and cartridge" to "How long since the cartridge was last filled.",
     "Tandem Source" to "Tandem's online platform that holds pump and CGM history.",

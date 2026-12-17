@@ -178,6 +178,23 @@ class PumpScreensTest {
     }
 
     @Test
+    fun theProfileIsReadOnOpenAndReturnNotEachMinute() {
+        val pump = FakePump(Made.connected)
+        open(pump)
+        rule.onNodeWithContentDescription("Pump").performClick()
+        rule.waitForIdle()
+        assertEquals(1, pump.profileReads)
+        rule.mainClock.advanceTimeBy(120_000)
+        assertEquals(1, pump.profileReads)
+        assertTrue(pump.refreshes >= 3)
+
+        background()
+        foreground()
+        rule.waitForIdle()
+        assertEquals(2, pump.profileReads)
+    }
+
+    @Test
     fun couldNotConnectTakesANewCodeOfEitherKind() {
         val pump = FakePump(Made.notConnected)
         openPairPump(pump)
@@ -238,6 +255,8 @@ class PumpScreensTest {
         rule.onNodeWithText("Glossary").performClick()
         rule.onNodeWithText("Control-IQ").assertExists()
         rule.onNodeWithText("Grams of carb covered by one unit of insulin.").assertExists()
+        // The app never shows the words "pairing code"; its page says Code.
+        rule.onNodeWithText("Pairing code").assertDoesNotExist()
         rule.onNodeWithContentDescription("Back").performClick()
         rule.onNodeWithText("Send a problem report").assertExists()
     }

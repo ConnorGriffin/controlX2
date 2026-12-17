@@ -44,8 +44,8 @@ import java.time.temporal.ChronoUnit
  *
  * Reading: [status] follows ControlX2's [DataStore], which its pump connection fills, and the
  * newest cartridge fill in its history log. [refresh] asks the pump for the Dashboard's reads
- * and reads the profile again as ControlX2's Profiles pull-to-refresh does; the last profile
- * stays on show until the new one has arrived.
+ * and, when asked, reads the profile again as ControlX2's Profiles pull-to-refresh does; the last
+ * profile stays on show until the new one has arrived.
  *
  * Pairing drives ControlX2's own pairing: its pump finder, its [PumpSetupStage] and the
  * `set-pairing-code` message that `MainActivity` hands to `PairingCodeEntry`. Where pairing
@@ -110,9 +110,11 @@ class ControlX2PumpLink(
         }
     }
 
-    override fun refresh() {
+    override fun refresh(profile: Boolean) {
         if (ds.pumpConnected.value != true) return
         sendPumpCommands(SendType.STANDARD, dashboardCommands)
+        // Only on open and return: a complete profile is uploaded to Nightscout each time it is read.
+        if (!profile) return
         // ControlX2's Profiles pull-to-refresh: its profile reader starts again, past the cache.
         profileRequestsSent.clear()
         val first = IDPManager().nextMessages()
@@ -163,6 +165,7 @@ class ControlX2PumpLink(
     private fun pairedAndConnected() = prefs.pumpSetupComplete() && ds.pumpConnected.value == true
 
     private fun begin(a: Attempt) {
+        last = a
         unsent = a
         pairing = Pairing.Connecting
         timeouts.removeCallbacksAndMessages(null)

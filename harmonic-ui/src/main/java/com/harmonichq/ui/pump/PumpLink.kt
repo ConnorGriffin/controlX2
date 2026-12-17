@@ -14,8 +14,11 @@ interface PumpLink {
     val status: PumpStatus
     val pairing: Pairing
 
-    /** Asks the pump for what the Pump tab shows. Called when the tab opens and each minute it stays open. */
-    fun refresh()
+    /**
+     * Asks the pump for what the Pump tab shows: when the tab opens or the app returns to the front
+     * with [profile] true, and each minute after with it false. The profile is read only with it true.
+     */
+    fun refresh(profile: Boolean)
 
     /** Pairs with the code shown on the pump: six digits, or sixteen characters when [long]. */
     fun pair(code: String, long: Boolean)
@@ -30,7 +33,7 @@ interface PumpLink {
     object None : PumpLink {
         override val status = PumpStatus()
         override val pairing = Pairing.Ready
-        override fun refresh() {}
+        override fun refresh(profile: Boolean) {}
         override fun pair(code: String, long: Boolean) {}
         override fun tryAgain() {}
         override fun leave() {}

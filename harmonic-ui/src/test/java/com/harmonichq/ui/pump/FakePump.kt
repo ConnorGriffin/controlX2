@@ -16,10 +16,11 @@ class FakePump(status: PumpStatus = Made.connected, pairing: Pairing = Pairing.R
     override var pairing by mutableStateOf(pairing)
     val codes = mutableListOf<Pair<String, Boolean>>()
     var refreshes = 0
+    var profileReads = 0
     var triedAgain = 0
     var left = 0
 
-    override fun refresh() { refreshes++ }
+    override fun refresh(profile: Boolean) { refreshes++; if (profile) profileReads++ }
     override fun pair(code: String, long: Boolean) { codes += code to long; pairing = Pairing.Connecting }
     override fun tryAgain() { triedAgain++ }
     override fun leave() { left++ }

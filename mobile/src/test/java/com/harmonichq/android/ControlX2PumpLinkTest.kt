@@ -128,10 +128,10 @@ class ControlX2PumpLinkTest {
     @Test
     fun refreshAsksOnlyAConnectedPump() {
         val link = link()
-        link.refresh()
+        link.refresh(profile = true)
         assertTrue(asked.isEmpty())
         ds.pumpConnected.value = true
-        link.refresh()
+        link.refresh(profile = true)
         assertTrue(asked.isNotEmpty())
     }
 
@@ -142,7 +142,7 @@ class ControlX2PumpLinkTest {
         ds.idpManager.value = profile("Weekday", 800)
         asked.clear()
 
-        link.refresh()
+        link.refresh(profile = true)
 
         // As ControlX2's Profiles pull-to-refresh: its profile reader starts over, past the cache.
         assertEquals(null, ds.idpManager.value)
@@ -153,6 +153,22 @@ class ControlX2PumpLinkTest {
         ds.idpManager.value = profile("Weekend", 950)
         assertEquals("Weekend", link.status.profile?.name)
         assertEquals(950, link.status.profile?.segments?.first()?.basalMilliunits)
+    }
+
+    @Test
+    fun theMinuteReadLeavesTheProfileAlone() {
+        // Re-reading the profile would upload it to Nightscout again, so only opening and returning do it.
+        val link = link()
+        ds.pumpConnected.value = true
+        val weekday = profile("Weekday", 800)
+        ds.idpManager.value = weekday
+        asked.clear()
+
+        link.refresh(profile = false)
+
+        assertSame(weekday, ds.idpManager.value)
+        assertEquals(listOf(SendType.STANDARD), asked.map { it.first })
+        assertEquals("Weekday", link.status.profile?.name)
     }
 
     @Test
@@ -419,6 +435,29 @@ class ControlX2PumpLinkTest {
         assertEquals(Pairing.Ready, link(later).pairing)
         found(later)
         assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun afterStartingOversRestartCouldNotConnectAndTryAgainStillWork() {
+        pairedButNotConnected()
+        val before = link()
+        before.pair("417256", long = false)
+        waitOut()
+        before.tryAgain()
+        sent.clear()
+
+        // The restart: the finder never finds the pump.
+        val restarted = DataStore()
+        val after = link(restarted)
+        assertEquals(Pairing.Connecting, after.pairing)
+        restarted.pumpSetupStage.value = PumpSetupStage.PUMP_FINDER_SEARCHING_FOR_PUMPS
+        waitOut()
+        assertEquals(Pairing.CouldNotConnect, after.pairing)
+
+        after.tryAgain()
+        assertEquals(listOf(MessagePaths.TO_SERVER_APP_RELOAD to ""), sent)
+        assertEquals("417256", PumpState.getPairingCode(context))
+        assertEquals(Pairing.Connecting, after.pairing)
     }
 
     @Test

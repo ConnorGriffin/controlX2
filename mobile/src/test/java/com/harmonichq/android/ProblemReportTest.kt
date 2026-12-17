@@ -2,6 +2,7 @@ package com.harmonichq.android
 
 import android.content.Context
 import android.content.Intent
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.jwoglom.controlx2.Prefs
@@ -56,13 +57,55 @@ class ProblemReportTest {
         assertTrue("/to-server/set-pairing-code" in text)
     }
 
+    // Codes ControlX2 and the pump library log in their own words, after the code is no longer stored.
     @Test
-    fun itOpensTheShareSheetAddressedToNoOne() {
+    fun aSavedCodeControlX2PairsWithIsRemoved() = assertRemoved(
+        "12:00:01 I Pairing with saved code: 417256 centralChallenge: CentralChallengeResponse[appInstanceId=1]",
+        "417256",
+    )
+
+    @Test
+    fun aShortCodeThePumpLibraryPairsWithIsRemoved() = assertRemoved(
+        "12:00:01 I PUMP-PAIR(SHORT_6CHAR, BOOTSTRAP, pairingCode=417256)",
+        "417256",
+    )
+
+    @Test
+    fun aLongCodeThePumpLibraryPairsWithIsRemoved() = assertRemoved(
+        "12:00:01 I PUMP-PAIR(LONG_16CHAR, a1b2c3d4e5f6g7h8)",
+        "a1b2c3d4e5f6g7h8",
+    )
+
+    @Test
+    fun aNonceThePumpLibraryLogsIsRemoved() = assertRemoved(
+        "12:00:01 I JpakeServerNonce=00112233445566778899aabbccddeeff",
+        "00112233445566778899aabbccddeeff",
+    )
+
+    private fun assertRemoved(line: String, value: String) {
+        log("debugLog-MUA.txt", line, "12:00:06 I pump connected")
+        val text = report()
+        assertFalse("$value is in the report: $text", value in text)
+        assertTrue("12:00:06 I pump connected" in text)
+    }
+
+    @Test
+    fun itOpensTheShareSheetAddressedToNoOneOnceTheReportIsReady() {
         log("debugLog-MUA.txt", "12:00:06 I pump connected")
+        val app = shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>())
 
         shareProblemReport(context)
 
-        val chooser = shadowOf(androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()).nextStartedActivity
+        // The logs are scrubbed and zipped off the main thread; the share sheet opens when they are done.
+        assertNull(app.peekNextStartedActivity())
+        var chooser: Intent? = null
+        val until = System.currentTimeMillis() + 5_000
+        while (chooser == null && System.currentTimeMillis() < until) {
+            shadowOf(Looper.getMainLooper()).idle()
+            chooser = app.nextStartedActivity
+            if (chooser == null) Thread.sleep(10)
+        }
+        chooser!!
         assertEquals(Intent.ACTION_CHOOSER, chooser.action)
         val send = chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)!!
         assertEquals(Intent.ACTION_SEND, send.action)
