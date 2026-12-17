@@ -74,7 +74,8 @@ class EngineAnswersDeviceTest {
         waitFor("every piece") { overview.takeIf { !it.updating } }
         val answers = Window.entries.associateWith { w -> onMain { overview.answer(w)!! } }
         assertEquals(98.6, answers.getValue(Window.Days14).outcomes.metrics.tir!!, 0.0)
-        assertEquals(4033, answers.getValue(Window.Days14).outcomes.metrics.nReadings)
+        // The disputed reading has no value, so it is not counted.
+        assertEquals(4032, answers.getValue(Window.Days14).outcomes.metrics.nReadings)
         assertEquals(99.4, answers.getValue(Window.Days30).outcomes.metrics.tir!!, 0.0)
         assertEquals(48, answers.getValue(Window.Days90).basal.size)
 
@@ -116,7 +117,7 @@ class EngineAnswersDeviceTest {
 
     @Test
     fun carbsAreLoggedWhileInsightsReads() = runBlocking {
-        // Between the parts of Insights' read, carbs are logged at once: the read holds no writer there.
+        // Carbs logged between the parts of Insights' read land at once, and the read goes on.
         var logged = 0
         HarmonicData.insights(context) {
             if (logged++ == 0) withTimeout(10_000) { HarmonicData.logCarbs(context, System.currentTimeMillis(), 30.0) }
