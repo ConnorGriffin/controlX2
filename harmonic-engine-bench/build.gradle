@@ -1,0 +1,123 @@
+// The engine-on-the-phone test (issue #10). Included only with
+// -Pharmonic.engineBench=true; see docs/phone-engine.md.
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'com.chaquo.python' version '17.2.0'
+}
+
+// The pinned engine: a commit of harmonichq/harmonic. The build fetches it from
+// GitHub, or reads it from a local clone given with -Pharmonic.engineDir=<path>.
+// Either way only that commit is read, through `git archive`, so a dirty or
+// checked-out-elsewhere clone changes nothing.
+def engineRef = providers.gradleProperty('harmonic.engineRef')
+        .getOrElse('c78047a81e1658950c64ce734d1be3206af89639')
+def engineDir = providers.gradleProperty('harmonic.engineDir').getOrElse('')
+def engineUrl = 'https://github.com/harmonichq/harmonic.git'
+// Python on the build machine, the same minor version as the app's.
+def pythonVersion = '3.14'
+def hostPython = providers.gradleProperty('harmonic.buildPython').getOrElse("python${pythonVersion}")
+
+def engineOut = layout.buildDirectory.dir('harmonic-engine')
+def engineSrc = layout.buildDirectory.dir('harmonic-engine/python')
+def engineAssets = layout.buildDirectory.dir('harmonic-engine/assets')
+
+android {
+    namespace 'com.harmonichq.enginebench'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.harmonichq.enginebench'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1'
+        ndk {
+            // 64-bit ARM is the S22; x86_64 is an Intel emulator.
+            abiFilters 'arm64-v8a', 'x86_64'
+        }
+    }
+    sourceSets {
+        main {
+            assets.srcDir engineAssets
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+    kotlinOptions {
+        jvmTarget = '11'
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = pythonVersion
+        buildPython(hostPython)
+    }
+    sourceSets {
+        main {
+            srcDir engineSrc
+        }
+    }
+}
+
+def fetchHarmonicEngine = tasks.register('fetchHarmonicEngine') {
+    description = 'Extracts the pinned engine and its synthetic database.'
+    inputs.property('ref', engineRef)
+    inputs.property('dir', engineDir)
+    outputs.dir(engineOut.map { it.dir('python') })
+    outputs.file(engineOut.map { it.file('assets/harmonic.sqlite') })
+    def out = engineOut.get().asFile
+    def ops = project.services.get(org.gradle.process.ExecOperations)
+    def fs = project.services.get(FileSystemOperations)
+    doLast {
+        def repo = engineDir ?: new File(out, 'git').path
+        if (!engineDir) {
+            if (!new File(repo, 'HEAD').exists()) {
+                ops.exec { commandLine 'git', 'init', '--bare', '--quiet', repo }
+            }
+            ops.exec { commandLine 'git', '-C', repo, 'fetch', '--quiet', '--depth', '1', engineUrl, engineRef }
+        }
+        def python = new File(out, 'python')
+        def assets = new File(out, 'assets')
+        fs.delete { delete python, assets }
+        python.mkdirs()
+        assets.mkdirs()
+        def archive = new File(out, 'engine.tar')
+        ops.exec {
+            commandLine 'git', '-C', repo, 'archive', '--output', archive.path, engineRef,
+                    'ciq_autotune', 'mockups/qa-e2e.synthetic/harmonic.sqlite'
+        }
+        ops.exec { commandLine 'tar', '-x', '-f', archive.path, '-C', out.path, 'ciq_autotune' }
+        ops.exec { commandLine 'tar', '-x', '-f', archive.path, '-C', out.path, 'mockups' }
+        new File(out, 'ciq_autotune').renameTo(new File(python, 'ciq_autotune'))
+        new File(out, 'mockups/qa-e2e.synthetic/harmonic.sqlite').renameTo(new File(assets, 'harmonic.sqlite'))
+        fs.delete { delete new File(out, 'mockups'), archive }
+    }
+}
+
+def computeReferenceAnswers = tasks.register('computeReferenceAnswers', Exec) {
+    description = "The computer's answers: the same harness and engine on this machine's Python."
+    dependsOn fetchHarmonicEngine
+    def harness = file('src/main/python/harmonic_bench.py')
+    def out = engineOut.get().asFile
+    inputs.file(harness)
+    inputs.property('ref', engineRef)
+    outputs.file(new File(out, 'assets/reference.json'))
+    workingDir out
+    commandLine hostPython, '-I', harness.path, '--engine', new File(out, 'python').path,
+            '--db', new File(out, 'assets/harmonic.sqlite').path,
+            '--reference', new File(out, 'assets/reference.json').path, '--engine-ref', engineRef,
+            '--copies', '1,3,9'
+}
+
+tasks.named('preBuild') { dependsOn computeReferenceAnswers }
+tasks.configureEach { task ->
+    if (task.name.contains('Python') || task.name.endsWith('Assets')) {
+        if (task.name != 'fetchHarmonicEngine' && task.name != 'computeReferenceAnswers') {
+            task.dependsOn computeReferenceAnswers
+        }
+    }
+}
