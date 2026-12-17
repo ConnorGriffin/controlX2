@@ -135,7 +135,7 @@ internal fun GlucoseChart(model: NowModel, hours: Int, modifier: Modifier = Modi
 private fun value(r: GlucoseReading) = r.mgdl ?: if (r.bound == Bound.BELOW) 40 else 400
 
 /** The line through [p], smoothed as the pictures smooth it. */
-private fun smooth(p: List<Offset>) = Path().apply {
+internal fun smooth(p: List<Offset>) = Path().apply {
     moveTo(p[0].x, p[0].y)
     for (i in 0 until p.size - 1) {
         val a = p[maxOf(i - 1, 0)]
@@ -147,7 +147,7 @@ private fun smooth(p: List<Offset>) = Path().apply {
 }
 
 /** Strokes [path] yellow above [high], green between, red under [low]. */
-private fun DrawScope.banded(path: Path, high: Float, low: Float, width: Float) {
+internal fun DrawScope.banded(path: Path, high: Float, low: Float, width: Float) {
     val stroke = Stroke(width, cap = StrokeCap.Round)
     clipRect(top = -width, bottom = high) { drawPath(path, LineHigh, style = stroke) }
     clipRect(top = high, bottom = low) { drawPath(path, LineInRange, style = stroke) }
