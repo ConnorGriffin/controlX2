@@ -2,7 +2,8 @@
 
 Run by Gradle (`:harmonic-data:testPython`), which puts the pinned engine and this
 module's Python on the path and names the synthetic database in
-HARMONIC_SYNTHETIC_DB. Every row here is synthetic.
+HARMONIC_SYNTHETIC_DB, and the test store (the same database plus shapes real stores
+hold, written by real_shapes.py) in HARMONIC_TEST_STORE. Every row here is synthetic.
 """
 
 import contextlib
@@ -312,6 +313,16 @@ class Answers(Folder):
                 self.assertEqual(len(first) + 1, len(store.basal_events()))
 
 
+class RealShapes(Folder):
+    """The test store's shapes, as the engine serves them to the app."""
+
+    def test_a_disputed_reading_is_served_with_no_value(self):
+        path = self.path("harmonic.sqlite")
+        shutil.copyfile(os.environ["HARMONIC_TEST_STORE"], path)
+        cgm = json.loads(answers.day(path, "2024-06-30", saved=False))["answer"]["timeline"]["cgm"]
+        self.assertEqual([{"t": "2024-06-30 08:00:00", "bg": None}], [c for c in cgm if c["bg"] is None])
+
+
 class Server(Folder):
     """Insights and the writes that move follow-up state, through the server's own routes."""
 
@@ -342,6 +353,16 @@ class Server(Folder):
                                                 trial["maturing"]["days_required"]))
         self.assertEqual(("tir", 100.0, 96.1), tuple(trial["reassessment"]["outcomes"][0][k]
                                                      for k in ("key", "before", "after")))
+
+    def test_a_trial_with_no_comparison_is_served_without_one(self):
+        # The test store's Trial has no comparison context, so the engine's comparison is
+        # unavailable and serves no before or after view. The website draws no comparison
+        # unless it is available; Insights is served none.
+        path = self.path("harmonic.sqlite")
+        shutil.copyfile(os.environ["HARMONIC_TEST_STORE"], path)
+        trial = json.loads(server.read(path))["changes"]["trials"][0]
+        self.assertEqual(("carb_ratio-all-20240616080000", 12.0, 10.0, None),
+                         (trial["id"], trial["before"], trial["after"], trial["reassessment"]))
 
     def candidate_row(self, insights, row_id):
         return next(r for r in insights["findings"]["rows"] if r["id"] == row_id)

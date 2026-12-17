@@ -208,9 +208,12 @@ def read(store_path: str) -> str:
     if admission.get("active_kind") == "trial":
         selected = _call(routes[("GET", "/api/verify/trials")], selected=admission["active_id"],
                          kind="trial", assessment="retained")["selected"]
-        reassessment = selected.get("reassessment") or {}
-        if reassessment.get("comparison"):
-            comparison = _comparison(reassessment["comparison"])
+        reassessment = (selected.get("reassessment") or {}).get("comparison") or {}
+        # As the website does: a comparison is drawn only when the engine has one. An
+        # unavailable one (no comparison context, data not yet arrived, ...) serves no
+        # before or after view.
+        if (reassessment.get("availability") or {}).get("state") == "available":
+            comparison = _comparison(reassessment)
 
     return json.dumps({
         "analysis_generation": guided["analysis_generation"],

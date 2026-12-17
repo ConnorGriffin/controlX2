@@ -228,9 +228,10 @@ dependencies {
     // See: https://developer.android.com/distribute/best-practices/launch/distribute-wear
 }
 
-// The smoke test opens the app on the engine's synthetic database, which harmonic-data extracts.
-android.sourceSets.androidTest.assets.srcDir(project(':harmonic-data').layout.buildDirectory.dir('harmonic-engine/assets').get().asFile)
+// The smoke test opens the app on harmonic-data's test store: the engine's synthetic
+// database plus shapes real stores hold that it lacks.
+android.sourceSets.androidTest.assets.srcDir(project(':harmonic-data').layout.buildDirectory.dir('harmonic-test-store').get().asFile)
 tasks.configureEach { task ->
-    if (task.name.contains('AndroidTestAssets')) task.dependsOn ':harmonic-data:fetchHarmonicEngine'
+    if (task.name.contains('AndroidTestAssets')) task.dependsOn ':harmonic-data:testStore'
 }
 

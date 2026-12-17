@@ -44,6 +44,14 @@ class InsightsJsonTest {
     }
 
     @Test
+    fun aTrialWithNoComparisonIsWatchedWithoutOne() {
+        val watched = InsightsModel.of(InsightsJson.read(File(dir, "real-shapes/insights.json").readText()).answers).watched!!
+        assertEquals("carb_ratio-all-20240616080000", watched.trialId)
+        assertEquals(12.0 to 10.0, watched.before to watched.after)
+        assertTrue(watched.rows.isEmpty())
+    }
+
+    @Test
     fun aSnoozeOrDoneNamesTheCardItWasMadeOn() {
         assertEquals(read.answers.guidance.candidates.map { it.subject }.toSet(), read.tokens.keys)
         assertEquals(64, read.tokens.getValue("setting:basal_rate").length)

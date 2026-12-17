@@ -176,7 +176,7 @@ internal object EngineJson {
         return DayAnswer(
             date = date,
             timeline = Timeline(
-                cgm = t.getJSONArray("cgm").objects().map(::cgm),
+                cgm = t.getJSONArray("cgm").objects().mapNotNull(::cgm),
                 boluses = t.getJSONArray("boluses").objects().map {
                     Bolus(time(it.getString("t")), it.getDouble("insulin"), it.num("carbs"), it.num("bg"), it.getBoolean("extended"))
                 },
@@ -224,11 +224,16 @@ internal object EngineJson {
         question = o.getString("question"),
         context = o.str("context"),
         ageDays = o.getDouble("age_days"),
-        cgm = o.getJSONArray("cgm").objects().map(::cgm),
+        cgm = o.getJSONArray("cgm").objects().mapNotNull(::cgm),
         answer = o.str("answer"),
     )
 
-    private fun cgm(o: JSONObject) = Cgm(time(o.getString("t")), o.getDouble("bg"))
+    /**
+     * A reading, or null for one with no value: the engine withholds a slot's value where its
+     * records disagree (its ADR 519). Left out, as the website's Day leaves it out, it is a gap
+     * in the line, as a missing reading is.
+     */
+    private fun cgm(o: JSONObject): Cgm? = o.num("bg")?.let { Cgm(time(o.getString("t")), it) }
 
     // --- JSON helpers --------------------------------------------------------------------------
 

@@ -102,6 +102,15 @@ class EngineJsonTest {
     }
 
     @Test
+    fun aReadingWithNoValueIsAGapInTheDay() {
+        // The test store's 8:00 slot holds two records that disagree, so the engine withholds its value.
+        val day = EngineJson.day(LocalDate.of(2024, 6, 30), File(dir, "real-shapes/day.json").readText())!!
+        assertEquals(287, day.timeline.cgm.size)
+        assertTrue(day.timeline.cgm.none { it.t == LocalDateTime.of(2024, 6, 30, 8, 0) })
+        assertEquals(LocalDateTime.of(2024, 6, 30, 8, 5), day.timeline.cgm.first { it.t.hour == 8 }.t)
+    }
+
+    @Test
     fun anAnswerNotYetSavedIsNothing() {
         assertNull(EngineJson.day(LocalDate.of(2024, 6, 30), "null"))
         assertNull(EngineJson.navigator("null"))
