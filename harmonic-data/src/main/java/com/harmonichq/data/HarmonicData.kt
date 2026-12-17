@@ -13,7 +13,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -27,8 +31,9 @@ import java.time.ZoneId
  * Harmonic's data on the phone: pump history, Dexcom readings and logged carbs, in
  * the engine's own SQLite store ([storeFile]), written by the engine's own code.
  *
- * The screens that compute with the engine read [storeFile]. Every write goes
- * through one queue, so the store has one writer at a time.
+ * The screens that compute with the engine read [storeFile] ([EngineDay], [EngineOverview]).
+ * Every write goes through one queue, so the store has one writer at a time, and each
+ * write counts in [writes], which the screens follow to compute again.
  */
 object HarmonicData {
     /** What one check printed, and whether it found nothing wrong. */
@@ -53,6 +58,20 @@ object HarmonicData {
     private val writer = Dispatchers.IO.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + writer)
     private var syncing: Job? = null
+
+    private val written = MutableStateFlow(0L)
+    private val shown = MutableStateFlow(false)
+
+    /** Writes to the store since the app started: each one can change the engine's answers. */
+    val writes: StateFlow<Long> = written.asStateFlow()
+
+    /** Whether Harmonic is on screen. The engine computes again after a write only while it is. */
+    val onScreen: StateFlow<Boolean> = shown.asStateFlow()
+
+    /** Harmonic came on screen ([on] true) or left it. */
+    fun onScreen(on: Boolean) {
+        shown.value = on
+    }
 
     /** Pump history re-read before the last stored event, so a bolus finds its request. */
     private const val OVERLAP_SEC = 24 * 60 * 60L
@@ -92,8 +111,21 @@ object HarmonicData {
     suspend fun logCarbs(context: Context, timeMs: Long, grams: Double, note: String? = null): Long =
         withContext(writer) {
             feed(context).callAttr("log_carbs", storeFile(context).path, pumpZone(), clock().wallClock(timeMs), grams, note)
-                .toLong()
+                .toLong().also { wrote() }
         }
+
+    /**
+     * Records his [answer] (the engine's word: carbs, no, false-low, not-sure) to the
+     * [detector]'s prompt at [anchorT], the pump's wall clock ("YYYY-MM-DD HH:MM:SS"), as
+     * the website does; a carbs answer logs [grams] at that time.
+     */
+    suspend fun answerPrompt(context: Context, detector: String, anchorT: String, answer: String, grams: Int?) {
+        withContext(writer) {
+            python(context).getModule("harmonic_data.answers")
+                .callAttr("answer_prompt", storeFile(context).path, detector, anchorT, answer, grams)
+            wrote()
+        }
+    }
 
     /**
      * Copy the website's history from [export] into the store, then check per table
@@ -101,7 +133,7 @@ object HarmonicData {
      */
     suspend fun moveHistory(context: Context, export: File): Report = withContext(writer) {
         report(python(context).getModule("harmonic_data.move")
-            .callAttr("move_history", storeFile(context).path, export.path))
+            .callAttr("move_history", storeFile(context).path, export.path)).also { wrote() }
     }
 
     /** The phone's own pump history against the website's, key by key. Writes nothing. */
@@ -130,6 +162,7 @@ object HarmonicData {
             val window = items.filter { it.pumpTimeSec >= start - OVERLAP_SEC && it.pumpTimeSec < end }
             val written = feed(context).callAttr("record_pump_history", storeFile(context).path, pumpZone(), records(window))
             Timber.i("HarmonicData: pump history %s", written)
+            wrote()
             start = end
         }
         prefs.edit().putLong("pumpSyncedThroughSec", maxOf(through, last)).apply()
@@ -143,6 +176,7 @@ object HarmonicData {
         val clock = clock()
         val json = JSONArray(readings.map { JSONObject().put("t", clock.wallClock(it.timeMs)).put("mgdl", it.mgdl ?: JSONObject.NULL) })
         feed(context).callAttr("record_glucose", storeFile(context).path, pumpZone(), json.toString())
+        wrote()
         prefs.edit().putLong("glucoseSyncedThroughMs", maxOf(through, readings.maxOf { it.timeMs })).apply()
     }
 
@@ -153,6 +187,8 @@ object HarmonicData {
         }).toString()
     }
 
+    private fun wrote() = written.update { it + 1 }
+
     private fun clock() = PumpClock(ZoneId.of(pumpZone()))
 
     private fun report(result: PyObject) =
@@ -160,7 +196,7 @@ object HarmonicData {
 
     private fun feed(context: Context) = python(context).getModule("harmonic_data.feed")
 
-    private fun python(context: Context): Python {
+    internal fun python(context: Context): Python {
         if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
         return Python.getInstance()
     }

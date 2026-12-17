@@ -11,6 +11,7 @@ import com.harmonichq.bolus.BolusRequests
 import com.harmonichq.bolus.ControlX2Quotes
 import com.harmonichq.bolus.HarmonicBolus
 import com.harmonichq.bolus.Outcome
+import com.harmonichq.data.HarmonicData
 import com.harmonichq.glucose.Glucose
 import com.harmonichq.glucose.GlucoseFeed
 import com.harmonichq.ui.now.NowLink
@@ -26,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import timber.log.Timber
 import java.util.UUID
 
 /**
@@ -35,7 +37,8 @@ import java.util.UUID
  * What the pump reports, and its connection, are the Pump tab's link's
  * ([ControlX2PumpLink]); Now reads them there. The chart's bolus dots are the pump's bolus
  * history ([boluses]), automatic ones included. Glucose is Dexcom Share's ([feed]); every
- * bolus, check, cancel and carbs entry goes through [BolusRequests]; and quotes are
+ * bolus, check and cancel goes through [BolusRequests]; carbs logged without a bolus go in
+ * Harmonic's carb log ([carbLog], the engine's store on the phone); and quotes are
  * ControlX2's calculator's ([ControlX2Quotes]).
  *
  * Build it on the main thread.
@@ -47,6 +50,7 @@ class ControlX2Now(
     private val feed: GlucoseFeed = Glucose.feed(context),
     private val requests: () -> BolusRequests? = { HarmonicBolus.requests(context) },
     private val clockMs: () -> Long = System::currentTimeMillis,
+    private val carbLog: suspend (timeMs: Long, grams: Int) -> Unit = { timeMs, grams -> HarmonicData.logCarbs(context, timeMs, grams.toDouble()) },
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : NowLink, BolusQuotes by quotes {
     override var state by mutableStateOf(NowState(nowMs = clockMs()))
@@ -74,7 +78,18 @@ class ControlX2Now(
     override suspend fun bolus(hundredths: Int, carbs: Int) = send(Outcome.NOT_SENT) { r, id, at -> r.bolus(id, at, hundredths, carbs) }
     override suspend fun check(bolusId: String) = send(Outcome.NO_ANSWER) { r, id, at -> r.check(id, at, bolusId) }
     override suspend fun cancel(bolusId: String) = send(Outcome.CANCEL_NO_ANSWER) { r, id, at -> r.cancel(id, at, bolusId) }
-    override suspend fun logCarbs(grams: Int) = send(Outcome.NOT_LOGGED) { r, id, at -> r.logCarbs(id, at, grams) }
+    /** Logs [grams] eaten now in Harmonic's carb log; nothing is logged for none. */
+    override suspend fun logCarbs(grams: Int): Answer {
+        val id = UUID.randomUUID().toString()
+        if (grams <= 0) return Answer(id, Outcome.NOT_LOGGED)
+        return try {
+            carbLog(clockMs(), grams)
+            Answer(id, Outcome.LOGGED)
+        } catch (e: Exception) {
+            Timber.e(e, "Harmonic: the carbs were not logged")
+            Answer(id, Outcome.NOT_LOGGED)
+        }
+    }
 
     /**
      * Sends one new request, [cannot] when the bolus layer's log cannot be read, then reads the

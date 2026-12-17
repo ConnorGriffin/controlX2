@@ -1,0 +1,237 @@
+package com.harmonichq.data
+
+import com.harmonichq.ui.day.Basal
+import com.harmonichq.ui.day.Bolus
+import com.harmonichq.ui.day.CarbEntry
+import com.harmonichq.ui.day.Cgm
+import com.harmonichq.ui.day.CurvePoint
+import com.harmonichq.ui.day.DayAnswer
+import com.harmonichq.ui.day.DayNavigator
+import com.harmonichq.ui.day.Finding
+import com.harmonichq.ui.day.InsulinTotals
+import com.harmonichq.ui.day.Lever
+import com.harmonichq.ui.day.NavigatorDay
+import com.harmonichq.ui.day.Prompt
+import com.harmonichq.ui.day.PumpEvent
+import com.harmonichq.ui.day.Span
+import com.harmonichq.ui.day.TargetRange
+import com.harmonichq.ui.day.Timeline
+import com.harmonichq.ui.overview.BasalEstimate
+import com.harmonichq.ui.overview.BasalSlot
+import com.harmonichq.ui.overview.BolusCount
+import com.harmonichq.ui.overview.Boluses
+import com.harmonichq.ui.overview.ByMethod
+import com.harmonichq.ui.overview.ByType
+import com.harmonichq.ui.overview.Climb
+import com.harmonichq.ui.overview.Insulin
+import com.harmonichq.ui.overview.InsulinPart
+import com.harmonichq.ui.overview.MealSize
+import com.harmonichq.ui.overview.MealSizeRow
+import com.harmonichq.ui.overview.Metrics
+import com.harmonichq.ui.overview.Outcomes
+import com.harmonichq.ui.overview.OverviewAnswer
+import com.harmonichq.ui.overview.Pooled
+import com.harmonichq.ui.overview.Previous
+import com.harmonichq.ui.overview.ProfileBin
+import com.harmonichq.ui.overview.TimeOfDay
+import com.harmonichq.ui.overview.Window
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+
+/**
+ * The engine's answers (`harmonic_data/answers.py`) as the screens' types. Each field is the
+ * engine's, renamed; a field the engine serves as null is null, except a time-of-day percentile
+ * of a bin without enough days, which the Overview never draws (NaN).
+ */
+internal object EngineJson {
+    private val wall = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
+    /** The engine's wall-clock time, "YYYY-MM-DD HH:MM:SS". */
+    fun time(s: String): LocalDateTime = LocalDateTime.parse(s, wall)
+    fun time(t: LocalDateTime): String = wall.format(t)
+
+    // --- Overview ----------------------------------------------------------------------------
+
+    /** `answers.overview`: each window answered. */
+    fun overview(json: String): Map<Window, OverviewAnswer> {
+        val o = JSONObject(json)
+        return Window.entries.mapNotNull { w -> o.optJSONObject(w.days.toString())?.let { w to overviewAnswer(it) } }.toMap()
+    }
+
+    private fun overviewAnswer(o: JSONObject) = OverviewAnswer(
+        outcomes = outcomes(o.getJSONObject("outcomes")),
+        timeOfDay = timeOfDay(o.getJSONObject("time_of_day")),
+        basal = o.getJSONArray("basal").objects().map(::basalSlot),
+        mealSize = mealSize(o.getJSONObject("meal_size")),
+        insulin = insulin(o.getJSONObject("insulin")),
+    )
+
+    private fun outcomes(o: JSONObject): Outcomes {
+        val p = o.getJSONObject("previous")
+        return Outcomes(
+            windowDays = o.getInt("window_days"),
+            spanStart = o.timeOrNull("span_start"),
+            spanEnd = o.timeOrNull("span_end"),
+            metrics = metrics(o.getJSONObject("metrics")),
+            previous = Previous(p.getInt("window_days"), p.timeOrNull("span_start"), p.timeOrNull("span_end"), metrics(p.getJSONObject("metrics"))),
+        )
+    }
+
+    private fun metrics(o: JSONObject) = Metrics(
+        tir = o.num("tir"), tbrLvl1 = o.num("tbr_lvl1"), tbrLvl2 = o.num("tbr_lvl2"),
+        tarLvl1 = o.num("tar_lvl1"), tarLvl2 = o.num("tar_lvl2"),
+        meanGlucose = o.num("mean_glucose"), gmi = o.num("gmi"), cv = o.num("cv"),
+        nReadings = o.getInt("n_readings"),
+    )
+
+    private fun timeOfDay(o: JSONObject): TimeOfDay {
+        val range = o.getJSONObject("target_range")
+        val pooled = o.optJSONObject("pooled")?.let { p ->
+            Pooled(p.getInt("bin_minutes"), p.getJSONArray("bins").objects().map { b ->
+                ProfileBin(
+                    b.getInt("minute"), b.optDouble("median"), b.optDouble("p10"), b.optDouble("p25"),
+                    b.optDouble("p75"), b.optDouble("p90"), b.getBoolean("supported"),
+                )
+            })
+        }
+        return TimeOfDay(range.getInt("low"), range.getInt("high"), pooled)
+    }
+
+    private fun basalSlot(o: JSONObject) = BasalSlot(
+        slot = o.getInt("slot"),
+        current = o.getDouble("current"),
+        // A slot without evidence is served an estimate whose value is null.
+        estimate = o.optJSONObject("estimate")?.takeUnless { it.isNull("value") }
+            ?.let { BasalEstimate(it.getDouble("value"), it.getDouble("lo"), it.getDouble("hi")) },
+        assertsMove = o.getBoolean("asserts_move"),
+        direction = o.str("direction"),
+    )
+
+    /**
+     * Meal size. The engine serves each line's median and quartiles only: the climb's 10th and
+     * 90th percentiles and the time to peak are null, so the card prints "–" and draws no whisker.
+     */
+    private fun mealSize(o: JSONObject) = MealSize(
+        horizonHours = o.getInt("horizon_hours"),
+        sizes = o.getJSONArray("sizes").objects().map { s ->
+            val climb = s.getJSONObject("climb")
+            val at3h = s.getJSONObject("at_3h")
+            MealSizeRow(
+                carbsFrom = s.int("carbs_from"), carbsTo = s.int("carbs_to"), count = s.getInt("count"),
+                climb = Climb(climb.num("median"), p10 = null, p25 = climb.num("p25"), p75 = climb.num("p75"), p90 = null),
+                toPeakMedian = null,
+                at3hCount = at3h.getInt("count"), at3hMedian = at3h.num("median"),
+            )
+        },
+    )
+
+    private fun insulin(o: JSONObject) = Insulin(
+        deliveryDays = o.getInt("delivery_days"),
+        dailyDose = o.optJSONObject("daily_dose")?.num("units"),
+        basal = part(o.optJSONObject("basal")),
+        bolus = part(o.optJSONObject("bolus")),
+        boluses = o.getJSONObject("boluses").let { b ->
+            Boluses(b.num("count"), count(b.optJSONObject("manual")), count(b.optJSONObject("control_iq")))
+        },
+        carbsGrams = o.optJSONObject("carbs")?.num("grams"),
+        byType = o.getJSONObject("by_type").let {
+            ByType(part(it.optJSONObject("food")), part(it.optJSONObject("correction")), part(it.optJSONObject("override")), part(it.optJSONObject("control_iq")))
+        },
+        byMethod = o.getJSONObject("by_method").let {
+            ByMethod(part(it.optJSONObject("standard")), part(it.optJSONObject("extended")), part(it.optJSONObject("quick")), part(it.optJSONObject("control_iq")))
+        },
+    )
+
+    private fun part(o: JSONObject?) = InsulinPart(o?.num("units"), o?.num("share"))
+    private fun count(o: JSONObject?) = BolusCount(o?.num("count"), o?.num("share"))
+
+    // --- Day ---------------------------------------------------------------------------------
+
+    /** `answers.status`: Day's frame, and its prompts (null when none are saved yet). */
+    class Frame(val first: YearMonth?, val latest: LocalDate?, val targetRange: TargetRange, val prompts: List<Prompt>?)
+
+    fun frame(json: String): Frame {
+        val o = JSONObject(json)
+        val range = o.getJSONObject("target_range")
+        return Frame(
+            first = o.str("earliest_data_day")?.let { YearMonth.from(LocalDate.parse(it)) },
+            latest = o.str("latest_data_day")?.let(LocalDate::parse),
+            targetRange = TargetRange(range.getInt("low"), range.getInt("high")),
+            prompts = o.optJSONArray("prompts")?.objects()?.map(::prompt),
+        )
+    }
+
+    /** `answers.day`, or null when it holds none. */
+    fun day(date: LocalDate, json: String): DayAnswer? {
+        if (json == "null") return null
+        val o = JSONObject(json)
+        val t = o.getJSONObject("timeline")
+        return DayAnswer(
+            date = date,
+            timeline = Timeline(
+                cgm = t.getJSONArray("cgm").objects().map(::cgm),
+                boluses = t.getJSONArray("boluses").objects().map {
+                    Bolus(time(it.getString("t")), it.getDouble("insulin"), it.num("carbs"), it.num("bg"), it.getBoolean("extended"))
+                },
+                basal = t.getJSONArray("basal").objects().map {
+                    Basal(time(it.getString("t")), it.str("delivery_type"), it.num("duration_mins"), it.num("basal_rate"), it.num("profile_basal_rate"))
+                },
+                pumpEvents = t.getJSONArray("pump_events").objects().map {
+                    PumpEvent(time(it.getString("t")), it.getString("event_type"), it.num("duration_mins"))
+                },
+                sleepWindows = t.getJSONArray("sleep_windows").objects().map { Span(time(it.getString("start")), time(it.getString("end"))) },
+                insulinTotals = t.optJSONObject("insulin_totals")?.let {
+                    InsulinTotals(
+                        it.getDouble("basal"), it.getDouble("meal"), it.getDouble("correction"),
+                        it.getDouble("control_iq_bolus"), it.getDouble("total"), it.num("basal_programmed"),
+                    )
+                },
+            ),
+            carbEntries = o.getJSONArray("carb_entries").objects().map {
+                CarbEntry(it.getLong("id"), time(it.getString("t")), it.num("grams"), it.getString("certainty"), it.getString("source"))
+            },
+            findings = o.getJSONArray("findings").objects().map {
+                Finding(time(it.getString("t")), it.getString("kind"), it.num("bg"),
+                    it.getJSONArray("levers").objects().map { l -> Lever(l.getString("lever"), l.getString("title")) })
+            },
+        )
+    }
+
+    /** `answers.navigator`, or null when it holds none. */
+    fun navigator(json: String): DayNavigator? {
+        if (json == "null") return null
+        val o = JSONObject(json)
+        return DayNavigator(YearMonth.parse(o.getString("month")), o.getJSONArray("days").objects().map {
+            NavigatorDay(
+                LocalDate.parse(it.getString("iso")), it.getBoolean("has_data"), it.getInt("lows"), it.getInt("highs"),
+                it.getInt("tir"), it.getJSONArray("curve").objects().map { c -> CurvePoint(c.getDouble("x"), c.getDouble("bg")) },
+            )
+        })
+    }
+
+    private fun prompt(o: JSONObject) = Prompt(
+        detector = o.getString("detector"),
+        anchorT = time(o.getString("anchor_t")),
+        keyBg = o.getDouble("key_bg"),
+        keyT = time(o.getString("key_t")),
+        question = o.getString("question"),
+        context = o.str("context"),
+        ageDays = o.getDouble("age_days"),
+        cgm = o.getJSONArray("cgm").objects().map(::cgm),
+        answer = o.str("answer"),
+    )
+
+    private fun cgm(o: JSONObject) = Cgm(time(o.getString("t")), o.getDouble("bg"))
+
+    // --- JSON helpers --------------------------------------------------------------------------
+
+    private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map(::getJSONObject)
+    private fun JSONObject.num(key: String): Double? = if (isNull(key)) null else getDouble(key)
+    private fun JSONObject.int(key: String): Int? = if (isNull(key)) null else getInt(key)
+    private fun JSONObject.str(key: String): String? = if (isNull(key)) null else getString(key)
+    private fun JSONObject.timeOrNull(key: String): LocalDateTime? = str(key)?.let(::time)
+}
