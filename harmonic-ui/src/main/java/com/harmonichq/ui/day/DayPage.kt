@@ -223,7 +223,7 @@ private fun InsulinCard(t: InsulinTotals) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                 Text("Insulin", style = HarmonicType.Secondary, modifier = Modifier.weight(1f).padding(bottom = 3.dp))
-                Text(units(DayText.fixed(t.total, 1), 22), style = HarmonicType.Body.copy(fontSize = 22.sp, fontWeight = FontWeight.SemiBold))
+                Text(units(DayText.fixed(t.total, 2), 22), style = HarmonicType.Body.copy(fontSize = 22.sp, fontWeight = FontWeight.SemiBold))
             }
             Row(Modifier.padding(top = 10.dp, bottom = 12.dp).fillMaxWidth().height(12.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 parts.filter { it.units > 0 }.forEach { p ->
@@ -241,7 +241,7 @@ private fun InsulinCard(t: InsulinTotals) {
                             }
                             Text(p.name, style = HarmonicType.Label)
                         }
-                        Text(DayText.fixed(p.units, 1), style = HarmonicType.Body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(top = 2.dp))
+                        Text(DayText.fixed(p.units, 2), style = HarmonicType.Body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(top = 2.dp))
                     }
                 }
             }
