@@ -26,6 +26,8 @@ include ':pumpcomm'
 include ':clientcomm'
 include ':db'
 include ':harmonic-glucose'
+// Harmonic: encrypted sign-ins for Dexcom and Tandem Source (issue #19).
+include ':harmonic-secrets'
 include ':harmonic-dexcom-test'
 include ':harmonic-ui'
 // Harmonic: the engine-on-the-phone test (issue #10), built only when asked for

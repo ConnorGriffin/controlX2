@@ -5,18 +5,21 @@ import android.content.Intent
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.jwoglom.controlx2.Prefs
 import com.jwoglom.pumpx2.pump.PumpState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.zip.ZipFile
+import javax.crypto.KeyGenerator
 
 /** Send a problem report: the logs, zipped, with every secret taken out. Every value is made up. */
 @RunWith(AndroidJUnit4::class)
@@ -24,10 +27,21 @@ import java.util.zip.ZipFile
 class ProblemReportTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
+    @get:Rule
+    val dir = TemporaryFolder()
+
+    /** No Tandem Source sign-in, unless a test keeps one. */
+    private lateinit var tandemSource: TandemSourceLogin
+
+    @Before
+    fun noTandemSource() {
+        tandemSource = TandemSourceLogin(dir.root) { error("no key needed") }
+    }
+
     private fun log(name: String, vararg lines: String) = File(context.filesDir, name).writeText(lines.joinToString("\n"))
 
     private fun report(): String {
-        val zip = ZipFile(problemReport(context))
+        val zip = ZipFile(problemReport(context, tandemSource))
         return zip.entries().toList().joinToString("\n") { zip.getInputStream(it).bufferedReader().readText() }
     }
 
@@ -35,8 +49,8 @@ class ProblemReportTest {
     fun theLogsGoWithoutTheCodeOrAnyStoredSecret() {
         PumpState.setPairingCode(context, "a1b2c3d4e5f6g7h8")
         PumpState.setJpakeDerivedSecret(context, "0f0e0d0c0b0a")
-        Prefs(context).setTandemSourceEmail("someone@example.invalid")
-        Prefs(context).setTandemSourcePassword("made-up-password")
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        tandemSource = TandemSourceLogin(dir.root) { key }.apply { save("someone@example.invalid", "made-up-password") }
         log(
             "debugLog-MUA.txt",
             "12:00:01 I mobile sendMessage: /to-server/set-pairing-code 417256",

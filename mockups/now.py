@@ -499,3 +499,7 @@ def more():
     swipe = lambda shift: f'<div class="ph"><div class="sb"><span>2:30</span><span>100%</span></div><div class="bar">Insights<div class="ib">{icon("gear")}</div></div><div class="main" style="overflow:hidden">' + row("Highs after meals", "43 of 137 meals", "Peak", lv(231, 71, True)) + row("Highs after treating lows", "8 of 25 lows", "Peak", lv(247, 83, True)) + (row("Lows after meals", "6 of 137 meals", "Nadir", lv(62, 68, False), shift=150) if shift else "") + row("Lows after correcting highs", "2 of 25 lows") + links.replace('<span style="font-size:15px;color:#a49c90;margin-right:8px">1</span>', f'<span style="font-size:15px;color:{META};margin-right:8px">{2 if not shift else 1}</span>') + f'</div>{"" if shift else bar}{nav}</div>'
     return [("The end of the list", bottom), ("Previous", previous), ("Snoozed", snoozed), ("Swipe a row left", swipe(True)), ("After the swipe", swipe(False))]
 shoot("u3-more", more())
+# Tandem Source, locked 2026-12-17: the built screens' own pictures (harmonic-ui picture tests), framed like the others.
+SHOTS = f"{HERE}/../harmonic-ui/src/test/snapshots/roborazzi/HarmonicPictureTests"
+shot = lambda n: f'<div class="ph"><img src="file://{os.path.abspath(SHOTS)}/{n}.png" width="360" height="780"></div>'
+shoot("ts1-tandem-source", [("Signed out", shot("tandemSource_signedOut")), ("Signed in", shot("tandemSource_signedIn")), ("Upload failed", shot("tandemSource_uploadFailed")), ("Password refused", shot("tandemSource_wrongPassword"))])

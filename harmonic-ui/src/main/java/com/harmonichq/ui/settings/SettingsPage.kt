@@ -22,17 +22,17 @@ sealed interface ServiceState {
 
 /**
  * The state of each service Settings lists. A service left null is not wired up yet, and its row is
- * hidden. Dexcom's row is read from the Dexcom account instead.
+ * hidden. Dexcom's and Tandem Source's rows are read from their accounts instead.
  */
 data class SettingsStatus(
     val watch: ServiceState? = null,
-    val tandemSource: ServiceState? = null,
 )
 
 /**
  * Settings, opened from the gear over any tab. Dexcom, Watch and Tandem Source with their state,
  * amber when one stops; Glossary; Send a problem report. ControlX2 stays until each of its
- * screens is replaced. Dexcom's row, shown when [dexcom] is not null, opens the Dexcom page.
+ * screens is replaced. Dexcom's row, shown when [dexcom] is not null, opens the Dexcom page;
+ * Tandem Source's, shown when [tandemSource] is not null, opens the Tandem Source page.
  */
 @Composable
 fun SettingsPage(
@@ -40,6 +40,8 @@ fun SettingsPage(
     onBack: () -> Unit,
     dexcom: ServiceState? = null,
     onDexcom: () -> Unit = {},
+    tandemSource: ServiceState? = null,
+    onTandemSource: () -> Unit = {},
     onGlossary: () -> Unit,
     onProblemReport: () -> Unit,
     onControlX2: () -> Unit,
@@ -50,7 +52,7 @@ fun SettingsPage(
             val services = listOfNotNull(
                 dexcom?.let { Triple("Dexcom", it, onDexcom) },
                 status.watch?.let { Triple("Watch", it, null) },
-                status.tandemSource?.let { Triple("Tandem Source", it, null) },
+                tandemSource?.let { Triple("Tandem Source", it, onTandemSource) },
             )
             if (services.isNotEmpty()) {
                 HarmonicCard {

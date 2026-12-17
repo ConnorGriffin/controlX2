@@ -91,7 +91,7 @@ class TandemSourceUploadSession(
         Timber.i("TandemSourceUpload: cloud has events through ${identification.lastUpload?.lastUploadedEventIndex}")
 
         val lastPumpEvent = history.newestSeq()
-            ?: throw TandemSourceUploadException("no stored pump history to upload")
+            ?: throw TandemSourceUploadException("no stored pump history to upload", problem = UploadProblem.PUMP)
         val firstPumpEvent = firstPumpEvent(logStatus)
         val uploadId = newUploadId()
         val upload = api.upload(
@@ -143,7 +143,7 @@ class TandemSourceUploadSession(
         repeat(MAX_STATUS_POLLS) {
             val status = api.status(serial, model, uploadId)
             status.errorCode?.takeIf { it.isNotEmpty() }?.let {
-                throw TandemSourceUploadException("Tandem Source reported error $it for upload $uploadId")
+                throw TandemSourceUploadException("Tandem Source reported error $it for upload $uploadId", problem = UploadProblem.REFUSED)
             }
             if ((status.progress ?: 0) >= 100) return
             sleep((status.pollIntervalSeconds ?: DEFAULT_POLL_SECONDS).coerceIn(1, MAX_POLL_SECONDS) * 1000L)
@@ -205,7 +205,8 @@ class TandemSourceUploadSession(
             if (records.map { it.seqId } != range.toList()) {
                 // Sending a gap would leave the cloud's history permanently missing those records.
                 throw TandemSourceUploadException(
-                    "pump history ${range.first}..${range.last} incomplete: ${records.size} of $count records stored"
+                    "pump history ${range.first}..${range.last} incomplete: ${records.size} of $count records stored",
+                    problem = UploadProblem.PUMP,
                 )
             }
             // Unverified: with no stored 279/81 record before the batch, point at the record before it.

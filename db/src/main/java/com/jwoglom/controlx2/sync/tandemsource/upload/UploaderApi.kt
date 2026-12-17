@@ -25,7 +25,22 @@ interface UploaderApi {
     suspend fun status(serialNumber: String, modelNumber: String, uploadId: String): UploadStatus
 }
 
-class TandemSourceUploadException(message: String, val statusCode: Int? = null) : Exception(message)
+/** [problem] says, for the screens, which side the upload stopped on. */
+class TandemSourceUploadException(
+    message: String,
+    val statusCode: Int? = null,
+    val problem: UploadProblem = UploadProblem.OTHER,
+) : Exception(message)
+
+enum class UploadProblem {
+    /** No answer from Tandem Source: no connection, or a timeout. */
+    NO_ANSWER,
+    /** Tandem Source answered with an error. */
+    REFUSED,
+    /** The pump, or its stored history, could not give what the upload needs. */
+    PUMP,
+    OTHER,
+}
 
 // Response fields are nullable: they come from the cloud and are checked where they are used.
 
@@ -151,11 +166,11 @@ class HttpUploaderApi(
                 val code = connection.responseCode
                 if (code / 100 != 2) {
                     val detail = read(connection.errorStream).take(ERROR_BODY_CHARS)
-                    throw TandemSourceUploadException("$method $path answered HTTP $code: $detail", code)
+                    throw TandemSourceUploadException("$method $path answered HTTP $code: $detail", code, UploadProblem.REFUSED)
                 }
                 if (method == "HEAD") "" else read(connection.inputStream)
             } catch (e: IOException) {
-                throw TandemSourceUploadException("$method $path failed: ${e.message}")
+                throw TandemSourceUploadException("$method $path failed: ${e.message}", problem = UploadProblem.NO_ANSWER)
             } finally {
                 connection.disconnect()
             }

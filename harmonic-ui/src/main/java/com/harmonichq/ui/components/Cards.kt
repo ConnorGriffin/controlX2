@@ -2,9 +2,11 @@ package com.harmonichq.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -13,12 +15,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.harmonichq.ui.theme.HarmonicColors
 import com.harmonichq.ui.theme.HarmonicIcons
@@ -49,7 +54,38 @@ fun CardRow(
     valueColor: Color = HarmonicColors.Meta,
     divider: Boolean = false,
 ) {
-    Column(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier) {
+    RowFrame(name, if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier, divider) {
+        if (value != null) Text(value, style = HarmonicType.Secondary.copy(color = valueColor))
+        if (onClick != null) {
+            if (value != null) Spacer(Modifier.size(8.dp))
+            Icon(HarmonicIcons.Next, contentDescription = null, tint = HarmonicColors.Meta, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/** A card row that turns something on or off: its name, and a switch. Tapping anywhere on the row flips it. */
+@Composable
+fun CardSwitchRow(name: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, divider: Boolean = false) {
+    RowFrame(name, Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange), divider) {
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = HarmonicColors.OnPrimary,
+                checkedTrackColor = HarmonicColors.Primary,
+                checkedBorderColor = HarmonicColors.Primary,
+                uncheckedThumbColor = HarmonicColors.Meta,
+                uncheckedTrackColor = HarmonicColors.Rail,
+                uncheckedBorderColor = HarmonicColors.Rule,
+            ),
+        )
+    }
+}
+
+/** A row's divider, its 60 dp line and its name; [end] sits on the right. */
+@Composable
+private fun RowFrame(name: String, modifier: Modifier, divider: Boolean, end: @Composable RowScope.() -> Unit) {
+    Column(modifier) {
         if (divider) HorizontalDivider(Modifier.padding(start = 16.dp, end = 14.dp), thickness = 1.dp, color = HarmonicColors.Rule)
         Row(
             Modifier
@@ -59,11 +95,7 @@ fun CardRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(name, style = HarmonicType.Body, modifier = Modifier.weight(1f))
-            if (value != null) Text(value, style = HarmonicType.Secondary.copy(color = valueColor))
-            if (onClick != null) {
-                if (value != null) Spacer(Modifier.size(8.dp))
-                Icon(HarmonicIcons.Next, contentDescription = null, tint = HarmonicColors.Meta, modifier = Modifier.size(18.dp))
-            }
+            end()
         }
     }
 }

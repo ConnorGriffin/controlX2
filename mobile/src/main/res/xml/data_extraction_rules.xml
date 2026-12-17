@@ -5,8 +5,10 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- Harmonic: never back up or transfer the Dexcom sign-in or the glucose readings. -->
+        <!-- Harmonic: never back up or transfer the Dexcom or Tandem Source sign-in or the glucose readings. -->
         <exclude domain="root" path="no_backup/dexcom-share-login.bin"/>
+        <exclude domain="root" path="no_backup/tandem-source-password.bin"/>
+        <exclude domain="root" path="no_backup/tandem-source-account.json"/>
         <exclude domain="database" path="harmonic-glucose.db"/>
         <!-- TODO: Use <include> and <exclude> to control what is backed up.
         <include .../>
@@ -15,6 +17,8 @@
     </cloud-backup>
     <device-transfer>
         <exclude domain="root" path="no_backup/dexcom-share-login.bin"/>
+        <exclude domain="root" path="no_backup/tandem-source-password.bin"/>
+        <exclude domain="root" path="no_backup/tandem-source-account.json"/>
         <exclude domain="database" path="harmonic-glucose.db"/>
     </device-transfer>
     <!--
