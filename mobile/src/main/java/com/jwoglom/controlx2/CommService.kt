@@ -635,6 +635,12 @@ class CommService : Service(), CommServiceCallbacks {
             ).show()
             stopSelf()
             false
+        } catch (e: IllegalStateException) {
+            // Harmonic: Android 12+ refuses a foreground start from the background
+            // (ForegroundServiceStartNotAllowedException), as on a restart after a kill.
+            Timber.e(e, "Unable to start foreground service from the background")
+            stopSelf()
+            false
         }
     }
 
@@ -650,9 +656,7 @@ class CommService : Service(), CommServiceCallbacks {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         Timber.w("CommService onTaskRemoved")
-        triggerAppReload(applicationContext)
-        Toast.makeText(this, "ControlX2 service removed", Toast.LENGTH_SHORT).show()
-        stopSelf()
+        // Harmonic: keep running when the app is swiped away, as Tandem's app does.
     }
 
     private data class DisplayablePumpData(
