@@ -34,3 +34,17 @@ data class Answer(
 
 /** Carbs eaten without a bolus, logged at [time] (Unix seconds). */
 data class LoggedCarbs(val id: String, val time: Long, val grams: Int)
+
+/**
+ * The Harmonic bolus still in progress: being sent, running on the pump, not
+ * answered, or being cancelled. [tenths] is what was asked for and [carbs] its
+ * carbs; [deliveredMilliunits] and [running] are as in [Answer].
+ */
+data class CurrentBolus(
+    val id: String,
+    val tenths: Int,
+    val carbs: Int,
+    val outcome: Outcome,
+    val running: Boolean,
+    val deliveredMilliunits: Long? = null,
+)

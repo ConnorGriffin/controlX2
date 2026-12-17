@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.LiveData
+import com.harmonichq.ui.pump.LastBolus
 import com.harmonichq.ui.pump.Pairing
 import com.harmonichq.ui.pump.ProfileSegment
 import com.harmonichq.ui.pump.PumpAlert
@@ -93,6 +94,7 @@ class ControlX2PumpLink(
         watch(
             ds.pumpConnected, ds.pumpLastMessageTimestamp, ds.notificationBundle, ds.cartridgeRemainingUnits,
             ds.batteryPercent, ds.controlIQEnabled, ds.cgmStatusResponse, ds.idpManager,
+            ds.iobUnits, ds.basalRate, ds.lastBolusStatusResponse,
         ) { read() }
         watch(ds.idpManager) { requestProfile(SendType.STANDARD) }
         cartridgeFills.observeForever { cartridgeFilled = it.firstOrNull()?.pumpTimeLocal(); read() }
@@ -275,6 +277,11 @@ class ControlX2PumpLink(
             sensorEnds = cgm?.takeIf { it.sessionState == CGMStatusResponse.SessionState.SESSION_ACTIVE }
                 ?.let { pumpTimeToLocalTz(it.sensorStartedTimestampInstant).plus(10, ChronoUnit.DAYS) },
             profile = profile,
+            onBoard = ds.iobUnits.value,
+            // ControlX2 keeps the basal rate only as it shows it, "0.85u".
+            basal = ds.basalRate.value?.removeSuffix("u")?.replace(',', '.')?.toDoubleOrNull(),
+            lastBolus = ds.lastBolusStatusResponse.value?.takeIf { it.timestamp > 0 }
+                ?.let { LastBolus(it.deliveredVolume, pumpTimeToLocalTz(it.timestampInstant).toEpochMilli()) },
         )
     }
 
@@ -290,8 +297,7 @@ class ControlX2PumpLink(
          */
         fun of(context: Context, ds: DataStore, cartridgeFills: LiveData<List<HistoryLogItem>>) = of {
             val app = context.applicationContext
-            val send = { path: String, bytes: ByteArray -> MessageBusFactory.createMessageBus(app).sendMessage(path, bytes, MessageBusSender.MOBILE_UI) }
-            ControlX2PumpLink(app, ds, send, { type, msgs -> send("${MessagePaths.PREFIX_TO_PUMP}${type.slug}", PumpMessageSerializer.toBulkBytes(msgs)) }, cartridgeFills)
+            ControlX2PumpLink(app, ds, messageBus(app), pumpCommands(app), cartridgeFills)
         }
 
         /** How long Connecting waits for the pump before it says Couldn't connect. */
@@ -322,4 +328,14 @@ class ControlX2PumpLink(
             }.joinToString(" ")
         }
     }
+}
+
+/** Sends on ControlX2's message bus, which outlives any activity, as its UI does. */
+internal fun messageBus(app: Context): (String, ByteArray) -> Unit =
+    { path, bytes -> MessageBusFactory.createMessageBus(app).sendMessage(path, bytes, MessageBusSender.MOBILE_UI) }
+
+/** Asks the pump over [messageBus], as `MainActivity.sendPumpCommands` does. */
+internal fun pumpCommands(app: Context): (SendType, List<Message>) -> Unit {
+    val send = messageBus(app)
+    return { type, msgs -> send("${MessagePaths.PREFIX_TO_PUMP}${type.slug}", PumpMessageSerializer.toBulkBytes(msgs)) }
 }

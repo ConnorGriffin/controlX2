@@ -227,6 +227,18 @@ class BolusRequests internal constructor(
         }
     }
 
+    /**
+     * The newest Harmonic bolus while it is in progress, or null: what Now and
+     * the watch show in place of Bolus. A bolus stops being current when it is
+     * not sent, canceled, finished, or unanswered with the pump idle
+     * (docs/adr/adr-7-bolus-requests.md, decision 12).
+     */
+    fun current(): CurrentBolus? = synchronized(state) {
+        log.all().lastOrNull { it.kind == Kind.BOLUS && it.inProgress() }?.let {
+            CurrentBolus(it.id, it.tenths, it.grams, it.outcome, it.running, it.delivered)
+        }
+    }
+
     /** Every carbs entry logged, oldest first. */
     fun loggedCarbs(): List<LoggedCarbs> = log.all()
         .filter { it.kind == Kind.CARBS && it.outcome == LOGGED }

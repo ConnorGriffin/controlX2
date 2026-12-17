@@ -21,6 +21,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import com.harmonichq.android.ControlX2Now
 import com.harmonichq.ui.shell.HarmonicApp
 import com.harmonichq.android.ControlX2PumpLink
 import com.harmonichq.android.harmonicSettings
@@ -182,8 +183,9 @@ class MainActivity : ComponentActivity() {
 
         val pump = ControlX2PumpLink.of(this, dataStore, historyLogViewModel.latestItemsForType(CartridgeFilledHistoryLog::class.java, 1))
         val resumePairing = savedInstanceState == null && pump.pairing == Pairing.Connecting
+        val now = ControlX2Now.of(this, dataStore, historyLogViewModel.latestItemsForTypes(listOf(BolusDeliveryHistoryLog::class.java), ControlX2Now.BOLUSES))
         setContent { HarmonicApp(openControlX2 = sheetLaunchRequestState.value != null, openPairing = resumePairing,
-            pump = pump, settings = { harmonicSettings(Prefs(applicationContext)) }, onProblemReport = { shareProblemReport(this) }) {
+            pump = pump, now = now, settings = { harmonicSettings(Prefs(applicationContext)) }, onProblemReport = { shareProblemReport(this) }) {
             MobileApp(
                 startDestination = startDestination,
                 sendMessage = { path, message -> sendMessage(path, message) },
