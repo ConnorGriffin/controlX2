@@ -37,12 +37,13 @@ data class LoggedCarbs(val id: String, val time: Long, val grams: Int)
 
 /**
  * The Harmonic bolus still in progress: being sent, running on the pump, not
- * answered, or being cancelled. [tenths] is what was asked for and [carbs] its
- * carbs; [deliveredMilliunits] and [running] are as in [Answer].
+ * answered, or being cancelled. [hundredths] is what was asked for, in
+ * hundredths of a unit, and [carbs] its carbs; [deliveredMilliunits] and
+ * [running] are as in [Answer].
  */
 data class CurrentBolus(
     val id: String,
-    val tenths: Int,
+    val hundredths: Int,
     val carbs: Int,
     val outcome: Outcome,
     val running: Boolean,

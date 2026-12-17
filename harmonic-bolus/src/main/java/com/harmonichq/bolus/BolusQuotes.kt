@@ -1,7 +1,6 @@
 package com.harmonichq.bolus
 
 import kotlin.math.floor
-import kotlin.math.roundToInt
 
 /**
  * Works out a bolus with the pump's own calculator, PumpX2's, as ControlX2's
@@ -19,13 +18,12 @@ fun interface BolusQuotes {
 }
 
 /**
- * A bolus worked out for [carbs] and [bloodSugar], in tenths of a unit, as the
- * system spec's messages carry it. [forCarbs], [forBloodSugar] and [onBoard]
- * are the recap's three lines, each as the calculator has it: [forBloodSugar]
- * is the correction it applied, nothing when insulin on board holds the
- * correction back, and [onBoard] is the insulin on board the pump reports,
- * taken off (so never more than nothing). Like the pump's own screen, the
- * lines need not add up to [tenths].
+ * A bolus worked out for [carbs] and [bloodSugar], in hundredths of a unit, as
+ * the system spec's messages carry it. [forCarbs], [forBloodSugar] and
+ * [onBoard] are the recap's three lines, and they add up to the dose:
+ * [forCarbs] + [forBloodSugar] + [onBoard] = [hundredths]. [forBloodSugar] is
+ * the calculator's correction, and [onBoard] only the insulin on board it took
+ * off for it (zero or less), never more of what the pump reports.
  *
  * [carbRatio] (thousandths of a gram per unit), [target] (mg/dL) and
  * [correctionFactor] (mg/dL per unit) are the pump's, exactly as it reports them.
@@ -33,7 +31,7 @@ fun interface BolusQuotes {
 data class Quote(
     val carbs: Int,
     val bloodSugar: Int?,
-    val tenths: Int,
+    val hundredths: Int,
     val forCarbs: Int,
     val forBloodSugar: Int,
     val onBoard: Int,
@@ -44,30 +42,38 @@ data class Quote(
     companion object {
         /**
          * The quote for the calculator's answer: [total] units, [fromCarbs] for
-         * the carbs, [correction] as it applied it, and [onBoard] as it took it
-         * off (zero or less). The dose is rounded down to the tenth, so a quote
-         * never gives more than the calculator worked out; the lines are each
-         * rounded to the nearest tenth.
+         * the carbs and [fromBloodSugar] for the blood sugar. The dose and every
+         * line are rounded down to the hundredth, so a quote never gives more
+         * than the calculator worked out.
+         *
+         * What the dose holds beyond the carbs is what the correction and
+         * insulin on board came to as the calculator applied them. On board is
+         * that less the correction: all of it when the correction went in, as
+         * much as the correction when insulin on board covered it. Only when the
+         * calculator stopped the dose at nothing is the correction itself cut,
+         * to what the carbs leave.
          */
         fun of(
             carbs: Int,
             bloodSugar: Int?,
             total: Double,
             fromCarbs: Double,
-            correction: Double,
-            onBoard: Double,
+            fromBloodSugar: Double,
             carbRatio: Long,
             target: Int,
             correctionFactor: Int,
         ): Quote {
-            // A hair over, so 6.7 worked out as 6.6999... stays 6.7.
-            val tenths = floor(total * 10 + 1e-6).toInt().coerceAtLeast(0)
+            val dose = hundredthsOf(total).coerceAtLeast(0)
+            val forCarbs = hundredthsOf(fromCarbs)
+            val beyondCarbs = dose - forCarbs
+            val correction = maxOf(hundredthsOf(fromBloodSugar), beyondCarbs)
             return Quote(
-                carbs, bloodSugar, tenths, tenthsOf(fromCarbs), tenthsOf(correction), tenthsOf(onBoard),
+                carbs, bloodSugar, dose, forCarbs, correction, beyondCarbs - correction,
                 carbRatio = carbRatio, target = target, correctionFactor = correctionFactor,
             )
         }
 
-        private fun tenthsOf(units: Double) = (units * 10).roundToInt()
+        // A hair over, so 6.7 worked out as 6.6999... stays 6.70.
+        private fun hundredthsOf(units: Double) = floor(units * 100 + 1e-6).toInt()
     }
 }

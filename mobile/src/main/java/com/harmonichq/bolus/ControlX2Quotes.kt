@@ -6,7 +6,6 @@ import com.jwoglom.controlx2.presentation.screens.sections.bolusCalcDecision
 import com.jwoglom.controlx2.presentation.screens.sections.buildBolusCalculator
 import com.jwoglom.controlx2.shared.util.SendType
 import com.jwoglom.pumpx2.pump.messages.Message
-import com.jwoglom.pumpx2.pump.messages.calculator.BolusCalcCondition
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.BolusCalcDataSnapshotRequest
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.LastBGRequest
 import kotlinx.coroutines.delay
@@ -22,7 +21,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  * The blood sugar is Harmonic's own (Dexcom Share, or what he typed); with
  * none, the pump's last blood sugar is left out too, so the dose is for the
  * carbs alone. No condition is excluded: Harmonic asks none of the Bolus
- * window's questions, so the calculator's own choices stand.
+ * window's questions, so the calculator's own choices stand. The quote is the
+ * calculator's total, carbs and correction, in hundredths as it rounds them;
+ * [Quote.of] takes On board as what the total leaves of them, so the recap
+ * adds up to the dose.
  *
  * Build it on the main thread: it follows [DataStore]'s LiveData for as long
  * as the process lives, as Now does.
@@ -48,12 +50,10 @@ class ControlX2Quotes(
         }
         val settings = ds.bolusCalcDataSnapshot.value ?: return null
         val calculator = buildBolusCalculator(settings, ds.bolusCalcLastBG.value?.takeIf { bloodSugar != null }, null, carbs, bloodSugar)
-        val decision = bolusCalcDecision(calculator, null) ?: return null
-        val units = decision.units
-        // The correction as the calculator applied it: none when insulin on board holds it back.
-        val applied = decision.conditions.any { it == BolusCalcCondition.POSITIVE_BG_CORRECTION || it == BolusCalcCondition.NEGATIVE_BG_CORRECTION }
+        val units = bolusCalcDecision(calculator, null)?.units ?: return null
+        // The dose, the carbs and the correction as the calculator gives them; On board is what it took off.
         return Quote.of(
-            carbs, bloodSugar, units.total, units.fromCarbs, if (applied) units.fromBG else 0.0, units.fromIOB,
+            carbs, bloodSugar, units.total, units.fromCarbs, units.fromBG,
             carbRatio = settings.carbRatio, target = settings.targetBg, correctionFactor = settings.isf,
         )
     }

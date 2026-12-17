@@ -71,9 +71,9 @@ class NowPageTest {
         rule.onNodeWithText("142").assertIsDisplayed()
         rule.onNodeWithText("3 min ago").assertIsDisplayed()
         rule.onNodeWithText("On board").assertIsDisplayed()
-        rule.onNodeWithText("2.4 U").assertIsDisplayed()
+        rule.onNodeWithText("2.45 U").assertIsDisplayed()
         rule.onNodeWithText("Bolus 40m ago").assertIsDisplayed()
-        rule.onNodeWithText("3.2 U").assertIsDisplayed()
+        rule.onNodeWithText("3.15 U").assertIsDisplayed()
         rule.onNodeWithText("0.85 U/h").assertIsDisplayed()
         assertTrue("Now asks its link to refresh", link.refreshes > 0)
         assertTrue("Now asks the pump for its values", pump.refreshes > 0)
@@ -160,7 +160,7 @@ class NowPageTest {
 
     @Test
     fun aBolusStillBeingSentShowsSendingNeverNoAnswer() {
-        open(inRange().copy(bolus = CurrentBolus("b7", 67, 45, Outcome.SENDING, running = false)))
+        open(inRange().copy(bolus = CurrentBolus("b7", 670, 45, Outcome.SENDING, running = false)))
         rule.onNodeWithText("Sending").assertIsDisplayed()
         rule.onNodeWithText("No answer").assertDoesNotExist()
         rule.onNodeWithText("Check again").assertDoesNotExist()
@@ -169,7 +169,7 @@ class NowPageTest {
 
     @Test
     fun aBolusBeingCanceledShowsCancelingNeverBolusSent() {
-        open(inRange().copy(bolus = CurrentBolus("b7", 67, 45, Outcome.CANCELING, running = true)))
+        open(inRange().copy(bolus = CurrentBolus("b7", 670, 45, Outcome.CANCELING, running = true)))
         rule.onNodeWithText("Canceling").assertIsDisplayed()
         rule.onNodeWithText("Bolus sent").assertDoesNotExist()
         rule.onNodeWithText("Cancel bolus").assertIsNotEnabled()
@@ -177,22 +177,22 @@ class NowPageTest {
 
     @Test
     fun aRunningBolusOffersCancelBolusWhichCancelsIt() {
-        val link = open(inRange().copy(bolus = CurrentBolus("b7", 67, 45, Outcome.SENT, running = true)))
-        link.answer = { _, id -> Answer(id, Outcome.CANCELED, deliveredMilliunits = 1_200) }
+        val link = open(inRange().copy(bolus = CurrentBolus("b7", 670, 45, Outcome.SENT, running = true)))
+        link.answer = { _, id -> Answer(id, Outcome.CANCELED, deliveredMilliunits = 1_215) }
         rule.onNodeWithText("Bolus sent").assertIsDisplayed()
-        rule.onNodeWithText("6.7 U").assertIsDisplayed()
+        rule.onNodeWithText("6.70 U").assertIsDisplayed()
         rule.onNodeWithText("Cancel bolus").performClick()
         rule.waitForIdle()
         assertEquals(listOf("cancel b7"), link.sent)
         rule.onNodeWithText("Bolus canceled").assertIsDisplayed()
-        rule.onNodeWithText("1.2 U of 6.7 U delivered").assertIsDisplayed()
+        rule.onNodeWithText("1.22 U of 6.70 U delivered").assertIsDisplayed()
         rule.mainClock.advanceTimeBy(3_000)
         rule.onNodeWithText("Bolus canceled").assertDoesNotExist()
     }
 
     @Test
     fun anUnansweredBolusOffersCheckAgainWhichOnlyAsks() {
-        val link = open(inRange().copy(bolus = CurrentBolus("b7", 67, 45, Outcome.NO_ANSWER, running = false)))
+        val link = open(inRange().copy(bolus = CurrentBolus("b7", 670, 45, Outcome.NO_ANSWER, running = false)))
         rule.onNodeWithText("No answer").assertIsDisplayed()
         rule.onNodeWithText("Bolus").assertDoesNotExist()
         rule.onNodeWithText("Check again").performClick()
@@ -202,7 +202,7 @@ class NowPageTest {
 
     @Test
     fun aCancelWithNoAnswerTriesTheCancelAgain() {
-        val link = open(inRange().copy(bolus = CurrentBolus("b7", 67, 45, Outcome.SENT, running = true)))
+        val link = open(inRange().copy(bolus = CurrentBolus("b7", 670, 45, Outcome.SENT, running = true)))
         link.answer = { _, id -> Answer(id, Outcome.CANCEL_NO_ANSWER, running = true) }
         rule.onNodeWithText("Cancel bolus").performClick()
         rule.waitForIdle()
@@ -224,23 +224,51 @@ class NowPageTest {
         field("Carbs").performTextInput("45")
         settle()
         assertEquals(45 to 212, link.quotes.last())
-        rule.onNodeWithText("6.7 U").assertIsDisplayed()
+        rule.onNodeWithText("6.70 U").assertIsDisplayed()
         rule.onNodeWithText("Next").performClick()
         rule.onNodeWithText("45 g, 1 U per 10 g").assertIsDisplayed()
-        rule.onNodeWithText("4.5 U").assertIsDisplayed()
+        rule.onNodeWithText("4.50 U").assertIsDisplayed()
         rule.onNodeWithText("212, target 110, 1 U per 34").assertIsDisplayed()
-        rule.onNodeWithText("+ 3.0 U").assertIsDisplayed()
-        rule.onNodeWithText("− 0.8 U").assertIsDisplayed()
+        rule.onNodeWithText("+ 3.00 U").assertIsDisplayed()
+        rule.onNodeWithText("− 0.80 U").assertIsDisplayed()
         rule.onNodeWithText("+").performClick()
-        rule.onNodeWithText("6.8 U").assertIsDisplayed()
+        rule.onNodeWithText("6.71 U").assertIsDisplayed()
         rule.onNodeWithText("Deliver").performClick()
         rule.waitForIdle()
-        assertEquals(listOf("bolus 68 45 b1"), link.sent)
+        assertEquals(listOf("bolus 671 45 b1"), link.sent)
         rule.onNodeWithText("Sent to pump").assertIsDisplayed()
         rule.mainClock.advanceTimeBy(3_000)
         rule.onNodeWithText("Sent to pump").assertDoesNotExist()
         rule.onNodeWithText("Cancel bolus").assertIsDisplayed()
         rule.onNodeWithText("Bolus sent").assertIsDisplayed()
+    }
+
+    @Test
+    fun minusAndPlusStepByAHundredthAndMinusStopsAtThePumpsSmallest() {
+        // No carbs at 140, 1 U per 34 over 110 with 0.8 U on board: 0.08 U.
+        val link = open(inRange().copy(readings = day(140)))
+        rule.onNodeWithText("Bolus").performClick()
+        settle()
+        rule.onNodeWithText("0.08 U").assertIsDisplayed()
+        rule.onNodeWithText("Next").performClick()
+        repeat(3) { rule.onNodeWithText("−").performClick() }
+        rule.onNodeWithText("0.05 U").assertIsDisplayed()
+        rule.onNodeWithText("−").assertIsNotEnabled()
+        rule.onNodeWithText("+").performClick()
+        rule.onNodeWithText("0.06 U").assertIsDisplayed()
+        rule.onNodeWithText("Deliver").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("bolus 6 0 b1"), link.sent)
+    }
+
+    @Test
+    fun aDoseUnderThePumpsSmallestOffersNoNext() {
+        // No carbs at 138: 0.02 U, which the pump would not take.
+        open(inRange().copy(readings = day(138)))
+        rule.onNodeWithText("Bolus").performClick()
+        settle()
+        rule.onNodeWithText("0.02 U").assertIsDisplayed()
+        rule.onNodeWithText("Next").assertIsNotEnabled()
     }
 
     @Test
@@ -276,7 +304,7 @@ class NowPageTest {
         }
         link.hold!!.complete(Unit)
         rule.waitForIdle()
-        assertEquals(listOf("bolus 46 45 b1"), link.sent)
+        assertEquals(listOf("bolus 464 45 b1"), link.sent)
         rule.onNodeWithText("Sent to pump").assertIsDisplayed()
         rule.onNodeWithText("Not sent").assertDoesNotExist()
     }
@@ -338,14 +366,14 @@ class NowPageTest {
         field("Carbs").performTextInput("45")
         settle()
         assertEquals(45 to null, link.quotes.last())
-        rule.onNodeWithText("4.5 U").assertIsDisplayed()
+        rule.onNodeWithText("4.50 U").assertIsDisplayed()
         rule.onNodeWithText("Next").performClick()
         rule.onNodeWithText("Blood sugar").assertDoesNotExist()
         rule.onNodeWithContentDescription("Back").performClick()
         field("Blood sugar").performTextInput("212")
         settle()
         assertEquals(45 to 212, link.quotes.last())
-        rule.onNodeWithText("6.7 U").assertIsDisplayed()
+        rule.onNodeWithText("6.70 U").assertIsDisplayed()
     }
 
     @Test
@@ -376,7 +404,7 @@ class NowPageTest {
 
         assertEquals(45 to null, link.quotes.last())
         rule.onAllNodesWithText("No reading").assertCountEquals(2)
-        rule.onNodeWithText("4.5 U").assertIsDisplayed()
+        rule.onNodeWithText("4.50 U").assertIsDisplayed()
     }
 
     @Test
@@ -415,7 +443,7 @@ class NowPageTest {
         link.answer = { _, id -> Answer(id, Outcome.SENT, running = true) }
         rule.onNodeWithText("Try again").performClick()
         rule.waitForIdle()
-        assertEquals(listOf("bolus 46 45 b1", "bolus 46 45 b2"), link.sent)
+        assertEquals(listOf("bolus 464 45 b1", "bolus 464 45 b2"), link.sent)
         rule.onNodeWithText("Sent to pump").assertIsDisplayed()
     }
 
@@ -432,7 +460,7 @@ class NowPageTest {
         rule.onNodeWithText("No answer from pump").assertIsDisplayed()
         rule.onAllNodesWithText("Check again").onLast().performClick()
         rule.waitForIdle()
-        assertEquals(listOf("bolus 46 45 b1", "check b1"), link.sent)
+        assertEquals(listOf("bolus 464 45 b1", "check b1"), link.sent)
     }
 
     @Test
@@ -441,14 +469,14 @@ class NowPageTest {
         rule.onNodeWithText("Bolus").performClick()
         field("Carbs").performTextInput("4")
         settle()
-        rule.onNodeWithText("0.5 U").assertIsDisplayed()
+        rule.onNodeWithText("0.54 U").assertIsDisplayed()
 
         rule.mainClock.autoAdvance = false
         field("Carbs").performTextInput("5")
         rule.mainClock.advanceTimeByFrame()
         // The quote for 45 g is still to come: the last dose stays and Next does not darken.
         assertEquals(4 to 142, link.quotes.last())
-        rule.onNodeWithText("0.5 U").assertIsDisplayed()
+        rule.onNodeWithText("0.54 U").assertIsDisplayed()
         rule.onNodeWithText("Next").assertIsEnabled()
 
         // Next tapped now goes on once the quote for 45 g comes, never with the one for 4 g.
@@ -457,7 +485,7 @@ class NowPageTest {
         settle()
         assertEquals(45 to 142, link.quotes.last())
         rule.onNodeWithText("45 g, 1 U per 10 g").assertIsDisplayed()
-        rule.onNodeWithText("4.6 U").assertIsDisplayed()
+        rule.onNodeWithText("4.64 U").assertIsDisplayed()
     }
 
     @Test

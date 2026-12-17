@@ -27,7 +27,7 @@ interface NowLink : BolusQuotes {
      */
     fun refresh()
 
-    suspend fun bolus(tenths: Int, carbs: Int): Answer
+    suspend fun bolus(hundredths: Int, carbs: Int): Answer
     suspend fun check(bolusId: String): Answer
     suspend fun cancel(bolusId: String): Answer
     suspend fun logCarbs(grams: Int): Answer
@@ -37,7 +37,7 @@ interface NowLink : BolusQuotes {
         override val state = NowState(nowMs = 0, zone = ZoneOffset.UTC)
         override fun refresh() {}
         override suspend fun quote(carbs: Int, bloodSugar: Int?): Quote? = null
-        override suspend fun bolus(tenths: Int, carbs: Int) = error("no pump")
+        override suspend fun bolus(hundredths: Int, carbs: Int) = error("no pump")
         override suspend fun check(bolusId: String) = error("no pump")
         override suspend fun cancel(bolusId: String) = error("no pump")
         override suspend fun logCarbs(grams: Int) = error("no pump")

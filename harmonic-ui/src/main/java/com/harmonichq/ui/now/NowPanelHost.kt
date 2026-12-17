@@ -131,7 +131,7 @@ private fun ColumnScope.Enter(panels: NowPanels, link: NowLink) {
     Row(Modifier.padding(top = 14.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(start = 16.dp)) {
             Text("Bolus", style = HarmonicType.Secondary)
-            Text(units(panels.quote?.tenths, 40.sp), style = hero(40.sp), maxLines = 1)
+            Text(units(panels.quote?.hundredths, 40.sp), style = hero(40.sp), maxLines = 1)
         }
         HarmonicButton("Next", onClick = panels::next, enabled = panels.offersNext, modifier = Modifier.width(154.dp))
     }
@@ -148,7 +148,7 @@ private fun ColumnScope.Recap(panels: NowPanels) {
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Bolus", style = HarmonicType.Body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
-        StepButton("−", panels::less, panels.dose > 1)
+        StepButton("−", panels::less, panels.offersLess)
         Text(units(panels.dose, 44.sp), style = hero(44.sp), modifier = Modifier.padding(horizontal = 14.dp))
         StepButton("+", panels::more, true)
     }
@@ -223,7 +223,7 @@ private fun ColumnScope.Answered(s: Step.Answered, panels: NowPanels) {
                 Mark(NowIcons.Cross, HarmonicColors.GlucoseLow)
                 Big("Bolus canceled", 28.sp)
                 a.deliveredMilliunits?.let {
-                    Small("${NowModel.thousandths(it)} U of ${NowModel.tenths(s.tenths)} U delivered", HarmonicColors.Meta)
+                    Small("${NowModel.thousandths(it)} U of ${NowModel.hundredths(s.hundredths)} U delivered", HarmonicColors.Meta)
                 }
             }
             Outcome.CANCEL_NO_ANSWER -> {
@@ -260,7 +260,7 @@ private fun Mark(icon: ImageVector, fill: Color) {
     }
 }
 
-/** "6.7 U" large, with its unit quieter; words go in plain. */
+/** "6.70 U" large, with its unit quieter; words go in plain. */
 @Composable
 private fun Big(text: String, size: TextUnit = 48.sp) {
     val unit = text.substringAfterLast(' ', "").takeIf { it == "U" || it == "g" }
@@ -370,9 +370,9 @@ private fun Age(text: String) {
 private fun hero(size: TextUnit) =
     HarmonicType.Title.copy(fontSize = size, lineHeight = size * 1.15f, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.03).em)
 
-/** A dose in tenths, its "U" quieter; nothing while there is none. */
-private fun units(tenths: Int?, size: TextUnit) =
-    if (tenths == null) buildAnnotatedString {} else units(NowModel.tenths(tenths), "U", size)
+/** A dose in hundredths, its "U" quieter; nothing while there is none. */
+private fun units(hundredths: Int?, size: TextUnit) =
+    if (hundredths == null) buildAnnotatedString {} else units(NowModel.hundredths(hundredths), "U", size)
 
 private fun units(number: String, unit: String, size: TextUnit) = buildAnnotatedString {
     append(number)
@@ -381,11 +381,11 @@ private fun units(number: String, unit: String, size: TextUnit) = buildAnnotated
     }
 }
 
-/** A recap line's units: "+ 3.0", "− 0.8", or the carbs' own "4.5". */
-private fun signed(tenths: Int, plus: Boolean = true) = when {
-    tenths < 0 -> "− ${NowModel.tenths(-tenths)}"
-    plus && tenths > 0 -> "+ ${NowModel.tenths(tenths)}"
-    else -> NowModel.tenths(tenths)
+/** A recap line's units: "+ 3.00", "− 0.80", or the carbs' own "4.50". */
+private fun signed(hundredths: Int, plus: Boolean = true) = when {
+    hundredths < 0 -> "− ${NowModel.hundredths(-hundredths)}"
+    plus && hundredths > 0 -> "+ ${NowModel.hundredths(hundredths)}"
+    else -> NowModel.hundredths(hundredths)
 }
 
 /** A carb ratio, from thousandths of a gram: 10000 is "10", 7500 is "7.5". */

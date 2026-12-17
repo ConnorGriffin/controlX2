@@ -3,30 +3,42 @@ package com.harmonichq.bolus
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** A quote in tenths from the calculator's units. Every number is made up. */
+/** A quote in hundredths from the calculator's units. Every number is made up. */
 class QuoteTest {
-    private fun quote(total: Double, fromCarbs: Double, correction: Double, onBoard: Double) =
-        Quote.of(45, 212, total, fromCarbs, correction, onBoard, carbRatio = 10_000, target = 110, correctionFactor = 34)
+    private fun quote(total: Double, fromCarbs: Double, fromBloodSugar: Double) =
+        Quote.of(45, 212, total, fromCarbs, fromBloodSugar, carbRatio = 10_000, target = 110, correctionFactor = 34)
+
+    /** Carbs plus correction minus on board, as the recap shows them, and the dose. */
+    private fun Quote.lines() = listOf(forCarbs, forBloodSugar, onBoard, hundredths)
 
     @Test
     fun theRecapIsTheCalculatorsLines() {
-        val q = quote(total = 6.7, fromCarbs = 4.5, correction = 3.0, onBoard = -0.8)
-
-        assertEquals(67, q.tenths)
-        assertEquals(listOf(45, 30, -8), listOf(q.forCarbs, q.forBloodSugar, q.onBoard))
+        // 4.5 for the carbs, 3.0 for the blood sugar, 0.8 on board taken off: 6.7.
+        assertEquals(listOf(450, 300, -80, 670), quote(total = 6.7, fromCarbs = 4.5, fromBloodSugar = 3.0).lines())
     }
 
     @Test
-    fun theDoseIsRoundedDownToTheTenth() {
-        assertEquals(67, quote(total = 6.79, fromCarbs = 4.5, correction = 3.0, onBoard = -0.8).tenths)
-        assertEquals(67, quote(total = 6.6999999, fromCarbs = 4.5, correction = 3.0, onBoard = -0.8).tenths)
+    fun theDoseIsRoundedDownToTheHundredth() {
+        assertEquals(679, quote(total = 6.799, fromCarbs = 4.5, fromBloodSugar = 3.0).hundredths)
+        assertEquals(670, quote(total = 6.699999999999, fromCarbs = 4.5, fromBloodSugar = 3.0).hundredths)
     }
 
     @Test
-    fun theLinesNeedNotAddUpToTheDose() {
-        // 2.5 for the carbs and 1.18 for the blood sugar: the dose floors to 3.6, the lines round to 2.5 and 1.2.
-        val q = quote(total = 3.676, fromCarbs = 2.5, correction = 1.176, onBoard = 0.0)
+    fun onBoardIsOnlyWhatTheCalculatorTookOff() {
+        // A correction of 0.5 that 3.0 on board covers: the dose is the carbs', and 0.5 of it was taken off.
+        assertEquals(listOf(450, 50, -50, 450), quote(total = 4.5, fromCarbs = 4.5, fromBloodSugar = 0.5).lines())
+    }
 
-        assertEquals(listOf(36, 25, 12, 0), listOf(q.tenths, q.forCarbs, q.forBloodSugar, q.onBoard))
+    @Test
+    fun theLinesAddUpToTheDose() {
+        for (q in listOf(
+            quote(total = 2.67, fromCarbs = 2.67, fromBloodSugar = 0.0),
+            quote(total = 3.676, fromCarbs = 2.5, fromBloodSugar = 1.176),
+            quote(total = 3.5, fromCarbs = 4.5, fromBloodSugar = -1.0),
+            quote(total = 0.0, fromCarbs = 0.5, fromBloodSugar = -2.0),
+        )) {
+            assertEquals(q.hundredths, q.forCarbs + q.forBloodSugar + q.onBoard)
+            assertEquals(true, q.onBoard <= 0)
+        }
     }
 }

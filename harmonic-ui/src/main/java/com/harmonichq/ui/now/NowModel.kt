@@ -72,10 +72,10 @@ internal class NowModel(val state: NowState, val pump: PumpStatus) {
 
     /** The middle cell: the bolus in progress, or the last bolus while it still counts. */
     val bolusCell: Cell? = when (offer) {
-        Offer.CancelBolus -> Cell("Bolus sent", tenths(state.bolus!!.tenths), "U")
-        Offer.CheckAgain -> Cell("No answer", tenths(state.bolus!!.tenths), "U", HarmonicColors.Amber)
-        Offer.Sending -> Cell(Wait.Sending.word, tenths(state.bolus!!.tenths), "U")
-        Offer.Canceling -> Cell(Wait.Canceling.word, tenths(state.bolus!!.tenths), "U")
+        Offer.CancelBolus -> Cell("Bolus sent", hundredths(state.bolus!!.hundredths), "U")
+        Offer.CheckAgain -> Cell("No answer", hundredths(state.bolus!!.hundredths), "U", HarmonicColors.Amber)
+        Offer.Sending -> Cell(Wait.Sending.word, hundredths(state.bolus!!.hundredths), "U")
+        Offer.Canceling -> Cell(Wait.Canceling.word, hundredths(state.bolus!!.hundredths), "U")
         Offer.Bolus -> pump.lastBolus?.takeIf { (pump.onBoard ?: 0.0) >= 0.05 && state.nowMs - it.timeMs <= BOLUS_FOR_MS }
             ?.let { Cell("Bolus ${ago(state.nowMs - it.timeMs)} ago", thousandths(it.milliunits), "U") }
     }
@@ -113,11 +113,11 @@ internal class NowModel(val state: NowState, val pump: PumpStatus) {
             return if (m < 60) "${m}m" else "${m / 60}h ${m % 60}m"
         }
 
-        /** Tenths of a unit: 67 is "6.7". */
-        fun tenths(t: Int): String = BigDecimal(t).movePointLeft(1).setScale(1).toPlainString()
+        /** Hundredths of a unit: 670 is "6.70". */
+        fun hundredths(h: Int): String = BigDecimal(h).movePointLeft(2).setScale(2).toPlainString()
 
-        /** Thousandths of a unit to the nearest tenth: 1250 is "1.3". */
-        fun thousandths(m: Long): String = BigDecimal(m).movePointLeft(3).setScale(1, RoundingMode.HALF_UP).toPlainString()
+        /** Thousandths of a unit to the nearest hundredth: 1215 is "1.22". */
+        fun thousandths(m: Long): String = BigDecimal(m).movePointLeft(3).setScale(2, RoundingMode.HALF_UP).toPlainString()
 
         /** [v] to [places] decimals, with a point whatever the phone's language. */
         fun decimal(v: Double, places: Int): String = BigDecimal.valueOf(v).setScale(places, RoundingMode.HALF_UP).toPlainString()

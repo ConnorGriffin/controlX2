@@ -41,6 +41,7 @@ data class PastBolus(val time: Long, val milliunits: Long)
  * late is not acted on, and a bolus needs no tap on the phone. Quotes are
  * [quotes]'s, so there is no second copy of the dose math. Glucose is
  * Dexcom Share's ([glucose]) and the rest of the state the pump's ([pump]).
+ * Units in `quote`, `bolus` and `state.bolus` are hundredths of a unit.
  */
 class WatchLink(
     private val send: (Map<String, Any>) -> Unit,
@@ -53,7 +54,7 @@ class WatchLink(
     /** One message from the watch. A malformed one, or one of a `v` or `type` this phone does not know, is ignored. */
     suspend fun handle(message: Any?) {
         val m = message as? Map<*, *> ?: return
-        if (number(m["v"]) != 1L) return
+        if (number(m["v"]) != VERSION.toLong()) return
         val id = m["id"] as? String ?: return
         val sentAt = number(m["sentAt"]) ?: return
         when (m["type"]) {
@@ -91,7 +92,7 @@ class WatchLink(
         val readings = glucose.since(nowMs - DAY_MS)
         val connected = pump.connected
         val state = linkedMapOf<String, Any>(
-            "v" to 1,
+            "v" to VERSION,
             "type" to "state",
             "now" to (nowMs / 1000).toInt(),
             "readings" to readings.map { listOf((it.timeMs / 1000).toInt(), it.mgdl ?: bounds.getValue(it.bound)) },
@@ -103,7 +104,7 @@ class WatchLink(
         // The bolus layer stops naming a bolus once the pump shows it is not running.
         requests()?.current()?.let { b ->
             state["bolus"] = linkedMapOf<String, Any>(
-                "id" to b.id, "units" to b.tenths, "carbs" to b.carbs, "outcome" to b.outcome.wire, "running" to b.running,
+                "id" to b.id, "units" to b.hundredths, "carbs" to b.carbs, "outcome" to b.outcome.wire, "running" to b.running,
             ).apply { b.deliveredMilliunits?.let { put("delivered", it.toInt()) } }
         }
         send(state)
@@ -118,7 +119,7 @@ class WatchLink(
     private suspend fun quote(id: String, carbs: Int) {
         val reading = glucose.latest()?.takeIf { clockMs() - it.timeMs <= NO_READING_AFTER_MS }
         val q: Quote = quotes.quote(carbs, reading?.mgdl) ?: return
-        send(mapOf("v" to 1, "type" to "quote", "id" to id, "units" to q.tenths, "carbs" to carbs))
+        send(mapOf("v" to VERSION, "type" to "quote", "id" to id, "units" to q.hundredths, "carbs" to carbs))
     }
 
     /** Runs one request through the bolus layer, [cannot] when its log cannot be read, answers it, then sends the state. */
@@ -127,7 +128,7 @@ class WatchLink(
         val answer = requests?.let { request(it) } ?: Answer(id, cannot)
         Timber.i("WatchLink: $id ${answer.outcome.wire}")
         send(
-            linkedMapOf<String, Any>("v" to 1, "type" to "result", "id" to id, "outcome" to answer.outcome.wire).apply {
+            linkedMapOf<String, Any>("v" to VERSION, "type" to "result", "id" to id, "outcome" to answer.outcome.wire).apply {
                 answer.deliveredMilliunits?.let { put("delivered", it.toInt()) }
                 answer.carbs?.let { put("carbs", it) }
             },
@@ -145,6 +146,8 @@ class WatchLink(
     private fun int(x: Any?): Int? = number(x)?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
 
     companion object {
+        /** The messages' version: 2 since their units became hundredths. A message of any other is ignored. */
+        const val VERSION = 2
         /** The watch's id, in its `manifest.xml` in harmonichq/garmin. */
         const val APP_ID = "0e4c31d8-1388-4543-941f-87c46f1ca7c0"
         const val DAY_MS = 24 * 60 * 60_000L

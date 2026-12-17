@@ -48,7 +48,7 @@ def now(act, row="", tall=236):
     b = f'<div class="btn p">{icon("drop", 22)}Bolus</div>'; c = f'<div class="btn q">{icon("carbs", 22, MEAL)}Log carbs</div>'
     body = (f'<div class="main"><div class="num">142{icon("up", 40, OK, 2.6)}</div><div class="ago">3 min ago</div><div style="margin-top:8px">{chart(320, tall)}</div>'
         f'<div class="seg"><b class="on">3h</b><b>6h</b><b>12h</b><b>24h</b></div>'
-        f'<div class="st"><div><i>On board</i><b>2.4 <u>U</u></b></div><div><i>Bolus 40m ago</i><b>3.2 <u>U</u></b></div><div><i>Basal</i><b>0.85 <u>U/h</u></b></div></div>{row}</div>')
+        f'<div class="st"><div><i>On board</i><b>2.45 <u>U</u></b></div><div><i>Bolus 40m ago</i><b>3.15 <u>U</u></b></div><div><i>Basal</i><b>0.85 <u>U/h</u></b></div></div>{row}</div>')
     return f'<div class="ph">{BAR("Now")}{body}' + (f'<div class="act">{b}{c}</div>' if act == "dock" else f'<div class="fab">{c}{b}</div>') + NAV("now") + '</div>'
 CSS += f""".bdg{{position:absolute;top:-3px;right:8px;width:17px;height:17px;border-radius:9px;background:{LOW};color:#1f0a08;font:700 12px/17px Inter;text-align:center}}
 .row{{display:flex;align-items:center;justify-content:space-between;height:64px;padding:0 16px;font-size:17px}}.row+.row{{border-top:1px solid {RULE}}}.row b{{font-size:22px;font-weight:600}}.row u{{text-decoration:none;color:{META};font-size:15px;font-weight:400}}
@@ -57,8 +57,8 @@ CSS += f""".bdg{{position:absolute;top:-3px;right:8px;width:17px;height:17px;bor
 def bolus():
     caret = f'<s style="display:inline-block;width:2px;height:26px;background:{BLUE};vertical-align:-5px;margin-left:2px"></s>'
     bar = f'<div class="sb"><span>2:30</span><span>100%</span></div><div class="bar" style="padding-left:4px;justify-content:flex-start;gap:4px"><div class="ib">{icon("back", 24, INK)}</div>Bolus</div>'
-    rows = f'<div class="card"><div class="row" style="box-shadow:inset 0 0 0 2px {BLUE};border-radius:16px 16px 0 0"><span>Carbs</span><b>45{caret} <u>g</u></b></div><div class="row"><span>Glucose</span><b style="display:flex;align-items:center;gap:6px">142{icon("up", 20, OK, 2.6)}</b></div><div class="row"><span>On board</span><b>2.4 <u>U</u></b></div></div>'
-    tot = '<div class="tot"><div class="rnd">−</div><div class="n">4.5 <u>U</u></div><div class="rnd">+</div></div>'
+    rows = f'<div class="card"><div class="row" style="box-shadow:inset 0 0 0 2px {BLUE};border-radius:16px 16px 0 0"><span>Carbs</span><b>45{caret} <u>g</u></b></div><div class="row"><span>Glucose</span><b style="display:flex;align-items:center;gap:6px">142{icon("up", 20, OK, 2.6)}</b></div><div class="row"><span>On board</span><b>2.45 <u>U</u></b></div></div>'
+    tot = '<div class="tot"><div class="rnd">−</div><div class="n">4.50 <u>U</u></div><div class="rnd">+</div></div>'
     kb = '<div class="kb">' + "".join(f'<span class="{"d" if k in "−␣⌫.,✓" else ""}">{k if k != "⌫" else icon("del", 22, META)}</span>' for k in "123−456␣789⌫,0.✓") + '</div>'
     return f'<div class="ph">{bar}<div class="main">{rows}{tot}</div><div class="act" style="padding-top:0"><div class="btn p">Deliver</div></div>{kb}</div>'
 CSS += f""".ctx{{display:flex;gap:20px;font-size:15px;color:{META};align-items:center;height:28px}}.ctx span{{display:flex;align-items:center;gap:5px}}.ctx b{{color:{INK};font-weight:500}}
@@ -67,10 +67,10 @@ CSS += f""".ctx{{display:flex;gap:20px;font-size:15px;color:{META};align-items:c
 .mid{{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px}}.fld{{display:flex;align-items:baseline;gap:8px;background:{SURF};border-radius:16px;padding:10px 22px;font-size:28px;font-weight:600;border:2px solid {BLUE}}}.fld u{{text-decoration:none;font-size:18px;font-weight:400;color:{META}}}"""
 def bolus2(kind):
     base = bolus(); caret = re.search(r'<s .*?</s>', base).group(0); head = base[:base.index('<div class="main">')]; tail = base[base.index('<div class="act"'):]
-    ctx = f'<div class="ctx"{" style=justify-content:center" if kind == "B" else ""}><span><b>142</b>{icon("up", 15, OK, 2.6)}</span><span><b>2.4 U</b> on board</span></div>'
+    ctx = f'<div class="ctx"{" style=justify-content:center" if kind == "B" else ""}><span><b>142</b>{icon("up", 15, OK, 2.6)}</span><span><b>2.45 U</b> on board</span></div>'
     step = lambda t: f'<div class="rnd">{t}</div>'
-    if kind == "A": mid = f'{ctx}<div class="one" style="flex:1;display:flex;flex-direction:column;margin-bottom:12px"><div class="c"><span>Carbs</span><b>45{caret} <u>g</u></b></div><div class="d" style="flex:1">{step("−")}<div class="hero" style="font-size:84px;line-height:84px">4.5 <u>U</u></div>{step("+")}</div></div>'
-    else: mid = f'{ctx}<div class="mid"><div class="fld"><span>45{caret}</span><u>g carbs</u></div><div style="display:flex;align-items:center;justify-content:space-between;width:100%">{step("−")}<div class="hero" style="font-size:88px;line-height:88px">4.5 <u>U</u></div>{step("+")}</div></div>'
+    if kind == "A": mid = f'{ctx}<div class="one" style="flex:1;display:flex;flex-direction:column;margin-bottom:12px"><div class="c"><span>Carbs</span><b>45{caret} <u>g</u></b></div><div class="d" style="flex:1">{step("−")}<div class="hero" style="font-size:84px;line-height:84px">4.50 <u>U</u></div>{step("+")}</div></div>'
+    else: mid = f'{ctx}<div class="mid"><div class="fld"><span>45{caret}</span><u>g carbs</u></div><div style="display:flex;align-items:center;justify-content:space-between;width:100%">{step("−")}<div class="hero" style="font-size:88px;line-height:88px">4.50 <u>U</u></div>{step("+")}</div></div>'
     return f'{head}<div class="main">{mid}</div>{tail}'
 CSS += f""".two{{display:flex;gap:12px;margin-top:8px}}.in{{flex:1;background:{SURF};border-radius:16px;padding:14px 16px 16px;border:2px solid transparent}}.in.on{{border-color:{BLUE}}}.in i,.dose i{{font-style:normal;display:block;font-size:15px;color:{META}}}
 .in b,.dose b{{display:flex;align-items:baseline;gap:6px;font-size:44px;font-weight:600;letter-spacing:-.02em;line-height:52px;margin-top:4px}}.in u,.dose u{{text-decoration:none;font-size:18px;font-weight:400;color:{META};letter-spacing:0}}.dose{{padding:22px 18px 0}}
@@ -78,35 +78,35 @@ CSS += f""".two{{display:flex;gap:12px;margin-top:8px}}.in{{flex:1;background:{S
 def entry():
     base = bolus(); caret = re.search(r'<s .*?</s>', base).group(0).replace("height:26px", "height:38px").replace("-5px", "-6px"); head = base[:base.index('<div class="main">')]; tail = base[base.index('<div class="act"'):].replace("Deliver", "Next")
     return (f'{head}<div class="main"><div class="two"><div class="in on"><i>Carbs</i><b><span>45{caret}</span><u>g</u></b></div><div class="in"><i>Blood sugar</i><b>212</b></div></div>'
-            f'<div class="in" style="flex:1;margin:12px 0;display:flex;flex-direction:column;align-items:center;justify-content:center"><i>Bolus</i><b style="font-size:64px;line-height:72px">6.7 <u style="font-size:24px">U</u></b></div></div>{tail}')
+            f'<div class="in" style="flex:1;margin:12px 0;display:flex;flex-direction:column;align-items:center;justify-content:center"><i>Bolus</i><b style="font-size:64px;line-height:72px">6.70 <u style="font-size:24px">U</u></b></div></div>{tail}')
 def recap():
     base = bolus(); head = base[:base.index('<div class="main">')]
     ln = lambda n, how, u: f'<div class="ln"><div><i>{n}</i>{"<em>"+how+"</em>" if how else ""}</div><b>{u} <u>U</u></b></div>'
-    return (f'{head}<div class="main"><div class="calc">{ln("Carbs", "45 g, 1 U per 10 g", "4.5")}{ln("Blood sugar", "212, target 110, 1 U per 34", "+ 3.0")}{ln("On board", "", "− 0.8")}</div>'
-            f'<div style="display:flex;align-items:center;justify-content:space-between;padding-top:24px"><span style="font-size:17px;font-weight:600">Bolus</span><span style="display:flex;align-items:center;gap:14px"><div class="rnd">−</div><div class="hero" style="font-size:52px;line-height:56px">6.7 <u>U</u></div><div class="rnd">+</div></span></div></div><div class="act" style="padding-bottom:40px"><div class="btn p">Deliver</div></div></div>')
+    return (f'{head}<div class="main"><div class="calc">{ln("Carbs", "45 g, 1 U per 10 g", "4.50")}{ln("Blood sugar", "212, target 110, 1 U per 34", "+ 3.00")}{ln("On board", "", "− 0.80")}</div>'
+            f'<div style="display:flex;align-items:center;justify-content:space-between;padding-top:24px"><span style="font-size:17px;font-weight:600">Bolus</span><span style="display:flex;align-items:center;gap:14px"><div class="rnd">−</div><div class="hero" style="font-size:52px;line-height:56px">6.70 <u>U</u></div><div class="rnd">+</div></span></div></div><div class="act" style="padding-bottom:40px"><div class="btn p">Deliver</div></div></div>')
 CSS += f""".over{{position:absolute;inset:0;background:#000a}}.sheet2{{position:absolute;left:0;right:0;bottom:0;background:{SURF};border-radius:28px 28px 0 0;box-shadow:0 -8px 30px #0008;display:flex;flex-direction:column}}.sheet2 .hd{{width:36px;height:4px;border-radius:2px;background:#6b6259;margin:12px auto 10px}}.sheet2 h3{{font-size:20px;font-weight:600;display:flex;align-items:center;gap:8px;height:32px}}
 .sheet2 .pad{{padding:0 20px 18px}}.sheet2 .in{{background:{RAIL};padding:10px 14px 12px}}.sheet2 .in b{{font-size:34px;line-height:40px;margin-top:2px}}.sheet2 .two{{margin-top:12px}}.sheet2 .ln{{padding:12px 0}}.sheet2 .rnd{{background:{RULE};width:48px;height:48px;font-size:26px}}.sheet2 .kb{{border-top:1px solid {RULE}}}"""
 def panel(step):
     base = bolus(); caret = re.search(r'<s .*?</s>', base).group(0).replace("height:26px", "height:30px"); kb = base[base.index('<div class="kb">'):-6]
     ln = lambda n, how, u: f'<div class="ln"><div><i>{n}</i>{"<em>"+how+"</em>" if how else ""}</div><b>{u} <u>U</u></b></div>'
     if step == 1: body = (f'<div class="pad"><h3>Bolus</h3><div class="two"><div class="in on"><i>Carbs</i><b><span>45{caret}</span><u>g</u></b></div><div class="in"><i>Blood sugar</i><b>212</b></div></div>'
-        f'<div style="display:flex;align-items:center;justify-content:space-between;margin-top:14px"><div style="padding-left:16px"><div style="font-size:15px;color:{META}">Bolus</div><div class="hero" style="font-size:40px;line-height:46px">6.7 <u>U</u></div></div><div class="btn p" style="flex:none;width:154px">Next</div></div></div>{kb}')
+        f'<div style="display:flex;align-items:center;justify-content:space-between;margin-top:14px"><div style="padding-left:16px"><div style="font-size:15px;color:{META}">Bolus</div><div class="hero" style="font-size:40px;line-height:46px">6.70 <u>U</u></div></div><div class="btn p" style="flex:none;width:154px">Next</div></div></div>{kb}')
     elif step == "carbs": body = (f'<div class="pad"><h3>Log carbs</h3><div style="display:flex;align-items:stretch;gap:12px;margin-top:12px"><div class="in on" style="border-color:{MEAL}"><i>Carbs</i><b><span>20{caret.replace(BLUE, MEAL)}</span><u>g</u></b></div>'
         f'<div class="btn" style="height:auto;background:{MEAL};color:#071c1c">Log</div></div></div>{kb}')
-    else: body = (f'<div class="pad" style="padding-bottom:34px"><h3 style="margin-left:-6px">{icon("back", 22, INK)}Bolus</h3>{ln("Carbs", "45 g, 1 U per 10 g", "4.5")}{ln("Blood sugar", "212, target 110, 1 U per 34", "+ 3.0")}{ln("On board", "", "− 0.8")}'
-        f'<div style="display:flex;align-items:center;justify-content:space-between;padding:16px 0"><span style="font-size:17px;font-weight:600">Bolus</span><span style="display:flex;align-items:center;gap:14px"><div class="rnd">−</div><div class="hero" style="font-size:44px;line-height:48px">6.7 <u>U</u></div><div class="rnd">+</div></span></div><div class="btn p">Deliver</div></div>')
+    else: body = (f'<div class="pad" style="padding-bottom:34px"><h3 style="margin-left:-6px">{icon("back", 22, INK)}Bolus</h3>{ln("Carbs", "45 g, 1 U per 10 g", "4.50")}{ln("Blood sugar", "212, target 110, 1 U per 34", "+ 3.00")}{ln("On board", "", "− 0.80")}'
+        f'<div style="display:flex;align-items:center;justify-content:space-between;padding:16px 0"><span style="font-size:17px;font-weight:600">Bolus</span><span style="display:flex;align-items:center;gap:14px"><div class="rnd">−</div><div class="hero" style="font-size:44px;line-height:48px">6.70 <u>U</u></div><div class="rnd">+</div></span></div><div class="btn p">Deliver</div></div>')
     behind = high()
     return behind[:-6] + f'<div class="over"></div><div class="sheet2"><div class="hd"></div>{body}</div></div>'
 def high(html=None, **k):
     global V; keep = V; V = [112 + 100/(1+math.exp(-(i-26)/3.6)) + 6*math.sin(i/4) for i in range(37)]; V = [v + (212 - V[-1])*i/36 for i, v in enumerate(V)]
-    try: return now("dock", "", 290).replace("142" + icon("up", 40, OK, 2.6), f'<span style="color:{HIGH}">212</span>' + icon("up", 40, HIGH, 2.6)).replace("2.4 <u>U</u>", "0.8 <u>U</u>")
+    try: return now("dock", "", 290).replace("142" + icon("up", 40, OK, 2.6), f'<span style="color:{HIGH}">212</span>' + icon("up", 40, HIGH, 2.6)).replace("2.45 <u>U</u>", "0.80 <u>U</u>")
     finally: V = keep
 I["check"] = '<path d="M5 12.5l4.500 4.500L19 7.500"/>'; I["x"] = '<path d="M6 6l12 12M18 6L6 18"/>'
 def sent():
     return high()[:-6] + (f'<div class="over"></div><div class="sheet2"><div class="hd"></div><div class="pad" style="padding:22px 20px 56px;display:flex;flex-direction:column;align-items:center"><div style="width:64px;height:64px;border-radius:32px;background:{BLUE};display:grid;place-items:center">{icon("check", 36, ONBLUE, 2.8)}</div>'
-        f'<div class="hero" style="font-size:48px;line-height:56px;margin-top:16px">6.7 <u>U</u></div><div style="font-size:17px;color:{META};margin-top:4px">Sent to pump</div></div></div></div>')
+        f'<div class="hero" style="font-size:48px;line-height:56px;margin-top:16px">6.70 <u>U</u></div><div style="font-size:17px;color:{META};margin-top:4px">Sent to pump</div></div></div></div>')
 def running():
-    return high().replace(f'<div class="btn p">{icon("drop", 22)}Bolus</div>', f'<div class="btn" style="background:{LOW};color:#1f0a08">{icon("x", 20, "currentColor", 2.4)}Cancel bolus</div>').replace("<i>Bolus 40m ago</i><b>3.2 <u>U</u></b>", "<i>Bolus sent</i><b>6.7 <u>U</u></b>")
+    return high().replace(f'<div class="btn p">{icon("drop", 22)}Bolus</div>', f'<div class="btn" style="background:{LOW};color:#1f0a08">{icon("x", 20, "currentColor", 2.4)}Cancel bolus</div>').replace("<i>Bolus 40m ago</i><b>3.15 <u>U</u></b>", "<i>Bolus sent</i><b>6.70 <u>U</u></b>")
 AMBER = "#d7a75c"
 I["unlink"] = '<path d="M9 7H7a5 5 0 0 0 0 10h2M15 7h2a5 5 0 0 1 4 8M8 12h3M4 3l16 18"/>'
 def noread(n=26):
@@ -118,7 +118,7 @@ def noread(n=26):
     return h.replace(chart(w, t), svg).replace("142" + icon("up", 40, OK, 2.6), words).replace('<div class="ago">3 min ago</div>', '<div class="ago">&nbsp;</div>')
 def nopump():
     return (now("dock", "", 290).replace(f'<div class="btn p">{icon("drop", 22)}Bolus</div>', f'<div class="btn" style="background:{SURF};color:#766d63">{icon("drop", 22)}Bolus</div>')
-        .replace("<div><i>On board</i><b>2.4 <u>U</u></b></div><div><i>Bolus 40m ago</i><b>3.2 <u>U</u></b></div><div><i>Basal</i><b>0.85 <u>U/h</u></b></div>", f'<div style="display:flex;align-items:center;gap:10px;height:66px;padding:0 16px;color:{AMBER};font-size:17px;font-weight:500">{icon("unlink", 22, AMBER, 2)}Pump not connected</div>').replace(NAV("now"), NAV("now", True)))
+        .replace("<div><i>On board</i><b>2.45 <u>U</u></b></div><div><i>Bolus 40m ago</i><b>3.15 <u>U</u></b></div><div><i>Basal</i><b>0.85 <u>U/h</u></b></div>", f'<div style="display:flex;align-items:center;gap:10px;height:66px;padding:0 16px;color:{AMBER};font-size:17px;font-weight:500">{icon("unlink", 22, AMBER, 2)}Pump not connected</div>').replace(NAV("now"), NAV("now", True)))
 def shoot(name, items):
     if len(sys.argv) > 1 and name not in sys.argv[1:]: return
     w, h = len(items)*400+20, 864; p = f"{OUT}/{name}"
@@ -310,7 +310,7 @@ def result(ic, c, big, small, sc, btn=None, bc=BLUE, bt=ONBLUE, size=48):
     b = f'<div class="btn" style="flex:none;width:100%;background:{bc};color:{bt};margin-top:24px">{btn}</div>' if btn else ""
     num = f'<div class="hero" style="font-size:{size}px;line-height:{size+8}px;margin-top:16px;{"letter-spacing:-.01em" if size < 40 else ""}">{big}</div>'
     return high()[:-6] + f'<div class="over"></div><div class="sheet2"><div class="hd"></div><div class="pad" style="padding:22px 20px {34 if btn else 56}px;display:flex;flex-direction:column;align-items:center"><div style="width:64px;height:64px;border-radius:32px;background:{c};display:grid;place-items:center">{icon(ic, 36, "#1a120c", 2.8)}</div>{num}<div style="font-size:17px;color:{sc};margin-top:4px">{small}</div>{b}</div></div></div>'
-shoot("p13-trouble", [("The pump doesn't answer", result("ask", AMBER, "6.7 <u>U</u>", "No answer from pump", AMBER, "Check again")), ("You cancel it", result("x", LOW, "Bolus canceled", "1.2 U of 6.7 U delivered", META, size=28))])
+shoot("p13-trouble", [("The pump doesn't answer", result("ask", AMBER, "6.70 <u>U</u>", "No answer from pump", AMBER, "Check again")), ("You cancel it", result("x", LOW, "Bolus canceled", "1.25 U of 6.70 U delivered", META, size=28))])
 def lowchart(w=320, h=118):
     K = [(0,104),(.5,92),(1,80),(1.5,69),(2,60),(2.3,72),(2.6,100),(3,134),(3.5,148),(4,150)]; y1 = h-24; X = lambda t: 2+(w-34)*t/4; Y = lambda g: y1-(g-48)/112*(y1-6); p = [(X(t), Y(g)) for t, g in K]; c = (Y(70)-Y(150))/(Y(48)-Y(150))
     return (f'<svg width="{w}" height="{h}" style="display:block;margin-top:12px"><defs><linearGradient id="lz" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="{Y(150)}" y2="{Y(48)}"><stop offset="{c-.01:.3f}" stop-color="{OK}"/><stop offset="{c+.01:.3f}" stop-color="{LOW}"/></linearGradient></defs>'
@@ -423,7 +423,7 @@ def low():
     global V; keep = V; V = [62 + 84/(1+math.exp((i-24)/4.2)) + 5*math.sin(i/3.5)*(1-i/36) for i in range(37)]; V = [v + (62-V[-1])*i/36 for i, v in enumerate(V)]
     try:
         c = chart(320, 290); d = re.sub(r'(<circle cx="286" cy="[^"]*" r="10" fill=")#[0-9a-f]+(".*?stroke=")#[0-9a-f]+', lambda m: m.group(1)+LOW+m.group(2)+LOW, c)
-        return now("dock", "", 290).replace(c, d).replace("142" + icon("up", 40, OK, 2.6), f'<span style="color:{LOW}">62</span>' + icon("dn", 40, LOW, 2.6)).replace("2.4 <u>U</u>", "1.1 <u>U</u>")
+        return now("dock", "", 290).replace(c, d).replace("142" + icon("up", 40, OK, 2.6), f'<span style="color:{LOW}">62</span>' + icon("dn", 40, LOW, 2.6)).replace("2.45 <u>U</u>", "1.15 <u>U</u>")
     finally: V = keep
 def old():
     words = re.search(r'<span style="height:76px[^>]*>No reading</span>', noread()).group(0)
@@ -451,15 +451,15 @@ def before():
     return f'<div class="ph">{head}<div class="main" style="overflow:hidden">{body}<div class="btn p" style="flex:none;margin-top:20px">Next</div></div></div>'
 shoot("m3-before", [("First: clear the old pairing", before()), ("Then: the page you just approved", pair())])
 def unsure():
-    return high().replace(f'<div class="btn p">{icon("drop", 22)}Bolus</div>', '<div class="btn p">Check again</div>').replace("<i>Bolus 40m ago</i><b>3.2 <u>U</u></b>", f'<i style="color:{AMBER}">No answer</i><b>6.7 <u>U</u></b>')
-shoot("p15-unsure", [("The pump doesn't answer", result("ask", AMBER, "6.7 <u>U</u>", "No answer from pump", AMBER, "Check again")), ("If you close that panel", unsure())])
+    return high().replace(f'<div class="btn p">{icon("drop", 22)}Bolus</div>', '<div class="btn p">Check again</div>').replace("<i>Bolus 40m ago</i><b>3.15 <u>U</u></b>", f'<i style="color:{AMBER}">No answer</i><b>6.70 <u>U</u></b>')
+shoot("p15-unsure", [("The pump doesn't answer", result("ask", AMBER, "6.70 <u>U</u>", "No answer from pump", AMBER, "Check again")), ("If you close that panel", unsure())])
 def bolus_bg(kind):
     h = panel(1); lab = "<i>Blood sugar</i><b>212</b>"; assert lab in h; i = h.index('<div class="over">'); front = h[i:]
     if kind == "old":
         back = high().replace(f'<span style="color:{HIGH}">212</span>' + icon("up", 40, HIGH, 2.6), f'<span style="color:{META}">212</span>' + icon("up", 40, META, 2.6)).replace('<div class="ago">3 min ago</div>', f'<div class="ago" style="color:{AMBER}">20 min ago</div>')
         front = front.replace(lab, f'<i>Blood sugar</i><b style="white-space:nowrap">212<u style="font-size:14px;color:{AMBER};font-weight:500;margin-left:8px">20m ago</u></b>')
     else:
-        back = amber(); front = front.replace(lab, f'<i>Blood sugar</i><b style="font-size:20px;font-weight:500;color:{AMBER}">No reading</b>').replace("6.7 <u>U</u>", "4.5 <u>U</u>")
+        back = amber(); front = front.replace(lab, f'<i>Blood sugar</i><b style="font-size:20px;font-weight:500;color:{AMBER}">No reading</b>').replace("6.70 <u>U</u>", "4.50 <u>U</u>")
     return back[:-6] + front
 shoot("p16-bg", [("Old reading", bolus_bg("old")), ("No reading", bolus_bg("none"))])
 def dexcom(state):

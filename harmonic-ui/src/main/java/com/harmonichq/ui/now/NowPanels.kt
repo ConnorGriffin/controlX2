@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.harmonichq.bolus.Answer
+import com.harmonichq.bolus.BolusRequests
 import com.harmonichq.bolus.CurrentBolus
 import com.harmonichq.bolus.Outcome
 import com.harmonichq.bolus.Quote
@@ -30,10 +31,10 @@ internal sealed interface Step {
     /** Bolus, second step: the recap, the dose with − and +, and Deliver. */
     data object Recap : Step
     data object Log : Step
-    /** A request is with the pump. [amount] is "6.7 U" or "20 g". */
+    /** A request is with the pump. [amount] is "6.70 U" or "20 g". */
     data class Working(val wait: Wait, val amount: String) : Step
-    /** What came of it. [tenths] and [carbs] are the bolus asked for, [amount] as in [Working]. */
-    data class Answered(val answer: Answer, val amount: String, val tenths: Int, val carbs: Int) : Step
+    /** What came of it. [hundredths] and [carbs] are the bolus asked for, [amount] as in [Working]. */
+    data class Answered(val answer: Answer, val amount: String, val hundredths: Int, val carbs: Int) : Step
 }
 
 /**
@@ -67,7 +68,7 @@ internal class NowPanels(
         private set
     var recapBloodSugar by mutableStateOf<String?>(null)
         private set
-    /** The dose on the recap, in tenths: the quote's, stepped by − and +. */
+    /** The dose on the recap, in hundredths: the quote's, stepped by − and +, never under the pump's smallest. */
     var dose by mutableIntStateOf(0)
         private set
     var grams by mutableStateOf("")
@@ -110,9 +111,9 @@ internal class NowPanels(
 
     /**
      * Whether Next can be tapped: as the last quote has it, so a digit typed does not darken
-     * Next for the moment its quote takes.
+     * Next for the moment its quote takes. A dose under the pump's smallest has no Next.
      */
-    val offersNext get() = (quote?.tenths ?: 0) > 0
+    val offersNext get() = (quote?.hundredths ?: 0) >= BolusRequests.MIN_HUNDREDTHS
 
     /** A quote worked out for what was asked; a Next that waited for it goes on. */
     fun quoted(q: Quote?) {
@@ -124,17 +125,20 @@ internal class NowPanels(
         val q = currentQuote
         nextWaits = q == null && offersNext
         if (q == null) return
-        if (q.tenths <= 0) return
+        if (q.hundredths < BolusRequests.MIN_HUNDREDTHS) return
         recap = q
         recapBloodSugar = bloodSugar.takeIf { q.bloodSugar != null }
-        dose = q.tenths
+        dose = q.hundredths
         show(Step.Recap)
     }
 
     fun back() = show(Step.Enter)
 
+    /** Whether − can take a hundredth off. */
+    val offersLess get() = dose > BolusRequests.MIN_HUNDREDTHS
+
     fun less() {
-        if (dose > 1) dose--
+        if (offersLess) dose--
     }
 
     fun more() {
@@ -156,13 +160,13 @@ internal class NowPanels(
     /** Check again, from Now or a result: asks the pump about [bolus]; it never sends one. */
     fun check(bolus: CurrentBolus) {
         bolusId = bolus.id
-        run(Wait.Checking, units(bolus.tenths), bolus.tenths, bolus.carbs) { link.check(bolus.id) }
+        run(Wait.Checking, units(bolus.hundredths), bolus.hundredths, bolus.carbs) { link.check(bolus.id) }
     }
 
     /** Cancel bolus, from Now. */
     fun cancel(bolus: CurrentBolus) {
         bolusId = bolus.id
-        run(Wait.Canceling, units(bolus.tenths), bolus.tenths, bolus.carbs) { link.cancel(bolus.id) }
+        run(Wait.Canceling, units(bolus.hundredths), bolus.hundredths, bolus.carbs) { link.cancel(bolus.id) }
     }
 
     /** The result's own button: Try again or Check again. */
@@ -170,11 +174,11 @@ internal class NowPanels(
         val done = step as? Step.Answered ?: return
         val id = bolusId
         when (done.answer.outcome) {
-            Outcome.NOT_SENT -> send(done.tenths, done.carbs)
+            Outcome.NOT_SENT -> send(done.hundredths, done.carbs)
             Outcome.NOT_LOGGED -> log()
             Outcome.CANCEL_NO_ANSWER, Outcome.CANCELING ->
-                if (id != null) run(Wait.Canceling, done.amount, done.tenths, done.carbs) { link.cancel(id) }
-            else -> if (id != null) run(Wait.Checking, done.amount, done.tenths, done.carbs) { link.check(id) }
+                if (id != null) run(Wait.Canceling, done.amount, done.hundredths, done.carbs) { link.cancel(id) }
+            else -> if (id != null) run(Wait.Checking, done.amount, done.hundredths, done.carbs) { link.check(id) }
         }
     }
 
@@ -185,18 +189,18 @@ internal class NowPanels(
         if (step === done) show(null)
     }
 
-    private fun send(tenths: Int, carbs: Int) {
+    private fun send(hundredths: Int, carbs: Int) {
         val now = model
         if (now.offer != Offer.Bolus || !now.pump.connected || !now.state.bolusAllowed) return close()
-        run(Wait.Sending, units(tenths), tenths, carbs) { link.bolus(tenths, carbs).also { bolusId = it.id } }
+        run(Wait.Sending, units(hundredths), hundredths, carbs) { link.bolus(hundredths, carbs).also { bolusId = it.id } }
     }
 
-    private fun run(wait: Wait, amount: String, tenths: Int, carbs: Int, request: suspend () -> Answer) {
+    private fun run(wait: Wait, amount: String, hundredths: Int, carbs: Int, request: suspend () -> Answer) {
         val working = Step.Working(wait, amount)
         show(working)
         scope.launch {
             val answer = request()
-            if (step === working) show(Step.Answered(answer, amount, tenths, carbs))
+            if (step === working) show(Step.Answered(answer, amount, hundredths, carbs))
         }
     }
 
@@ -205,7 +209,7 @@ internal class NowPanels(
         step = next
     }
 
-    private fun units(tenths: Int) = "${NowModel.tenths(tenths)} U"
+    private fun units(hundredths: Int) = "${NowModel.hundredths(hundredths)} U"
 
     companion object {
         /** Results that close by themselves, after [CLOSE_AFTER_MS]; the others wait for him. */

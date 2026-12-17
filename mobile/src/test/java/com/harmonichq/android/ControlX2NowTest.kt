@@ -99,7 +99,7 @@ class ControlX2NowTest {
         Prefs(context).setInsulinDeliveryActions(true)
         now.refresh()
         assertFalse(now.state.bolusAllowed)
-        assertEquals(Outcome.NOT_SENT, now.bolus(67, 45).outcome)
+        assertEquals(Outcome.NOT_SENT, now.bolus(670, 45).outcome)
         assertEquals(Outcome.NOT_LOGGED, now.logCarbs(20).outcome)
     }
 
@@ -107,7 +107,7 @@ class ControlX2NowTest {
     fun aBolusGoesThroughTheBolusLayer() = runBlocking {
         requests = BolusRequests.open(folder.newFolder(), Pump)
 
-        val answer = now.bolus(67, 45)
+        val answer = now.bolus(670, 45)
 
         assertEquals("a pump that is not connected is never sent a bolus", Outcome.NOT_SENT, answer.outcome)
         assertEquals(45, answer.carbs)

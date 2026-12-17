@@ -30,8 +30,8 @@ internal data class Record(
     val kind: Kind,
     val sentAt: Long,
     val outcome: Outcome,
-    /** A bolus's units, in tenths. */
-    val tenths: Int = 0,
+    /** A bolus's units, in hundredths. */
+    val hundredths: Int = 0,
     /** Logged carbs, or the bolus's carbs. */
     val grams: Int = 0,
     /** The bolus a check or cancel names. */
@@ -115,20 +115,20 @@ internal class RequestLog(dir: File, syncDir: (File) -> Unit) {
     }
 
     private fun encode(r: Record) = listOf(
-        VERSION, r.id, r.kind.name, r.sentAt, r.outcome.name, r.tenths, r.grams,
+        VERSION, r.id, r.kind.name, r.sentAt, r.outcome.name, r.hundredths, r.grams,
         r.target ?: "", r.pumpBolusId ?: "", r.asked, r.delivered ?: "", r.running,
         r.pumpSid ?: "", r.released,
     ).joinToString("\t")
 
     private fun decode(line: String): Record {
         val f = line.split("\t")
-        check(f.size == 14 && f[0] == VERSION) { "unreadable request record: $line" }
+        check(f.size == 14 && (f[0] == VERSION || f[0] == TENTHS)) { "unreadable request record: $line" }
         return Record(
             id = f[1],
             kind = Kind.valueOf(f[2]),
             sentAt = f[3].toLong(),
             outcome = Outcome.valueOf(f[4]),
-            tenths = f[5].toInt(),
+            hundredths = f[5].toInt() * if (f[0] == TENTHS) 10 else 1,
             grams = f[6].toInt(),
             target = f[7].ifEmpty { null },
             pumpBolusId = f[8].ifEmpty { null }?.toInt(),
@@ -141,6 +141,8 @@ internal class RequestLog(dir: File, syncDir: (File) -> Unit) {
     }
 
     private companion object {
-        const val VERSION = "2"
+        const val VERSION = "3"
+        /** The version before units were hundredths: its units are tenths. */
+        const val TENTHS = "2"
     }
 }
