@@ -80,11 +80,11 @@ class HarmonicSmokeTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             open("Now", "Log carbs")
             // Overview's 14 days: in range, and the meal-size and basal keys that once crashed it.
-            open("Overview", "98.6", "Climb by meal size", "Basal estimate")
+            open("Overview", "98.6", "Climb by meal size", "Basal estimate", engine = true)
             // Day opens on the store's latest day, 30 June 2024: its insulin total and its meal.
-            open("Day", "Sun 30 Jun", "19.56", "48 g")
+            open("Day", "Sun 30 Jun", "19.56", "48 g", engine = true)
             // Insights: the trial in progress and the open basal question.
-            open("Insights", "I:C", "Basal")
+            open("Insights", "I:C", "Basal", engine = true)
             open("Pump", "Not connected")
             // A failed answer is logged on the engine's thread; give a late one time to land.
             Thread.sleep(2_000)
@@ -92,12 +92,19 @@ class HarmonicSmokeTest {
         assertTrue("the engine failed:\n" + engineErrors.joinToString("\n\n"), engineErrors.isEmpty())
     }
 
-    /** Taps [tab] and waits until every one of [shows] is on screen. */
-    private fun open(tab: String, vararg shows: String) {
+    /**
+     * Taps [tab] and waits until every one of [shows] is on screen. On a tab of the [engine]'s, it
+     * then waits for the working mark to go: every answer it shows is for the store as it is.
+     */
+    private fun open(tab: String, vararg shows: String, engine: Boolean = false) {
         // A tab is described by its title, then any badge ("Pump, needs attention").
         rule.onNode(hasContentDescription(tab) or hasContentDescription("$tab,", substring = true)).performClick()
         shows.forEach { text ->
             rule.waitUntilAtLeastOneExists(hasText(text, substring = true), timeoutMillis = ANSWER_WAIT_MS)
+            assertTrue("the engine failed on $tab:\n" + engineErrors.joinToString("\n\n"), engineErrors.isEmpty())
+        }
+        if (engine) {
+            rule.waitUntilDoesNotExist(hasText("Updating") or hasText("Working out", substring = true), timeoutMillis = ANSWER_WAIT_MS)
             assertTrue("the engine failed on $tab:\n" + engineErrors.joinToString("\n\n"), engineErrors.isEmpty())
         }
     }

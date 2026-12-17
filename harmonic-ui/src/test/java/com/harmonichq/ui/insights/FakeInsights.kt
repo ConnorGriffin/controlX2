@@ -8,6 +8,7 @@ import kotlin.math.exp
 /** An engine for tests: it serves what it is told and records every write the screens make. */
 class FakeInsights(answers: InsightsAnswers? = Made.patternFirst) : InsightsLink {
     override var answers by mutableStateOf(answers)
+    override var updating by mutableStateOf(false)
     var refreshes = 0
     val writes = mutableListOf<String>()
 
