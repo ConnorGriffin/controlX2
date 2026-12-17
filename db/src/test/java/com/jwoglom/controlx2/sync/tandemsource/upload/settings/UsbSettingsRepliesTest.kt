@@ -77,14 +77,15 @@ class UsbSettingsRepliesTest {
     }
 
     @Test
-    fun activeProfile_takesIdpAndSegmentFromStatusAndValuesFromTheActiveSegment() {
-        val status = ProfileStatusResponse(2, 3, 1, -1, -1, -1, -1, 1)
-        val segment = IDPSegmentResponse(3, 1, 360, 850, 12000L, 115, 45, 0)
+    fun activeProfile_isTheActiveIdpAsTwoBytesAndValuesFromTheActiveSegment() {
+        // Profile 2 in its eleventh segment: Tandem Source read 2 + 10 × 256 = 2562 when the
+        // segment index sat in byte 1 (#65).
+        val status = ProfileStatusResponse(2, 2, 3, -1, -1, -1, -1, 10)
+        val segment = IDPSegmentResponse(2, 10, 600, 850, 12000L, 115, 45, 0)
         val reply = UsbSettingsReplies.activeProfile(status, segment)
         assertEquals(171, reply.opcode)
         assertEquals(40, reply.cargo.size)
-        assertEquals(3, reply.cargo.u8(0))
-        assertEquals(1, reply.cargo.u8(1))
+        assertEquals(2, reply.cargo.u16(0))
         assertEquals(850L, reply.cargo.u32(2))
         assertEquals(45L, reply.cargo.u32(6))
         assertEquals(12000L, reply.cargo.u32(10))
