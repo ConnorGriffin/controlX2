@@ -213,8 +213,19 @@ object HarmonicData {
 
     private fun server(context: Context) = python(context).getModule("harmonic_data.server")
 
+    /**
+     * The engine's Python. When it cannot load (its native libraries are missing, as in a JVM
+     * test), this throws an ordinary [IllegalStateException], which every caller already logs
+     * and survives, so Harmonic runs on without the engine's answers instead of crashing.
+     */
     internal fun python(context: Context): Python {
-        if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
+        if (!Python.isStarted()) {
+            try {
+                Python.start(AndroidPlatform(context.applicationContext))
+            } catch (e: LinkageError) {
+                throw IllegalStateException("Harmonic's engine could not load", e)
+            }
+        }
         return Python.getInstance()
     }
 

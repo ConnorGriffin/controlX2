@@ -1,7 +1,6 @@
 package com.harmonichq.data
 
 import android.content.Context
-import com.chaquo.python.PyException
 import com.harmonichq.ui.insights.Acknowledgment
 import com.harmonichq.ui.insights.Candidate
 import com.harmonichq.ui.insights.InsightsAnswers
@@ -101,8 +100,9 @@ class EngineInsights internal constructor(
         scope.launch {
             try {
                 HarmonicData.followUp(app, name, *args)
-            } catch (e: PyException) {
-                Timber.w(e, "Harmonic engine: %s was refused", name)
+            } catch (e: Exception) {
+                // The engine refused it (its card changed since it was drawn), or could not load.
+                Timber.w(e, "Harmonic engine: %s was not recorded", name)
             }
             asks.ask()
         }
