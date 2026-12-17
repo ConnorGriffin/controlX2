@@ -1,6 +1,7 @@
 package com.harmonichq.data
 
 import android.content.Context
+import com.harmonichq.ui.components.Tab
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
@@ -71,6 +72,15 @@ object HarmonicData {
     /** Harmonic came on screen ([on] true) or left it. */
     fun onScreen(on: Boolean) {
         shown.value = on
+        Turns.open = tab.takeIf { on }
+    }
+
+    private var tab: Tab? = null
+
+    /** The tab Harmonic shows, or null for a page of no tab: the engine computes its pieces first ([Turns]). */
+    fun open(tab: Tab?) {
+        this.tab = tab
+        Turns.open = tab.takeIf { shown.value }
     }
 
     /** Pump history re-read before the last stored event, so a bolus finds its request. */

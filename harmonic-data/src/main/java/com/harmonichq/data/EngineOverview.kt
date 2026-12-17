@@ -17,7 +17,7 @@ import kotlinx.coroutines.SupervisorJob
  * read at once, then computes them again in the background: when Overview asks ([refresh]), and
  * after each write to the store while Harmonic is on screen. The light pieces of all three windows
  * (outcomes, glucose profile, Meal size, insulin) come first; each window's basal analysis, the
- * costliest piece, comes after them and after Day. Each piece keeps its last answer until its new
+ * costliest piece, comes after them and after Day; the 90-day one only while Overview is open. Each piece keeps its last answer until its new
  * one lands, and [updating] says while any is older than the store. One per process ([of]).
  */
 class EngineOverview internal constructor(
@@ -34,12 +34,13 @@ class EngineOverview internal constructor(
         if (!opened) {
             opened = true
             light.land(engine.overview(saved = true), since) { EngineJson.overview(it) }
-            basal.forEach { (w, held) -> held.land(engine.basal(w.days, saved = true), since) { EngineJson.basal(it) } }
+            basal.forEach { (w, held) -> held.land(engine.basal(w.days, saved = true)!!, since) { EngineJson.basal(it) } }
         }
         light.asked(since)
         basal.values.forEach { it.asked(since) }
         light.land(engine.overview(saved = false), since) { EngineJson.overview(it) }
-        basal.forEach { (w, held) -> held.land(engine.basal(w.days, saved = false), since) { EngineJson.basal(it) } }
+        // The 90-day analysis computes only while Overview is open (Turns); skipped, it stays older.
+        basal.forEach { (w, held) -> engine.basal(w.days, saved = false)?.let { held.land(it, since) { EngineJson.basal(it) } } }
     }
 
     override fun answer(window: Window): OverviewAnswer? =

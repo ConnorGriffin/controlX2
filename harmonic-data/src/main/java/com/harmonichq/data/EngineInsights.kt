@@ -48,7 +48,7 @@ class EngineInsights internal constructor(
         read.asked(since)
         // A read a write crossed is from before it: the read the write asks for lands instead.
         val made = writesMade
-        val json = Turns.take(Turns.INSIGHTS) { HarmonicData.insights(app) }
+        val json = Turns.take(Turns.INSIGHTS) { HarmonicData.insights(app) } ?: return@Asks
         if (writesMade != made) return@Asks
         read.land(Engine.Answer(json, current = true), since) { InsightsJson.read(it) }
         withContext(Dispatchers.IO) { saved.writeText(json) }
