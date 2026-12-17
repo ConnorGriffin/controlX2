@@ -1,7 +1,6 @@
 package com.harmonichq.bolus
 
 import androidx.activity.ComponentActivity
-import androidx.compose.material3.Text
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
@@ -19,7 +18,7 @@ import com.harmonichq.ui.now.NowState
 import com.harmonichq.ui.pump.PumpLink
 import com.harmonichq.ui.pump.PumpStatus
 import com.harmonichq.ui.shell.HarmonicApp
-import com.jwoglom.controlx2.presentation.DataStore
+import com.jwoglom.controlx2.DataStore
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.BolusCalcDataSnapshotResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.LastBGResponse
 import org.junit.Rule
@@ -64,7 +63,7 @@ class BolusRecapTest {
             // Now's own On board is left out, so the only units on screen are the panel's.
             override val status = PumpStatus(connected = true)
         }
-        rule.setContent { HarmonicApp(pump = pump, now = now) { Text("ControlX2 screens") } }
+        rule.setContent { HarmonicApp(pump = pump, now = now) }
     }
 
     /** Types [carbs] grams, sees the Bolus step's dose [units], and opens the recap. */

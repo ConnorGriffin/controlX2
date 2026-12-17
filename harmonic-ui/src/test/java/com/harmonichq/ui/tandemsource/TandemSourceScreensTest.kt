@@ -1,7 +1,6 @@
 package com.harmonichq.ui.tandemsource
 
 import androidx.activity.ComponentActivity
-import androidx.compose.material3.Text
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -37,7 +36,7 @@ class TandemSourceScreensTest {
 
     private fun open(tandemSource: FakeTandemSource, at: Instant = FakeTandemSource.today(14, 30)) {
         rule.setContent {
-            HarmonicApp(pump = FakePump(), now = FakeNow(NowState(nowMs = at.toEpochMilli())), tandemSource = tandemSource) { Text("ControlX2 screens") }
+            HarmonicApp(pump = FakePump(), now = FakeNow(NowState(nowMs = at.toEpochMilli())), tandemSource = tandemSource)
         }
     }
 
@@ -106,7 +105,7 @@ class TandemSourceScreensTest {
 
     @Test
     fun settingsHidesTandemSourceWhenItIsNotWiredUp() {
-        rule.setContent { HarmonicApp(pump = FakePump()) { Text("ControlX2 screens") } }
+        rule.setContent { HarmonicApp(pump = FakePump()) }
         rule.onNodeWithContentDescription("Settings").performClick()
         rule.onNodeWithText("Tandem Source").assertDoesNotExist()
     }

@@ -1,7 +1,6 @@
 package com.harmonichq.ui.snapshots
 
 import androidx.activity.ComponentActivity
-import androidx.compose.material3.Text
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -144,7 +143,7 @@ class NowPictureTests {
     /** Now over [pump], connected unless it says otherwise, so the Pump tab's "!" shows only when it is not. */
     private fun now(state: NowState, pump: PumpStatus = connected(), act: (FakeNow) -> Unit = {}) {
         val link = FakeNow(state)
-        rule.setContent { HarmonicApp(pump = FakePump(pump), now = link) { Text("ControlX2") } }
+        rule.setContent { HarmonicApp(pump = FakePump(pump), now = link) }
         act(link)
         // A request still with the pump: move on until its ring shows an arc.
         if (link.hold != null) rule.mainClock.advanceTimeBy(600)

@@ -10,9 +10,9 @@ import com.harmonichq.ui.pump.ProfileSegment
 import com.harmonichq.ui.pump.PumpProfile
 import com.jwoglom.controlx2.Prefs
 import com.jwoglom.controlx2.db.historylog.HistoryLogItem
-import com.jwoglom.controlx2.presentation.DataStore
-import com.jwoglom.controlx2.presentation.PumpCriticalErrorState
-import com.jwoglom.controlx2.presentation.screens.PumpSetupStage
+import com.jwoglom.controlx2.DataStore
+import com.jwoglom.controlx2.PumpCriticalErrorState
+import com.jwoglom.controlx2.PumpSetupStage
 import com.jwoglom.controlx2.shared.MessagePaths
 import com.jwoglom.controlx2.pump.ErrorPresentation
 import com.jwoglom.controlx2.pump.Severity

@@ -1,7 +1,6 @@
 package com.harmonichq.ui.dexcom
 
 import androidx.activity.ComponentActivity
-import androidx.compose.material3.Text
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -37,7 +36,7 @@ class DexcomScreensTest {
 
     private fun open(dexcom: FakeDexcom) {
         now = FakeNow(NowState(nowMs = Instant.now().toEpochMilli()))
-        rule.setContent { HarmonicApp(pump = FakePump(), now = now, dexcom = dexcom) { Text("ControlX2 screens") } }
+        rule.setContent { HarmonicApp(pump = FakePump(), now = now, dexcom = dexcom) }
     }
 
     private fun openDexcom(dexcom: FakeDexcom) {
@@ -71,7 +70,7 @@ class DexcomScreensTest {
 
     @Test
     fun settingsHidesDexcomWhenItIsNotWiredUp() {
-        rule.setContent { HarmonicApp(pump = FakePump()) { Text("ControlX2 screens") } }
+        rule.setContent { HarmonicApp(pump = FakePump()) }
         rule.onNodeWithContentDescription("Settings").performClick()
         rule.onNodeWithText("Dexcom").assertDoesNotExist()
     }

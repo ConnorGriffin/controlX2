@@ -20,7 +20,6 @@ cd "$REPO_ROOT"
 ./gradlew \
   :shared:compileDebugKotlin \
   :mobile:compileDebugKotlin \
-  :wear:compileDebugKotlin \
   --console=plain \
   --info \
   --no-daemon

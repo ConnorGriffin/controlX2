@@ -1,7 +1,6 @@
 package com.harmonichq.ui.pump
 
 import androidx.activity.ComponentActivity
-import androidx.compose.material3.Text
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsSelected
@@ -30,7 +29,7 @@ class PumpScreensTest {
     val rule = createAndroidComposeRule<ComponentActivity>()
 
     private fun open(pump: FakePump, settings: () -> SettingsStatus = { SettingsStatus() }, onProblemReport: () -> Unit = {}) = rule.setContent {
-        HarmonicApp(pump = pump, settings = settings, onProblemReport = onProblemReport) { Text("ControlX2 screens") }
+        HarmonicApp(pump = pump, settings = settings, onProblemReport = onProblemReport)
     }
 
     /** The app goes to the background, and later comes back. */
@@ -152,7 +151,7 @@ class PumpScreensTest {
     @Test
     fun aPairingThatRestartedTheAppOpensOnPairPump() {
         rule.setContent {
-            HarmonicApp(openPairing = true, pump = FakePump(Made.notConnected, Pairing.Connecting)) { Text("ControlX2 screens") }
+            HarmonicApp(openPairing = true, pump = FakePump(Made.notConnected, Pairing.Connecting))
         }
         rule.onNodeWithText("Connecting").assertExists()
         rule.onNodeWithContentDescription("Back").performClick()
@@ -269,13 +268,5 @@ class PumpScreensTest {
         rule.onNodeWithContentDescription("Settings").performClick()
         rule.onNodeWithText("Send a problem report").performClick()
         assertEquals(1, asked)
-    }
-
-    @Test
-    fun controlX2StillOpensFromSettings() {
-        open(FakePump())
-        rule.onNodeWithContentDescription("Settings").performClick()
-        rule.onNodeWithText("ControlX2").performClick()
-        rule.onNodeWithText("ControlX2 screens").assertExists()
     }
 }

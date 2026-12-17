@@ -67,7 +67,6 @@ import com.harmonichq.ui.theme.HarmonicTheme
 import java.time.Instant
 
 private const val SETTINGS = "settings"
-private const val CONTROLX2 = "controlx2"
 private const val BEFORE_YOU_PAIR = "before-you-pair"
 private const val PAIR_PUMP = "pair-pump"
 private const val GLOSSARY = "glossary"
@@ -102,13 +101,9 @@ private const val TANDEM_SOURCE = "tandem-source"
  * follows [dexcom] and opens the Dexcom page; with no [dexcom] the row is hidden. Its Tandem Source
  * row follows [tandemSource] the same way. All tell time by Now's clock. Its Glossary opens the glossary; Send a problem report calls
  * [onProblemReport].
- *
- * [controlX2] is ControlX2's own app, shown full screen from Settings until each of its
- * screens is replaced. [openControlX2] opens it directly, for ControlX2's launcher shortcuts.
  */
 @Composable
 fun HarmonicApp(
-    openControlX2: Boolean = false,
     openPairing: Boolean = false,
     badges: Map<Tab, Badge> = emptyMap(),
     pump: PumpLink = PumpLink.None,
@@ -121,18 +116,12 @@ fun HarmonicApp(
     settings: () -> SettingsStatus = { SettingsStatus() },
     onProblemReport: () -> Unit = {},
     navController: NavHostController = rememberNavController(),
-    controlX2: @Composable () -> Unit,
 ) {
     val activity = LocalContext.current as? ComponentActivity
     // Draw edge to edge behind see-through system bars, with light icons on the dark canvas.
-    // ControlX2's theme repaints the bars, so the shell paints them again when ControlX2 leaves.
-    val shellBars = { activity?.enableEdgeToEdge(statusBarStyle = DarkBars, navigationBarStyle = DarkBars) }
     DisposableEffect(activity) {
-        shellBars()
+        activity?.enableEdgeToEdge(statusBarStyle = DarkBars, navigationBarStyle = DarkBars)
         onDispose {}
-    }
-    LaunchedEffect(openControlX2) {
-        if (openControlX2 && navController.currentDestination?.route != CONTROLX2) navController.navigate(CONTROLX2)
     }
     LaunchedEffect(openPairing) {
         if (openPairing && navController.currentDestination?.route != PAIR_PUMP) {
@@ -215,7 +204,6 @@ fun HarmonicApp(
                                     onTandemSource = { navController.navigate(TANDEM_SOURCE) },
                                     onGlossary = { navController.navigate(GLOSSARY) },
                                     onProblemReport = onProblemReport,
-                                    onControlX2 = { navController.navigate(CONTROLX2) },
                                 )
                             }
                             if (dexcom != null) {
@@ -240,10 +228,6 @@ fun HarmonicApp(
                             composable(SNOOZED) { SnoozedPage(insights, onBack = { navController.popBackStack() }) }
                             composable(GLOSSARY) {
                                 GlossaryPage(onBack = { navController.popBackStack() })
-                            }
-                            composable(CONTROLX2) {
-                                controlX2()
-                                DisposableEffect(Unit) { onDispose { shellBars() } }
                             }
                         }
                     }

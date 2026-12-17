@@ -22,8 +22,8 @@ import org.robolectric.Robolectric
 import org.robolectric.annotation.Config
 
 /**
- * Harmonic's shell inside the real app: ControlX2's activity, its theme and its launch intents.
- * The phone is in dark mode, set up as if a pump were paired, with the service off.
+ * Harmonic's shell inside the real app: ControlX2's activity, which shows nothing of ControlX2's
+ * own. The phone is in dark mode, set up as if a pump were paired, with the service off.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], qualifiers = "w360dp-h780dp-night-xhdpi")
@@ -39,16 +39,13 @@ class HarmonicShellInAppTest {
         setAppSetupComplete(true)
     }
 
+    // What ControlX2's launcher shortcut sent; a shortcut pinned before it was removed still does.
+    private fun oldShortcut() = Intent(context, MainActivity::class.java).setAction("com.jwoglom.controlx2.action.OPEN_BOLUS")
+
     @Test
-    fun theStatusBarIsHarmonicsAgainAfterLeavingControlX2() {
+    fun opensOnNowWithHarmonicsStatusBarAndSettingsHasNoControlX2() {
         setUpAsPaired()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            rule.onNodeWithContentDescription("Settings").performClick()
-            rule.onNodeWithText("ControlX2").performClick()
-            rule.waitForIdle()
-            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            rule.onNodeWithText("Settings").assertExists()
-            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             rule.onNodeWithContentDescription("Now").assertIsSelected()
             scenario.onActivity {
                 @Suppress("DEPRECATION")
@@ -56,51 +53,21 @@ class HarmonicShellInAppTest {
                 val bars = WindowCompat.getInsetsController(it.window, it.window.decorView)
                 assertFalse("dark status bar icons on the dark canvas", bars.isAppearanceLightStatusBars)
             }
+            rule.onNodeWithContentDescription("Settings").performClick()
+            rule.onNodeWithText("Send a problem report").assertExists()
+            rule.onNodeWithText("ControlX2").assertDoesNotExist()
         }
     }
 
     @Test
-    fun aShortcutLaunchIsHandledOnceNotAgainAfterRotation() {
+    fun anOldControlX2ShortcutOpensHarmonic() {
         setUpAsPaired()
-        val bolus = Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_BOLUS)
-        ActivityScenario.launch<MainActivity>(bolus).use { scenario ->
-            rule.onNodeWithContentDescription("Now").assertDoesNotExist() // ControlX2 is open, with no tab bar
-            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            rule.onNodeWithContentDescription("Now").assertIsSelected()
-            rule.onNodeWithContentDescription("Day").performClick()
-
-            scenario.recreate() // what a rotation does
-
-            rule.onNodeWithContentDescription("Day").assertIsSelected()
-        }
-    }
-
-    @Test
-    fun aShortcutTappedWhileTheAppIsOpenStillOpensControlX2() {
-        setUpAsPaired()
-        val app = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val app = Robolectric.buildActivity(MainActivity::class.java, oldShortcut()).setup()
         try {
             rule.onNodeWithContentDescription("Now").assertIsSelected()
-            app.newIntent(Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_BOLUS))
-            rule.onNodeWithContentDescription("Now").assertDoesNotExist()
-        } finally {
-            app.pause().stop().destroy()
-        }
-    }
-
-    @Test
-    fun aSecondShortcutAfterLeavingTheFirstStillOpensControlX2() {
-        setUpAsPaired()
-        val bolus = Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_BOLUS)
-        val app = Robolectric.buildActivity(MainActivity::class.java, bolus).setup()
-        try {
-            rule.onNodeWithContentDescription("Now").assertDoesNotExist()
-            app.get().onBackPressedDispatcher.onBackPressed()
             rule.onNodeWithContentDescription("Day").performClick()
-            app.recreate()
+            app.newIntent(oldShortcut())
             rule.onNodeWithContentDescription("Day").assertIsSelected()
-            app.newIntent(Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_BOLUS))
-            rule.onNodeWithContentDescription("Now").assertDoesNotExist()
         } finally {
             app.pause().stop().destroy()
         }

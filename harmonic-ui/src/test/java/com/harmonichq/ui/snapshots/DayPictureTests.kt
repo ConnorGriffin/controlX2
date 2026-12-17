@@ -1,7 +1,6 @@
 package com.harmonichq.ui.snapshots
 
 import androidx.activity.ComponentActivity
-import androidx.compose.material3.Text
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -81,7 +80,7 @@ class DayPictureTests {
 
     private fun day(state: DayState, act: (FakeDay) -> Unit = {}) {
         val link = FakeDay(state)
-        rule.setContent { HarmonicApp(pump = FakePump(Made.connected), day = link) { Text("ControlX2") } }
+        rule.setContent { HarmonicApp(pump = FakePump(Made.connected), day = link) }
         rule.onNodeWithText(Tab.Day.title).performClick()
         rule.waitForIdle()
         act(link)

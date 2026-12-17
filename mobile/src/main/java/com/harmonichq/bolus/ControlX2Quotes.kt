@@ -1,19 +1,22 @@
 package com.harmonichq.bolus
 
 import android.os.SystemClock
-import com.jwoglom.controlx2.presentation.DataStore
-import com.jwoglom.controlx2.presentation.screens.sections.bolusCalcDecision
-import com.jwoglom.controlx2.presentation.screens.sections.buildBolusCalculator
+import com.jwoglom.controlx2.DataStore
 import com.jwoglom.controlx2.shared.util.SendType
 import com.jwoglom.pumpx2.pump.messages.Message
+import com.jwoglom.pumpx2.pump.messages.calculator.BolusCalcDecision
+import com.jwoglom.pumpx2.pump.messages.calculator.BolusCalculatorBuilder
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.BolusCalcDataSnapshotRequest
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.LastBGRequest
+import com.jwoglom.pumpx2.pump.messages.response.currentStatus.BolusCalcDataSnapshotResponse
+import com.jwoglom.pumpx2.pump.messages.response.currentStatus.LastBGResponse
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
+import timber.log.Timber
 
 /**
  * ControlX2's Bolus window calculator, as a [BolusQuotes]: the same
- * `buildBolusCalculator` and `bolusCalcDecision` over the same pump answers,
+ * calculator over the same pump answers,
  * which `MainActivity` keeps in ControlX2's [DataStore].
  *
  * The pump's bolus settings and insulin on board are asked for again when
@@ -49,8 +52,8 @@ class ControlX2Quotes(
             withTimeoutOrNull(waitMs) { while (!fresh()) delay(100) } ?: return null
         }
         val settings = ds.bolusCalcDataSnapshot.value ?: return null
-        val calculator = buildBolusCalculator(settings, ds.bolusCalcLastBG.value?.takeIf { bloodSugar != null }, null, carbs, bloodSugar)
-        val units = bolusCalcDecision(calculator, null)?.units ?: return null
+        val calculator = buildBolusCalculator(settings, ds.bolusCalcLastBG.value?.takeIf { bloodSugar != null }, carbs, bloodSugar)
+        val units = bolusCalcDecision(calculator).units ?: return null
         // The dose, the carbs and the correction as the calculator gives them; On board is what it took off.
         return Quote.of(
             carbs, bloodSugar, units.total, units.fromCarbs, units.fromBG,
@@ -67,4 +70,28 @@ class ControlX2Quotes(
         /** How long the pump's bolus settings and insulin on board are used before they are asked for again. */
         const val FRESH_MS = 60_000L
     }
+}
+
+// ControlX2's Bolus window calculator, kept when its screen went: no units typed and no
+// condition excluded, as Harmonic asks for neither.
+private fun buildBolusCalculator(
+    dataSnapshot: BolusCalcDataSnapshotResponse?,
+    lastBG: LastBGResponse?,
+    carbsGrams: Int?,
+    bgMgdl: Int?,
+): BolusCalculatorBuilder {
+    Timber.i("buildBolusCalculator: INPUT carbs=$carbsGrams bg=$bgMgdl dataSnapshot=$dataSnapshot lastBG=$lastBG")
+    val bolusCalc = BolusCalculatorBuilder()
+    if (dataSnapshot != null) bolusCalc.onBolusCalcDataSnapshotResponse(dataSnapshot)
+    if (lastBG != null) bolusCalc.onLastBGResponse(lastBG)
+    bolusCalc.setInsulinUnits(null)
+    bolusCalc.setCarbsValueGrams(carbsGrams)
+    bolusCalc.setGlucoseMgdl(bgMgdl)
+    return bolusCalc
+}
+
+private fun bolusCalcDecision(bolusCalc: BolusCalculatorBuilder): BolusCalcDecision {
+    val decision = bolusCalc.build().parse()
+    Timber.i("bolusCalcDecision: OUTPUT units=${decision.units} conditions=${decision.conditions}")
+    return decision
 }

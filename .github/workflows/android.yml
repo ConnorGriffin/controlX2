@@ -56,8 +56,8 @@ jobs:
           # after a maintainer approves the run — that's a platform rule, not a
           # repo setting. Fall back to the checked-in debug.keystore (which is
           # what signingConfigs.release already defaults to) rather than writing
-          # a 0-byte release.keystore and failing seven minutes later inside
-          # :wear:packageRelease with "Tag number over 30 is not supported".
+          # a 0-byte release.keystore and failing minutes later inside the
+          # release packaging task with "Tag number over 30 is not supported".
           if [ -z "${ENCODED_STRING:-}" ]; then
             echo "No signing secrets available (fork PR) — release APKs will be debug-signed."
             echo "signed=false" >> "$GITHUB_OUTPUT"
@@ -132,7 +132,7 @@ jobs:
 
       - name: Assemble Release & Test
         # Single Gradle invocation:
-        #  - assembles only what's uploaded (mobile + wear release APKs)
+        #  - assembles only what's uploaded (the mobile release APK)
         #  - runs debug unit tests in the same daemon (so the kotlin compile
         #    output is reused across assemble + test).
         # Drops the prior `gradle build assembleRelease` which also ran
@@ -162,7 +162,7 @@ jobs:
             )
           fi
           ./gradlew --continue \
-            :mobile:assembleRelease :wear:assembleRelease testDebugUnitTest \
+            :mobile:assembleRelease testDebugUnitTest \
             "${SIGNING_ARGS[@]}"
 
       # Only publish APKs that carry the real release key. A debug-signed build
@@ -174,14 +174,6 @@ jobs:
         with:
           name: mobile-release.apk
           path: mobile/build/outputs/apk/release/mobile-release.apk
-          if-no-files-found: error
-
-      - name: Upload release wear APK
-        uses: actions/upload-artifact@v4
-        if: steps.keystore.outputs.signed == 'true'
-        with:
-          name: wear-release.apk
-          path: wear/build/outputs/apk/release/wear-release.apk
           if-no-files-found: error
 
       - name: Android Test Report
@@ -207,4 +199,3 @@ jobs:
           tag_name: ${{ github.ref_name }}
           files: |
             mobile/build/outputs/apk/release/mobile-release.apk
-            wear/build/outputs/apk/release/wear-release.apk

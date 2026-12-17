@@ -1,7 +1,6 @@
 package com.harmonichq.ui.day
 
 import androidx.activity.ComponentActivity
-import androidx.compose.material3.Text
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -28,7 +27,7 @@ class DayPageTest {
 
     private fun open(state: DayState): FakeDay {
         val link = FakeDay(state)
-        rule.setContent { HarmonicApp(pump = FakePump(Made.connected), day = link) { Text("ControlX2 screens") } }
+        rule.setContent { HarmonicApp(pump = FakePump(Made.connected), day = link) }
         rule.onNodeWithText(Tab.Day.title).performClick()
         rule.waitForIdle()
         return link

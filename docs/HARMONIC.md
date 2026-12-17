@@ -6,7 +6,7 @@ The system spec is [`docs/system-spec.md` in harmonichq/garmin](https://github.c
 ## Staying compatible with ControlX2
 
 - Harmonic's screens, storage and watch link live in new modules and packages under `com.harmonichq`. Change ControlX2's files only to connect to them, in as few lines as possible.
-- Keep ControlX2's package names, folders and module names. What the user sees is Harmonic: the app name, the icon and the application ID.
+- Keep ControlX2's package names, folders and module names, except for its interface, which is gone (see the ADR below). What the user sees is Harmonic: the app name, the icon and the application ID.
 - Do not reformat, rename or tidy ControlX2's files.
 - Their updates come in as their own pull request that merges `upstream/main`, with no other change in it. Merge it with a merge commit, never a squash, so Git remembers what has been taken.
 - A fix for a ControlX2 bug starts on a branch cut from `upstream/main`, with nothing of Harmonic's in it. That branch is offered to ControlX2 and merged here. A fix to pump messages belongs in PumpX2 and works the same way.
@@ -21,3 +21,25 @@ Real glucose, insulin, carb or account data; passwords or tokens; pump serial nu
 - Agents use an emulator, made-up data and a fake pump. They never install on Connor's phone, pair with a real pump, or send anything to one.
 - To test with the watch, link the emulator to the Connect IQ simulator: [`docs/watch-simulator.md`](watch-simulator.md).
 - The coordinator reviews and merges. Steps only Connor can do are listed in the spec.
+
+## ADR PRNUM — ControlX2 is a framework the app imports
+
+Decided 2026-12-17. Connor: "Shouldn't we just treat it like a framework that we're importing?"
+
+**Decision.** The app keeps ControlX2's engine and drops its interface. ControlX2's phone screens, their navigation, its launcher shortcuts, its setup screens, its notification shortcuts into those screens and its Wear OS app are deleted, not hidden. The app opens straight into Harmonic, and nothing in it leads to a ControlX2 screen.
+
+**Kept, as the engine.** The background service (`CommService`) and its pump connection through PumpX2, pairing included as Harmonic's Pair pump drives it; bolus handling; the history-log fetcher, the database and the preferences; ControlX2's library modules (`shared`, `pumpcomm`, `clientcomm`, `db`), whole, even where only the removed screens or watch app used a piece of them.
+
+**Moved out of the removed screens**, because kept code used them: the state hub (`DataStore`, now `com.jwoglom.controlx2.DataStore`), the pairing stages (`PumpSetupStage`), the log filter (`ShouldLogToFile`, now in `util`), the Dashboard's status reads and the setup screen's error rule (now private to `ControlX2PumpLink`), and the Bolus window's calculator calls (now private to `ControlX2Quotes`).
+
+**Setup flags.** Harmonic's first launch sets them (`InsulinActionsOn`): terms accepted and the service on, as FirstLaunch's Agree did; app setup done, since Harmonic's defaults are its setup; pump setup done when Harmonic's pairing connects. Harmonic shows no terms screen: the app is Connor's own.
+
+**Why.** Two apps in one meant every ControlX2 screen had to keep building, and much of what breaks on the AGP 9.1 / SDK 37 / Compose upgrade is ControlX2's own interface. Harmonic already replaced what Connor uses.
+
+**Merging ControlX2's updates.** Its engine fixes still merge as before. A change upstream to a deleted area arrives as a delete-versus-modify conflict; resolve it by keeping the deletion:
+- `mobile/src/main/java/com/jwoglom/controlx2/presentation/**` (the phone screens);
+- `wear/**` (the watch app and its complications);
+- `mobile/src/main/res/xml/shortcuts.xml` and the shortcut strings;
+- `mobile/src/test/snapshots/**` and the tests of the removed screens.
+
+Check each such conflict for a change to a piece that was moved out (the pairing stages in `PumpSetup.kt`, the status reads in `Dashboard.kt`, the calculator calls in `BolusWindow.kt`, the error rule in `PumpSetupStageDescription.kt`) and copy it to the piece's new home by hand. `DataStore.kt` and `ShouldLogToFile.kt` were moved whole, so Git follows them.

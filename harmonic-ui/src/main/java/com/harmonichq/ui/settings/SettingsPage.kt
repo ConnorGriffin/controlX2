@@ -30,8 +30,7 @@ data class SettingsStatus(
 
 /**
  * Settings, opened from the gear over any tab. Dexcom, Watch and Tandem Source with their state,
- * amber when one stops; Glossary; Send a problem report. ControlX2 stays until each of its
- * screens is replaced. Dexcom's row, shown when [dexcom] is not null, opens the Dexcom page;
+ * amber when one stops; Glossary; Send a problem report. Dexcom's row, shown when [dexcom] is not null, opens the Dexcom page;
  * Tandem Source's, shown when [tandemSource] is not null, opens the Tandem Source page.
  */
 @Composable
@@ -44,7 +43,6 @@ fun SettingsPage(
     onTandemSource: () -> Unit = {},
     onGlossary: () -> Unit,
     onProblemReport: () -> Unit,
-    onControlX2: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         BackTopBar("Settings", onBack)
@@ -62,9 +60,6 @@ fun SettingsPage(
             HarmonicCard {
                 CardRow("Glossary", onClick = onGlossary)
                 CardRow("Send a problem report", onClick = onProblemReport, divider = true)
-            }
-            HarmonicCard {
-                CardRow("ControlX2", onClick = onControlX2)
             }
         }
     }

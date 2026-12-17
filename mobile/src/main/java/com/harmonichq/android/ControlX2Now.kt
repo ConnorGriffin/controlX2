@@ -18,7 +18,7 @@ import com.harmonichq.ui.now.NowLink
 import com.harmonichq.ui.now.NowState
 import com.jwoglom.controlx2.Prefs
 import com.jwoglom.controlx2.db.historylog.HistoryLogItem
-import com.jwoglom.controlx2.presentation.DataStore
+import com.jwoglom.controlx2.DataStore
 import com.jwoglom.controlx2.shared.util.pumpTimeToLocalTz
 import com.jwoglom.pumpx2.pump.messages.helpers.Dates
 import com.jwoglom.pumpx2.pump.messages.response.historyLog.BolusDeliveryHistoryLog
