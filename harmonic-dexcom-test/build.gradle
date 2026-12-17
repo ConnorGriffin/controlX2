@@ -1,8 +1,9 @@
-// The Dexcom feed on its own, for the one-day test on a phone. It installs
-// beside ControlX2 under its own application ID and holds no pump code.
+// Dexcom Share on its own, for the one-day test on a phone. It installs beside
+// ControlX2 under its own application ID and holds no pump code.
 plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
 }
 
 android {
@@ -31,8 +32,16 @@ android {
     kotlinOptions {
         jvmTarget = '11'
     }
+    buildFeatures {
+        compose true
+    }
 }
 
 dependencies {
     implementation project(path: ':harmonic-glucose')
+    implementation 'androidx.core:core-ktx:1.15.0'
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
+    implementation "androidx.compose.ui:ui:$compose_version"
+    implementation "androidx.compose.material3:material3:1.3.1"
 }

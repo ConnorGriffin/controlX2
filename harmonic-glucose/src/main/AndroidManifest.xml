@@ -1,33 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Lets the listener load the Dexcom app's layout resources (Android 11+ package visibility).
-         The list is the Dexcom apps xDrip+ reads; see docs/dexcom-source.md. -->
-    <queries>
-        <package android:name="com.dexcom.g7" />
-        <package android:name="com.dexcom.g6" />
-        <package android:name="com.dexcom.dexcomone" />
-        <package android:name="com.dexcom.d1plus" />
-        <package android:name="com.dexcom.stelo" />
-        <package android:name="com.harmonichq.dexcomstandin" />
-    </queries>
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Exact wake-ups just after each reading is due. Android 14 and later leave
+         this off for a new install; the test screen opens the page that allows it. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <application>
-        <service
-            android:name="com.harmonichq.glucose.notification.DexcomListener"
-            android:exported="false"
-            android:label="Harmonic Dexcom reader"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
-
-        <!-- No launcher icon here: the harmonic-dexcom-test app gives it one. -->
-        <activity
-            android:name="com.harmonichq.glucose.DexcomTestActivity"
-            android:exported="false"
-            android:label="Dexcom test"
-            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <receiver
+            android:name="com.harmonichq.glucose.PollReceiver"
+            android:exported="false" />
     </application>
 </manifest>

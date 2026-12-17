@@ -3,43 +3,38 @@ package com.harmonichq.glucose
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * The current glucose reading and the ones before it, from whichever Dexcom
- * source feeds it. Today that is the Dexcom app's notification on this phone.
- *
- * Dexcom's cloud (Share) would be a second source behind this same interface:
- * a poller that turns each cloud entry into a [GlucoseReading] with
- * [Source.CLOUD] and stores it in [ReadingStore]. A cloud entry carries the
- * sensor's own time and trend, while a notification reading carries its arrival
- * time and a worked-out trend, so the two land within [ReadingStore.MIN_SPACING_MS]
- * of each other and the store keeps one. The cloud can also fill gaps after the
- * fact, which needs one addition to the store: accepting a reading older than
- * the newest when no stored reading sits within [ReadingStore.MIN_SPACING_MS] of
- * it. Callers of this interface never learn which source supplied a reading.
+ * The current glucose reading and the ones before it, read from Dexcom Share,
+ * and whether the feed is working.
  */
 interface GlucoseFeed {
-    /** The newest reading, or null when none has arrived. */
+    /** The newest reading not after the phone's clock, or null when there is none. */
     fun latest(): GlucoseReading?
 
-    /** Readings at or after [sinceMs] (epoch milliseconds), oldest first. */
+    /** Readings from [sinceMs] (epoch milliseconds) up to the phone's clock, oldest first. */
     fun since(sinceMs: Long): List<GlucoseReading>
 
     /** The newest reading, updated as readings arrive. */
     val changes: StateFlow<GlucoseReading?>
+
+    /** Whether readings are coming in, and if not, why. */
+    val state: StateFlow<FeedState>
 }
 
 data class GlucoseReading(
-    /** When Dexcom took the reading, epoch milliseconds. */
+    /** When the sensor took the reading, by Dexcom's clock, epoch milliseconds. */
     val timeMs: Long,
-    /**
-     * mg/dL. For [Bound.BELOW] and [Bound.ABOVE] this is the sensor's limit
-     * (40 or 400) and the true value is past it.
-     */
-    val mgdl: Int,
-    /** Null when the trend cannot be known. */
+    /** mg/dL, or null when Dexcom reports LOW or HIGH ([bound]) and has no number. */
+    val mgdl: Int?,
+    /** Dexcom's own trend arrow; null when Dexcom gives none. */
     val trend: Trend?,
     val bound: Bound = Bound.NONE,
-    val source: Source = Source.NOTIFICATION,
-)
+    /** When this phone first received the reading, epoch milliseconds. */
+    val arrivedMs: Long = timeMs,
+) {
+    init {
+        require((mgdl == null) == (bound != Bound.NONE)) { "A reading has a number exactly when it is not LOW or HIGH" }
+    }
+}
 
 /** Dexcom's seven trend arrows. */
 enum class Trend(val arrow: String) {
@@ -55,4 +50,20 @@ enum class Trend(val arrow: String) {
 /** Dexcom shows LOW under 40 mg/dL and HIGH over 400. */
 enum class Bound { NONE, BELOW, ABOVE }
 
-enum class Source { NOTIFICATION, CLOUD }
+/** What the screens say about the feed. */
+enum class FeedState {
+    /** No Dexcom account is signed in. */
+    SIGNED_OUT,
+    /** Readings are coming in. */
+    WORKING,
+    /** The phone cannot reach the internet. */
+    NO_INTERNET,
+    /** Dexcom's server errs or does not answer. */
+    DEXCOM_NOT_ANSWERING,
+    /** Dexcom refused the username or password. The feed stops until the next sign-in. */
+    WRONG_PASSWORD,
+    /** Dexcom refused the sign-in after too many attempts. The feed stops until the next sign-in. */
+    ACCOUNT_LOCKED,
+    /** Signed in, but Share has no recent readings: Share is off, or the sensor is not sending. */
+    NO_READINGS,
+}
