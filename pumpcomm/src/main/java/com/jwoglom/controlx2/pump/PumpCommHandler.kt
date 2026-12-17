@@ -287,7 +287,8 @@ class PumpCommHandler(
                 }
                 callbacks.onPumpMessageReceived(it, source = source)
             }
-            callbacks.sendWearCommMessage(MessagePaths.FROM_PUMP_RECEIVE_MESSAGE, PumpMessageSerializer.toBytes(message))
+            val harmonics = message != null && callbacks.isHarmonicReply(message) // Harmonic (#7)
+            if (!harmonics) callbacks.sendWearCommMessage(MessagePaths.FROM_PUMP_RECEIVE_MESSAGE, PumpMessageSerializer.toBytes(message))
 
             message?.let {
                 if (it is CurrentBatteryAbstractResponse ||
@@ -300,10 +301,10 @@ class PumpCommHandler(
 
             when (message) {
                 is TimeSinceResetResponse -> onReceiveTimeSinceResetResponse(message)
-                is InitiateBolusResponse -> onReceiveInitiateBolusResponse(message)
-                is CurrentBolusStatusResponse -> onReceiveCurrentBolusStatusResponse(message)
+                is InitiateBolusResponse -> if (!harmonics) onReceiveInitiateBolusResponse(message)
+                is CurrentBolusStatusResponse -> if (!harmonics) onReceiveCurrentBolusStatusResponse(message)
                 is BolusPermissionResponse -> {
-                    PumpStateSupplier.inProgressBolusId = Supplier { message.bolusId }
+                    if (!harmonics) PumpStateSupplier.inProgressBolusId = Supplier { message.bolusId }
                 }
                 is CurrentBatteryAbstractResponse -> callbacks.updateComplicationData("pumpBattery", "${message.batteryPercent}", Instant.now())
                 is ControlIQIOBResponse -> callbacks.updateComplicationData("pumpIOB", "${InsulinUnit.from1000To1(message.pumpDisplayedIOB)}", Instant.now())

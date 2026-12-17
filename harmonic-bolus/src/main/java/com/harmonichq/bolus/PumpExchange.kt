@@ -16,9 +16,10 @@ internal class PumpExchange(private val pump: PumpLink) {
     private val turn = Mutex()
     private var waiting: Pair<(Message) -> Boolean, CompletableDeferred<Message>>? = null
 
-    /** Any message from the pump; it answers the question waiting, if it fits. */
-    fun receive(message: Message) = synchronized(this) {
-        waiting?.let { (fits, answer) -> if (fits(message)) answer.complete(message) }
+    /** Any message from the pump; it answers the question waiting, if it fits. True when it did. */
+    fun receive(message: Message): Boolean = synchronized(this) {
+        val (fits, answer) = waiting ?: return false
+        fits(message) && answer.complete(message)
     }
 
     suspend fun <R> session(block: suspend Session.() -> R): R = turn.withLock { Session().block() }

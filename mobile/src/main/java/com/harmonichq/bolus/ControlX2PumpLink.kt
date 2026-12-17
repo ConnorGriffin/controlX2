@@ -46,6 +46,17 @@ object ControlX2PumpLink : PumpLink {
 
     override val connected get() = service?.isConnected?.invoke() == true
     override val bolusAllowed get() = service?.let { Prefs(it.context).insulinDeliveryActions() } == true
+    /**
+     * ControlX2's own bolus is stored waiting for confirmation, within its
+     * window (BolusManager writes it; BolusNotificationBroadcastReceiver
+     * expires it). Read from storage, so it holds across a restart.
+     */
+    override val controlX2Pending get() = service?.context?.let { context ->
+        val prefs = context.getSharedPreferences("WearX2", Context.MODE_PRIVATE)
+        if (prefs.getString("initiateBolusRequest", null).isNullOrEmpty()) return@let false
+        val age = System.currentTimeMillis() - prefs.getLong("initiateBolusTime", 0L)
+        age in 0 until HarmonicBolus.controlX2WindowMs(context)
+    } == true
     override val apiVersion get() = PumpState.getPumpAPIVersion() ?: KnownApiVersion.API_V2_5.get()
 
     override fun send(message: Message) {

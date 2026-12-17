@@ -1,5 +1,6 @@
 package com.harmonichq.bolus
 
+import com.jwoglom.pumpx2.pump.messages.request.control.BolusPermissionRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.CancelBolusRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.InitiateBolusRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.RemoteCarbEntryRequest
@@ -11,7 +12,9 @@ import com.harmonichq.bolus.Outcome.NOT_SENT
 import com.harmonichq.bolus.Outcome.NO_ANSWER
 import com.harmonichq.bolus.Outcome.SENDING
 import com.harmonichq.bolus.Outcome.SENT
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -42,18 +45,40 @@ class BolusRequestsTest {
         val pump = FakePump(scope)
         /** Seconds the watch's clock runs ahead of the phone's (negative: behind). */
         var watchAhead = 0L
+        /** Seconds the phone's wall clock has been moved; its monotonic clock never moves back. */
+        var wallShift = 0L
         var owner = BolusOwner { scope.currentTime }
+        private var process = Job()
         var phone = start()
 
-        fun phoneNow() = 1_800_000_000L + scope.currentTime / 1000
+        fun phoneNow() = 1_800_000_000L + scope.currentTime / 1000 + wallShift
         /** The watch's `sentAt` for a request it sent [ago] seconds ago. */
         fun sentAt(ago: Long = 0) = phoneNow() + watchAhead - ago
+        /**
+         * The process dies mid-[request]: nothing it would still do reaches
+         * storage, because a killed process runs no cleanup.
+         */
+        fun kill(request: Job) {
+            val file = File(dir, "requests.log")
+            file.setWritable(false)
+            request.cancel()
+            scope.runCurrent()
+            file.setWritable(true)
+        }
         /** A new process: a new phone and a new owner record, over the same storage. */
         fun restart() {
+            process.cancel()
             owner = BolusOwner { scope.currentTime }
             phone = start()
         }
-        private fun start() = BolusRequests(dir, pump, ::phoneNow, owner).also { pump.phone = it }
+        private fun start(): BolusRequests {
+            process = Job(scope.backgroundScope.coroutineContext[Job])
+            return BolusRequests(
+                dir, pump, ::phoneNow, owner,
+                monoMs = { scope.currentTime },
+                scope = CoroutineScope(scope.backgroundScope.coroutineContext + process),
+            ).also { pump.phone = it }
+        }
     }
 
     private fun rig(test: suspend TestScope.(Rig) -> Unit) = runTest { test(Rig(this)) }
@@ -186,7 +211,7 @@ class BolusRequestsTest {
         r.pump.quietTo += com.jwoglom.pumpx2.pump.messages.request.control.BolusPermissionRequest::class.java
         val request = launch { r.phone.bolus("b1", r.sentAt(), 45, 0) }
         runCurrent()
-        request.cancel()
+        r.kill(request)
         r.pump.quietTo.clear()
 
         r.restart()
@@ -203,7 +228,7 @@ class BolusRequestsTest {
         r.pump.quietTo += InitiateBolusRequest::class.java
         val request = launch { r.phone.bolus("b1", r.sentAt(), 45, 0) }
         runCurrent()
-        request.cancel()
+        r.kill(request)
 
         r.restart()
 
@@ -219,7 +244,7 @@ class BolusRequestsTest {
         r.pump.quietTo += InitiateBolusRequest::class.java
         val request = launch { r.phone.bolus("b1", r.sentAt(), 45, 0) }
         runCurrent()
-        request.cancel()
+        r.kill(request)
         r.pump.losesBolus = false
         r.pump.quietTo.clear()
 
@@ -251,7 +276,7 @@ class BolusRequestsTest {
         r.pump.quietTo += CancelBolusRequest::class.java
         val request = launch { r.phone.cancel("x1", r.sentAt(), "b1") }
         runCurrent()
-        request.cancel()
+        r.kill(request)
 
         r.restart()
 
@@ -594,9 +619,123 @@ class BolusRequestsTest {
         val synced = mutableListOf<File>()
         BolusRequests(dir, FakePump(this), owner = BolusOwner { 0 }, syncDir = { synced += it })
 
-        assertEquals(listOf(dir), synced)
+        assertEquals(listOf(dir.parentFile, dir), synced)
         assertTrue(File(dir, "requests.log").exists())
         BolusRequests(dir, FakePump(this), owner = BolusOwner { 0 }, syncDir = { synced += it })
-        assertEquals(1, synced.size)
+        assertEquals(2, synced.size)
+    }
+
+    // --- Harmonic gives the bolus in flight back when its bolus ends ---
+
+    @Test
+    fun aBolusNobodyChecksStillHandsTheBolusBackWhenItEnds() = rig { r ->
+        assertEquals(SENT, r.phone.bolus("b1", r.sentAt(), 45, 0).outcome)
+        assertFalse(r.owner.controlX2Acts(90_000))
+        r.pump.finish()
+
+        advanceTimeBy(10_001)
+
+        assertEquals(BolusOwner.Who.NONE, r.owner.who())
+        assertTrue(r.owner.controlX2Acts(90_000))
+    }
+
+    @Test
+    fun controlX2sOwnStatusReadCountsAsEvidence() = rig { r ->
+        r.phone.bolus("b1", r.sentAt(), 45, 0)
+        r.pump.finish()
+
+        r.pump.replyToControlX2(r.pump.currentStatus())
+
+        assertEquals(BolusOwner.Who.NONE, r.owner.who())
+    }
+
+    @Test
+    fun afterARestartARunningBolusOwnsOnlyOnceThePumpShowsIt() = rig { r ->
+        r.phone.bolus("b1", r.sentAt(), 45, 0)
+        r.restart()
+
+        assertEquals(BolusOwner.Who.NONE, r.owner.who())
+        advanceTimeBy(10_001)
+        assertEquals(BolusOwner.Who.HARMONIC, r.owner.who())
+        r.pump.finish()
+        advanceTimeBy(10_000)
+        assertEquals(BolusOwner.Who.NONE, r.owner.who())
+    }
+
+    // --- Harmonic's replies are marked as they arrive ---
+
+    @Test
+    fun repliesToHarmonicAreMarkedAndOthersAreNot() = rig { r ->
+        r.phone.bolus("b1", r.sentAt(), 45, 0)
+        assertTrue(r.pump.replies.isNotEmpty())
+        assertTrue(r.pump.replies.all { it.second })
+
+        r.pump.replyToControlX2(r.pump.currentStatus())
+
+        assertFalse(r.pump.replies.last().second)
+    }
+
+    // --- Any failure settles the request and releases the pump ---
+
+    @Test
+    fun aFailureSendingTheBolusIsNoAnswerAndReleases() = rig { r ->
+        r.pump.throwsOn += InitiateBolusRequest::class.java
+
+        assertEquals(NO_ANSWER, r.phone.bolus("b1", r.sentAt(), 45, 0).outcome)
+
+        advanceTimeBy(20_001)
+        assertEquals(BolusOwner.Who.NONE, r.owner.who())
+        assertEquals(NO_ANSWER, r.phone.check("c1", r.sentAt(), "b1").outcome)
+    }
+
+    @Test
+    fun aFailureBeforeTheBolusMessageIsNotSent() = rig { r ->
+        r.pump.throwsOn += BolusPermissionRequest::class.java
+
+        assertEquals(NOT_SENT, r.phone.bolus("b1", r.sentAt(), 45, 0).outcome)
+        assertEquals(BolusOwner.Who.NONE, r.owner.who())
+    }
+
+    // --- The idle count runs on a clock that never moves back ---
+
+    @Test
+    fun theIdleCountIgnoresTheWallClockMovingBack() = rig { r ->
+        r.pump.losesBolus = true
+        r.pump.quietTo += InitiateBolusRequest::class.java
+        r.phone.bolus("b1", r.sentAt(), 45, 0)
+        r.pump.losesBolus = false
+        r.pump.quietTo.clear()
+        r.phone.check("c1", r.sentAt(), "b1")
+
+        r.wallShift = -3600
+        advanceTimeBy(10_000)
+
+        assertEquals(SENT, r.phone.bolus("b2", r.sentAt(), 45, 0).outcome)
+    }
+
+    @Test
+    fun theIdleCountStartsOverAfterARestart() = rig { r ->
+        r.pump.losesBolus = true
+        r.pump.quietTo += InitiateBolusRequest::class.java
+        r.phone.bolus("b1", r.sentAt(), 45, 0)
+        r.pump.losesBolus = false
+        r.pump.quietTo.clear()
+        r.phone.check("c1", r.sentAt(), "b1")
+        advanceTimeBy(9_000)
+
+        r.restart()
+        advanceTimeBy(1_000)
+
+        assertEquals(NOT_SENT, r.phone.bolus("b2", r.sentAt(), 45, 0).outcome)
+    }
+
+    // --- A ControlX2 confirmation still pending ---
+
+    @Test
+    fun harmonicRefusesWhileAControlX2ConfirmationIsPending() = rig { r ->
+        r.pump.controlX2Pending = true
+
+        assertEquals(NOT_SENT, r.phone.bolus("b1", r.sentAt(), 45, 0).outcome)
+        assertTrue(r.pump.received.isEmpty())
     }
 }

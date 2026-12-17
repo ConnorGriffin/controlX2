@@ -841,6 +841,7 @@ class MainActivity : ComponentActivity() {
                 .show()
         }
 
+        if (HarmonicBolus.controlX2IgnoresReply(message)) return // Harmonic (#7): not ControlX2's bolus
         // Always process error handlers first
         when (message) {
             is StatusMessage -> {
@@ -873,7 +874,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (HarmonicBolus.isHarmonicsReply(message)) return // Harmonic (#7): not ControlX2's bolus
         when (message) {
             is CurrentBatteryAbstractResponse -> {
                 dataStore.batteryPercent.value = message.batteryPercent

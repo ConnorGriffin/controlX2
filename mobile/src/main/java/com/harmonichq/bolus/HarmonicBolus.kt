@@ -29,6 +29,24 @@ object HarmonicBolus {
 
     private val harmonicOwns get() = BolusOwner.process.who() == BolusOwner.Who.HARMONIC
 
+    /** The last pump message, if it answered a Harmonic request. Set and read on the pump thread. */
+    @Volatile
+    private var marked: Message? = null
+
+    /** Every pump message, on the pump thread as it arrives: Harmonic's replies are marked before ControlX2 sees them. */
+    fun onPumpMessage(context: Context, message: Message) {
+        marked = message.takeIf { requests(context)?.onPumpMessage(it) == true }
+    }
+
+    /** This pump message answered a Harmonic request: ControlX2 drops it, whoever owns the bolus by now. */
+    fun isMarkedReply(message: Message) = message === marked
+
+    /** How long ControlX2 waits for its own bolus to be confirmed: BolusNotificationBroadcastReceiver's expiry. */
+    fun controlX2WindowMs(context: Context): Long {
+        val autoApprove = Prefs(context).wearBolusAutoApproveTimeoutSeconds()
+        return if (autoApprove > 0) (autoApprove + 30) * 1000L else 60_000L
+    }
+
     /**
      * ControlX2 is about to handle [path]. A step of its own bolus claims the
      * bolus in flight for as long as ControlX2's confirmation can take; it is
@@ -36,15 +54,13 @@ object HarmonicBolus {
      */
     fun controlX2MayRun(context: Context, path: String, data: ByteArray): Boolean {
         if (!runCatching { bolusStep(path, data) }.getOrDefault(false)) return true
-        // ControlX2's confirmation expires after 60 s, or its watch auto-approve time plus 30 s.
-        val expiresS = maxOf(60, Prefs(context).wearBolusAutoApproveTimeoutSeconds() + 30)
-        if (BolusOwner.process.controlX2Acts((expiresS + 30) * 1000L)) return true
+        if (BolusOwner.process.controlX2Acts(controlX2WindowMs(context) + 30_000L)) return true
         Timber.w("HarmonicBolus: ControlX2's $path refused: a Harmonic bolus is in flight")
         return false
     }
 
-    /** A bolus reply while Harmonic's bolus is in flight: Harmonic's, so ControlX2 leaves it alone. */
-    fun isHarmonicsReply(message: Message) = harmonicOwns && (
+    /** A bolus reply while Harmonic's bolus is in flight: ControlX2's screens leave it alone. */
+    fun controlX2IgnoresReply(message: Message) = harmonicOwns && (
         message is BolusPermissionResponse || message is RemoteCarbEntryResponse ||
             message is InitiateBolusResponse || message is CancelBolusResponse ||
             message is CurrentBolusStatusResponse

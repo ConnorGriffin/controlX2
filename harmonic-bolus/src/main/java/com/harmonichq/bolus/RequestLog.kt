@@ -42,8 +42,6 @@ internal data class Record(
     val asked: Boolean = false,
     val delivered: Long? = null,
     val running: Boolean = false,
-    /** When the pump first read idle while this bolus was unresolved (phone clock, Unix seconds). */
-    val idleSince: Long? = null,
     /** An unresolved bolus the pump has since read idle twice, 10 seconds apart: no longer in progress. */
     val released: Boolean = false,
 )
@@ -65,7 +63,11 @@ internal class RequestLog(dir: File, syncDir: (File) -> Unit) {
         private set
 
     init {
-        dir.mkdirs()
+        if (!dir.exists()) {
+            dir.mkdirs()
+            // The new folder's own entry, in the app's files folder.
+            dir.absoluteFile.parentFile?.let(syncDir)
+        }
         if (file.exists()) {
             load()
         } else {
@@ -113,12 +115,12 @@ internal class RequestLog(dir: File, syncDir: (File) -> Unit) {
     private fun encode(r: Record) = listOf(
         VERSION, r.id, r.kind.name, r.sentAt, r.outcome.name, r.tenths, r.grams,
         r.target ?: "", r.pumpBolusId ?: "", r.asked, r.delivered ?: "", r.running,
-        r.idleSince ?: "", r.released,
+        r.released,
     ).joinToString("\t")
 
     private fun decode(line: String): Record {
         val f = line.split("\t")
-        check(f.size == 14 && f[0] == VERSION) { "unreadable request record: $line" }
+        check(f.size == 13 && f[0] == VERSION) { "unreadable request record: $line" }
         return Record(
             id = f[1],
             kind = Kind.valueOf(f[2]),
@@ -131,8 +133,7 @@ internal class RequestLog(dir: File, syncDir: (File) -> Unit) {
             asked = f[9].toBoolean(),
             delivered = f[10].ifEmpty { null }?.toLong(),
             running = f[11].toBoolean(),
-            idleSince = f[12].ifEmpty { null }?.toLong(),
-            released = f[13].toBoolean(),
+            released = f[12].toBoolean(),
         )
     }
 

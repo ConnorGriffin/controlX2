@@ -1,5 +1,7 @@
 package com.harmonichq.bolus
 
+import android.os.SystemClock
+
 /**
  * Who owns the bolus in flight: nobody, ControlX2's own screens, or Harmonic.
  * Pump replies carry no request id, so the two must never have a bolus in
@@ -9,7 +11,7 @@ package com.harmonichq.bolus
  * which covers its own confirmation window. Harmonic holds it while any of its
  * boluses is in progress.
  */
-class BolusOwner(private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 }) {
+class BolusOwner(private val clockMs: () -> Long = { SystemClock.elapsedRealtime() }) {
     enum class Who { NONE, CONTROLX2, HARMONIC }
 
     private var harmonic = false

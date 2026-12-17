@@ -34,6 +34,7 @@ class FakePump(private val scope: TestScope) : PumpLink {
 
     override var connected = true
     override var bolusAllowed = true
+    override var controlX2Pending = false
     override val apiVersion: ApiVersion = KnownApiVersion.API_V2_5.get()
 
     /** Every message that reached the pump, in order. */
@@ -52,6 +53,10 @@ class FakePump(private val scope: TestScope) : PumpLink {
     var grantsPermission = true
     /** A bolus message that is lost on the way: the pump never sees it. */
     var losesBolus = false
+    /** Messages whose sending throws, as a broken link might. */
+    val throwsOn = mutableSetOf<Class<out Message>>()
+    /** Every reply the phone got, and whether it said the reply was its own. */
+    val replies = mutableListOf<Pair<Message, Boolean>>()
     /** Runs when a bolus arrives, before the pump answers. */
     var onBolus: () -> Unit = {}
 
@@ -87,7 +92,20 @@ class FakePump(private val scope: TestScope) : PumpLink {
     override fun send(message: Message) = receive(message)
     override fun sendBolus(request: InitiateBolusRequest) = receive(request)
 
+    /** The pump's current bolus, as ControlX2's own status read gets it. */
+    fun currentStatus(): CurrentBolusStatusResponse = running
+        ?.let { CurrentBolusStatusResponse(1, it.id, 0, it.requested, 0, 0) }
+        ?: CurrentBolusStatusResponse(0, 0, 0, 0, 0, 0)
+
+    /** A reply to someone else's read reaches the phone, as every pump message does. */
+    fun replyToControlX2(message: Message) = answer(message)
+
+    private fun answer(message: Message) {
+        replies += message to phone.onPumpMessage(message)
+    }
+
     private fun receive(message: Message) {
+        if (message.javaClass in throwsOn) throw IllegalStateException("link failed sending ${message.javaClass.simpleName}")
         if (!connected) return
         if (message is InitiateBolusRequest && losesBolus) return
         received += message
@@ -111,20 +129,18 @@ class FakePump(private val scope: TestScope) : PumpLink {
                     CancelBolusResponse(1, message.bolusId, 2)
                 }
             }
-            is CurrentBolusStatusRequest -> running
-                ?.let { CurrentBolusStatusResponse(1, it.id, 0, it.requested, 0, 0) }
-                ?: CurrentBolusStatusResponse(0, 0, 0, 0, 0, 0)
+            is CurrentBolusStatusRequest -> currentStatus()
             is LastBolusStatusV2Request ->
                 LastBolusStatusV2Response(0, last.id, 0, last.delivered, 3, 0, 0, 0, last.requested)
             else -> null
         }
         if (answer == null || message.javaClass in quietTo || !connected) return
         if (answerAfterMs == 0L) {
-            phone.onPumpMessage(answer)
+            answer(answer)
         } else {
             scope.launch {
                 delay(answerAfterMs)
-                if (connected) phone.onPumpMessage(answer)
+                if (connected) answer(answer)
             }
         }
     }

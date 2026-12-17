@@ -518,8 +518,10 @@ class CommService : Service(), CommServiceCallbacks {
     override fun onPumpMessageReceived(message: com.jwoglom.pumpx2.pump.messages.Message, source: SendType) {
         httpDebugApiService?.onPumpMessageReceived(message, source = source)
         tandemSourceUpload?.onPumpMessage(message)
-        HarmonicBolus.requests(applicationContext)?.onPumpMessage(message) // Harmonic (#7)
+        HarmonicBolus.onPumpMessage(applicationContext, message) // Harmonic (#7)
     }
+
+    override fun isHarmonicReply(message: com.jwoglom.pumpx2.pump.messages.Message) = HarmonicBolus.isMarkedReply(message) // Harmonic (#7)
 
     override fun onPumpCriticalError(error: TandemError, source: SendType) {
         httpDebugApiService?.onPumpCriticalError(error, source = source)
