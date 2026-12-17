@@ -36,6 +36,7 @@ import com.jwoglom.pumpx2.pump.messages.response.controlStream.FillTubingStateSt
 import com.jwoglom.pumpx2.pump.messages.response.controlStream.PumpingStateStreamResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.AlertStatusResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.BasalLimitSettingsResponse
+import com.jwoglom.pumpx2.pump.messages.response.currentStatus.CGMStatusResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.ControlIQInfoAbstractResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.ControlIQSleepScheduleResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.GlobalMaxBolusSettingsResponse
@@ -82,6 +83,7 @@ class DataStore {
     val globalMaxBolusSettingsResponse = MutableLiveData<GlobalMaxBolusSettingsResponse>()
     val basalLimitSettingsResponse = MutableLiveData<BasalLimitSettingsResponse>()
     val cgmSessionState = MutableLiveData<CGMSessionState>()
+    val cgmStatusResponse = MutableLiveData<CGMStatusResponse>() // Harmonic: the Pump tab's sensor end
     val cgmSessionExpireRelative = MutableLiveData<String>()
     val cgmSessionExpireExact = MutableLiveData<String>()
     val cgmTransmitterStatus = MutableLiveData<String>()

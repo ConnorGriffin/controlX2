@@ -44,6 +44,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.jwoglom.controlx2.LocalDataStore
 import com.jwoglom.controlx2.Prefs
+import com.jwoglom.controlx2.presentation.PumpCriticalErrorState
 import com.jwoglom.controlx2.presentation.screens.PumpSetupStage
 import com.jwoglom.controlx2.pump.ErrorAction
 import com.jwoglom.controlx2.pump.ErrorPresentation
@@ -335,12 +336,7 @@ fun PumpSetupStageDescription(
 
     if (setupStage.value != PumpSetupStage.PUMPX2_PUMP_CONNECTED) {
         val errorState = pumpCriticalError.value
-        // Decide visibility per tier. TRANSIENT errors stay hidden until threshold + time gate.
-        val shouldShowError = errorState != null && when (errorState.presentation.severity) {
-            Severity.TRANSIENT -> errorState.occurrences >= errorState.presentation.occurrenceThreshold &&
-                java.time.Duration.between(errorState.firstSeenAt, java.time.Instant.now()).toMillis() >= errorState.presentation.timeThresholdMs
-            Severity.ACTIONABLE, Severity.FATAL -> errorState.occurrences >= errorState.presentation.occurrenceThreshold
-        }
+        val shouldShowError = shouldShowError(errorState)
 
         if (pumpConnectionWaitingSeconds > TroubleshootingStepsThresholdSeconds &&
             // Suppress the generic troubleshooting list when we already have a tiered card up
@@ -377,6 +373,13 @@ fun PumpSetupStageDescription(
         Divider()
         Spacer(Modifier.height(16.dp))
     }
+}
+
+// Decide visibility per tier. TRANSIENT errors stay hidden until threshold + time gate.
+fun shouldShowError(errorState: PumpCriticalErrorState?): Boolean = errorState != null && when (errorState.presentation.severity) {
+    Severity.TRANSIENT -> errorState.occurrences >= errorState.presentation.occurrenceThreshold &&
+        java.time.Duration.between(errorState.firstSeenAt, java.time.Instant.now()).toMillis() >= errorState.presentation.timeThresholdMs
+    Severity.ACTIONABLE, Severity.FATAL -> errorState.occurrences >= errorState.presentation.occurrenceThreshold
 }
 
 private fun colorForSeverity(severity: Severity): Pair<Color, Color> = when (severity) {
