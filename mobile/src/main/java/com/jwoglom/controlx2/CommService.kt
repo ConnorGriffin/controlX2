@@ -18,6 +18,8 @@ import android.os.Process
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.IconCompat
+import com.harmonichq.bolus.BolusRequests
+import com.harmonichq.bolus.ControlX2PumpLink
 import com.jwoglom.controlx2.db.historylog.HistoryLogDatabase
 import com.jwoglom.controlx2.db.historylog.HistoryLogItem
 import com.jwoglom.controlx2.shared.enums.DeviceRole
@@ -250,6 +252,12 @@ class CommService : Service(), CommServiceCallbacks {
         })
 
         bolusManager = BolusManager(applicationContext, ::sendWearCommMessage)
+        // Harmonic (#7): every Harmonic bolus request goes through this layer. If its
+        // request log cannot be read, Harmonic boluses stay off rather than guess.
+        BolusRequests.current = runCatching {
+            BolusRequests(java.io.File(filesDir, "harmonic-bolus"), ControlX2PumpLink(applicationContext,
+                ::isPumpReadyForHistoryFetch, ::sendPumpCommMessages, ::sendPumpCommBolusMessage))
+        }.onFailure { Timber.e(it, "Harmonic bolus requests not started") }.getOrNull()
 
         // Initialize and start HTTP Debug API service
         httpDebugApiService = HttpDebugApiService(applicationContext)
@@ -511,6 +519,7 @@ class CommService : Service(), CommServiceCallbacks {
     override fun onPumpMessageReceived(message: com.jwoglom.pumpx2.pump.messages.Message, source: SendType) {
         httpDebugApiService?.onPumpMessageReceived(message, source = source)
         tandemSourceUpload?.onPumpMessage(message)
+        BolusRequests.current?.onPumpMessage(message)
     }
 
     override fun onPumpCriticalError(error: TandemError, source: SendType) {
@@ -834,6 +843,7 @@ class CommService : Service(), CommServiceCallbacks {
         TandemSourceUploadWorker.stopIfRunning()
         TandemSourceUploadRuntime.current = null
         tandemSourceUpload?.close()
+        BolusRequests.current = null
         Toast.makeText(this, "ControlX2 service destroyed", Toast.LENGTH_SHORT).show()
     }
 
