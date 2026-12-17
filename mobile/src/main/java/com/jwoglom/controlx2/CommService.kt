@@ -25,7 +25,7 @@ import com.jwoglom.controlx2.db.historylog.HistoryLogItem
 import com.jwoglom.controlx2.shared.enums.DeviceRole
 import com.jwoglom.controlx2.db.historylog.HistoryLogRepo
 import com.jwoglom.controlx2.messaging.MessageBusFactory
-import com.jwoglom.controlx2.presentation.util.ShouldLogToFile
+import com.jwoglom.controlx2.util.ShouldLogToFile
 import com.jwoglom.controlx2.pump.BleChangeReceiver
 import com.jwoglom.controlx2.pump.BolusManager
 import com.jwoglom.controlx2.pump.CommServiceCallbacks
@@ -921,39 +921,7 @@ class CommService : Service(), CommServiceCallbacks {
             .setPriority(NotificationCompat.PRIORITY_MAX) // for under android 26 compatibility
             .setOngoing(true)
 
-        // Optional quick-action buttons that deep-link into the bolus / temp-rate
-        // entry screens (issue #152). Each is gated by its own preference and reuses
-        // MainActivity's exported ACTION_OPEN_* deep links.
-        if (Prefs(applicationContext).showBolusNotificationButton()) {
-            builder.addAction(
-                R.drawable.bolus_icon, "Bolus",
-                openActivityAction(MainActivity.ACTION_OPEN_BOLUS, 2010)
-            )
-        }
-        if (Prefs(applicationContext).showTempRateNotificationButton()) {
-            builder.addAction(
-                R.drawable.bolus_icon_secondary, "Temp Rate",
-                openActivityAction(MainActivity.ACTION_OPEN_TEMP_RATE, 2011)
-            )
-        }
-
         return builder.build()
-    }
-
-    /**
-     * Builds a PendingIntent that opens MainActivity for the given deep-link action
-     * (e.g. MainActivity.ACTION_OPEN_BOLUS). SINGLE_TOP ensures an already-foreground
-     * activity receives it via onNewIntent() instead of spawning a duplicate.
-     */
-    private fun openActivityAction(action: String, requestCode: Int): PendingIntent {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            this.action = action
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
-        return PendingIntent.getActivity(
-            this, requestCode, intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
     }
 
     private fun prefs(context: Context): SharedPreferences? {

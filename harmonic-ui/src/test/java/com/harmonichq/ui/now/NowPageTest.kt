@@ -1,7 +1,6 @@
 package com.harmonichq.ui.now
 
 import androidx.activity.ComponentActivity
-import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -51,7 +50,7 @@ class NowPageTest {
     private fun open(state: NowState = inRange(), pumpStatus: PumpStatus = connected()): FakeNow {
         val link = FakeNow(state)
         pump = FakePump(pumpStatus)
-        rule.setContent { HarmonicApp(pump = pump, now = link) { Text("ControlX2 screens") } }
+        rule.setContent { HarmonicApp(pump = pump, now = link) }
         return link
     }
 
@@ -315,7 +314,7 @@ class NowPageTest {
         link.hold = CompletableDeferred()
         pump = FakePump(connected())
         var shown by mutableStateOf(true)
-        rule.setContent { if (shown) HarmonicApp(pump = pump, now = link) { Text("ControlX2 screens") } }
+        rule.setContent { if (shown) HarmonicApp(pump = pump, now = link) }
         rule.onNodeWithText("Bolus").performClick()
         field("Carbs").performTextInput("45")
         settle()

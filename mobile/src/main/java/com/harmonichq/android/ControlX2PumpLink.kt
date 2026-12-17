@@ -17,10 +17,10 @@ import com.harmonichq.ui.pump.PumpStatus
 import com.jwoglom.controlx2.Prefs
 import com.jwoglom.controlx2.db.historylog.HistoryLogItem
 import com.jwoglom.controlx2.messaging.MessageBusFactory
-import com.jwoglom.controlx2.presentation.DataStore
-import com.jwoglom.controlx2.presentation.screens.PumpSetupStage
-import com.jwoglom.controlx2.presentation.screens.sections.dashboardCommands
-import com.jwoglom.controlx2.presentation.components.shouldShowError
+import com.jwoglom.controlx2.DataStore
+import com.jwoglom.controlx2.PumpCriticalErrorState
+import com.jwoglom.controlx2.PumpSetupStage
+import com.jwoglom.controlx2.pump.Severity
 import com.jwoglom.controlx2.shared.MessagePaths
 import com.jwoglom.controlx2.shared.PumpMessageSerializer
 import com.jwoglom.controlx2.shared.messaging.MessageBusSender
@@ -29,10 +29,24 @@ import com.jwoglom.controlx2.shared.util.determinePumpModel
 import com.jwoglom.controlx2.shared.util.pumpTimeToLocalTz
 import com.jwoglom.pumpx2.pump.PumpState
 import com.jwoglom.pumpx2.pump.messages.Message
+import com.jwoglom.pumpx2.pump.messages.builders.ControlIQInfoRequestBuilder
+import com.jwoglom.pumpx2.pump.messages.builders.CurrentBatteryRequestBuilder
 import com.jwoglom.pumpx2.pump.messages.builders.IDPManager
+import com.jwoglom.pumpx2.pump.messages.builders.LastBolusStatusRequestBuilder
 import com.jwoglom.pumpx2.pump.messages.builders.PumpChallengeRequestBuilder
+import com.jwoglom.pumpx2.pump.messages.models.ApiVersion
+import com.jwoglom.pumpx2.pump.messages.models.KnownApiVersion
 import com.jwoglom.pumpx2.pump.messages.models.KnownDeviceModel
+import com.jwoglom.pumpx2.pump.messages.models.NotificationBundle
 import com.jwoglom.pumpx2.pump.messages.models.PairingCodeType
+import com.jwoglom.pumpx2.pump.messages.request.currentStatus.CGMStatusRequest
+import com.jwoglom.pumpx2.pump.messages.request.currentStatus.ControlIQIOBRequest
+import com.jwoglom.pumpx2.pump.messages.request.currentStatus.CurrentBasalStatusRequest
+import com.jwoglom.pumpx2.pump.messages.request.currentStatus.CurrentEGVGuiDataRequest
+import com.jwoglom.pumpx2.pump.messages.request.currentStatus.GlobalMaxBolusSettingsRequest
+import com.jwoglom.pumpx2.pump.messages.request.currentStatus.HistoryLogStatusRequest
+import com.jwoglom.pumpx2.pump.messages.request.currentStatus.HomeScreenMirrorRequest
+import com.jwoglom.pumpx2.pump.messages.request.currentStatus.InsulinStatusRequest
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.CGMStatusResponse
 import timber.log.Timber
 import java.time.Instant
@@ -341,4 +355,33 @@ internal fun messageBus(app: Context): (String, ByteArray) -> Unit =
 internal fun pumpCommands(app: Context): (SendType, List<Message>) -> Unit {
     val send = messageBus(app)
     return { type, msgs -> send("${MessagePaths.PREFIX_TO_PUMP}${type.slug}", PumpMessageSerializer.toBulkBytes(msgs)) }
+}
+
+// The reads ControlX2's Dashboard asked for, kept when its screen went: the status Pump shows,
+// HistoryLogStatusRequest to start the history-log fetcher, and the notification badge's reads.
+private fun apiVersion(): ApiVersion = PumpState.getPumpAPIVersion() ?: KnownApiVersion.API_V2_5.get()
+
+private val dashboardCommands = listOf(
+    CurrentBatteryRequestBuilder.create(apiVersion()),
+    ControlIQIOBRequest(),
+    InsulinStatusRequest(),
+    LastBolusStatusRequestBuilder.create(apiVersion()),
+    HomeScreenMirrorRequest(),
+    ControlIQInfoRequestBuilder.create(apiVersion()),
+    CurrentBasalStatusRequest(),
+    CGMStatusRequest(),
+    CurrentEGVGuiDataRequest(),
+    GlobalMaxBolusSettingsRequest(),
+    HistoryLogStatusRequest(),
+    *NotificationBundle.allRequests().toTypedArray()
+).filter { msg ->
+    !msg.props().minApi.get().greaterThan(apiVersion())
+}
+
+// When ControlX2's pump setup showed a connection error: a transient one only once it has
+// repeated and lasted, the others once they reach their count.
+private fun shouldShowError(errorState: PumpCriticalErrorState?): Boolean = errorState != null && when (errorState.presentation.severity) {
+    Severity.TRANSIENT -> errorState.occurrences >= errorState.presentation.occurrenceThreshold &&
+        java.time.Duration.between(errorState.firstSeenAt, Instant.now()).toMillis() >= errorState.presentation.timeThresholdMs
+    Severity.ACTIONABLE, Severity.FATAL -> errorState.occurrences >= errorState.presentation.occurrenceThreshold
 }

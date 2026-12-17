@@ -56,22 +56,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <intent-filter android:label="WearX2">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="com_jwoglom_controlx2"
-                    android:host="controlx2"
-                    android:pathPrefix="/" />
-            </intent-filter>
-
-            <intent-filter>
-                <action android:name="com.jwoglom.controlx2.action.OPEN_BOLUS" />
-                <action android:name="com.jwoglom.controlx2.action.OPEN_TEMP_RATE" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-
             <meta-data
                 android:name="android.app.lib_name"
                 android:value="" />
@@ -128,10 +112,6 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/provider_paths" />
         </provider>
-
-        <meta-data
-            android:name="android.app.shortcuts"
-            android:resource="@xml/shortcuts" />
     </application>
 
 </manifest>

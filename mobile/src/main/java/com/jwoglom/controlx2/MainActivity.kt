@@ -5,8 +5,6 @@ import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -31,8 +29,6 @@ import com.harmonichq.ui.pump.Pairing
 import com.jwoglom.pumpx2.pump.messages.response.historyLog.CartridgeFilledHistoryLog
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.core.app.ActivityCompat
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
@@ -45,17 +41,7 @@ import com.jwoglom.controlx2.shared.messaging.MessageListener
 import com.jwoglom.controlx2.db.historylog.HistoryLogRepo
 import com.jwoglom.controlx2.db.historylog.HistoryLogViewModel
 import com.jwoglom.controlx2.db.historylog.HistoryLogViewModelFactory
-import com.jwoglom.controlx2.presentation.DataStore
-import com.jwoglom.controlx2.presentation.MobileApp
-import com.jwoglom.controlx2.presentation.navigation.BolusInputPrefill
-import com.jwoglom.controlx2.presentation.navigation.Screen
-import com.jwoglom.controlx2.presentation.navigation.SheetLaunchRequest
-import com.jwoglom.controlx2.presentation.navigation.SheetLaunchTarget
-import com.jwoglom.controlx2.presentation.navigation.TempRateInputPrefill
-import com.jwoglom.controlx2.presentation.screens.PumpSetupStage
-import com.jwoglom.controlx2.presentation.screens.sections.messagePairToJson
-import com.jwoglom.controlx2.presentation.screens.sections.verbosePumpMessage
-import com.jwoglom.controlx2.presentation.util.ShouldLogToFile
+import com.jwoglom.controlx2.util.ShouldLogToFile
 import com.jwoglom.controlx2.shared.MessagePaths
 import com.jwoglom.controlx2.shared.PumpMessageSerializer
 import com.jwoglom.pumpx2.shared.Hex
@@ -133,27 +119,14 @@ import kotlin.system.exitProcess
 
 
 var dataStore = DataStore()
-val LocalDataStore = compositionLocalOf { dataStore }
 
 class MainActivity : ComponentActivity() {
     companion object {
-        const val ACTION_OPEN_BOLUS = "com.jwoglom.controlx2.action.OPEN_BOLUS"
-        const val ACTION_OPEN_TEMP_RATE = "com.jwoglom.controlx2.action.OPEN_TEMP_RATE"
-        const val EXTRA_OPEN_BOLUS = "open_bolus"
-        const val EXTRA_OPEN_TEMP_RATE = "open_temp_rate"
-        const val EXTRA_BOLUS_UNITS = "units"
-        const val EXTRA_BOLUS_CARBS = "carbs"
-        const val EXTRA_BOLUS_BG = "bg"
-        const val EXTRA_TEMP_RATE_PERCENT = "percent"
-        const val EXTRA_TEMP_RATE_HOURS = "hours"
-        const val EXTRA_TEMP_RATE_MINUTES = "minutes"
-
         private const val REQUEST_BT_PERMISSIONS = 2
     }
 
     private lateinit var messageBus: MessageBus
     private lateinit var messageListener: MessageListener
-    private val sheetLaunchRequestState = mutableStateOf<SheetLaunchRequest?>(null)
     private var btPermissionsRequestInFlight = false
     private var notificationPermissionRequestInFlight = false
 
@@ -176,46 +149,11 @@ class MainActivity : ComponentActivity() {
             writeCharacteristicFailedCallback = writeCharacteristicFailedCallback
         )
         com.harmonichq.android.InsulinActionsOn.apply(applicationContext) // Harmonic: no ControlX2 setup screens; bolus on
-        val startDestination = determineStartDestination()
-        Timber.d("startDestination=%s", startDestination)
-        logIncomingIntent("onCreate", intent)
-        if (startDestination == Screen.Landing.route && savedInstanceState == null) {
-            sheetLaunchRequestState.value = parseSheetLaunchRequest(intent, "onCreate")
-        }
-
         val pump = ControlX2PumpLink.of(this, dataStore, historyLogViewModel.latestItemsForType(CartridgeFilledHistoryLog::class.java, 1))
         val resumePairing = savedInstanceState == null && pump.pairing == Pairing.Connecting
         val now = ControlX2Now.of(this, dataStore, historyLogViewModel.latestItemsForTypes(listOf(BolusDeliveryHistoryLog::class.java), ControlX2Now.BOLUSES))
-        setContent { HarmonicApp(openControlX2 = sheetLaunchRequestState.value != null, openPairing = resumePairing,
-            pump = pump, now = now, day = com.harmonichq.data.EngineDay.of(this), overview = com.harmonichq.data.EngineOverview.of(this), insights = com.harmonichq.data.EngineInsights.of(this), dexcom = GlucoseDexcomLink.of(this), tandemSource = TandemSourceAccountLink.of(this), onProblemReport = { shareProblemReport(this) }) {
-            MobileApp(
-                startDestination = startDestination,
-                sendMessage = { path, message -> sendMessage(path, message) },
-                sendPumpCommands = { type, messages -> sendPumpCommands(type, messages) },
-                sendServiceBolusRequest = { bolusId, bolusParameters, unitBreakdown, dataSnapshot, timeSinceReset ->
-                    sendServiceBolusRequest(
-                        bolusId,
-                        bolusParameters,
-                        unitBreakdown,
-                        dataSnapshot,
-                        timeSinceReset
-                    )
-                },
-                sendServiceBolusCancel = {
-                    sendMessage(
-                        MessagePaths.TO_SERVER_BOLUS_CANCEL,
-                        "".toByteArray()
-                    )
-                },
-                historyLogViewModel = historyLogViewModel,
-                sheetLaunchRequest = sheetLaunchRequestState.value,
-                onSheetLaunchHandled = { handledRequestId ->
-                    if (sheetLaunchRequestState.value?.requestId == handledRequestId) {
-                        sheetLaunchRequestState.value = null
-                    }
-                }
-            )
-        } }
+        setContent { HarmonicApp(openPairing = resumePairing,
+            pump = pump, now = now, day = com.harmonichq.data.EngineDay.of(this), overview = com.harmonichq.data.EngineOverview.of(this), insights = com.harmonichq.data.EngineInsights.of(this), dexcom = GlucoseDexcomLink.of(this), tandemSource = TandemSourceAccountLink.of(this), onProblemReport = { shareProblemReport(this) }) }
 
         // Load glucose unit preference into DataStore
         val savedGlucoseUnit = Prefs(applicationContext).glucoseUnit()
@@ -242,21 +180,6 @@ class MainActivity : ComponentActivity() {
 
     private val writeCharacteristicFailedCallback: (String) -> Unit = { uuid ->
         sendMessage(MessagePaths.TO_SERVER_WRITE_CHARACTERISTIC_FAILED_CALLBACK, uuid.toByteArray())
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        logIncomingIntent("onNewIntent", intent)
-
-        if (determineStartDestination() != Screen.Landing.route) {
-            Timber.i("Ignoring sheet launch while app is not in Landing flow")
-            return
-        }
-
-        parseSheetLaunchRequest(intent, "onNewIntent")?.let {
-            sheetLaunchRequestState.value = it
-        }
     }
 
     override fun onResume() {
@@ -426,14 +349,6 @@ class MainActivity : ComponentActivity() {
         if (dataStore.pumpConnected.value != true) {
             Timber.w("Skipping sendPumpCommands while pump disconnected: %s", msgs)
             return
-        }
-        if (type == SendType.DEBUG_PROMPT) {
-            synchronized (dataStore.debugPromptAwaitingResponses) {
-                val awaiting = dataStore.debugPromptAwaitingResponses.value ?: mutableSetOf()
-                awaiting.addAll(msgs.map { it.responseClass.name })
-                dataStore.debugPromptAwaitingResponses.value = awaiting
-                Timber.d("added %s to debugPromptAwaitingResponses = %s", msgs, dataStore.debugPromptAwaitingResponses.value)
-            }
         }
         sendMessage("${MessagePaths.PREFIX_TO_PUMP}${type.slug}", PumpMessageSerializer.toBulkBytes(msgs))
     }
@@ -743,7 +658,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     } else {
-                        com.jwoglom.controlx2.presentation.PumpCriticalErrorState(
+                        com.jwoglom.controlx2.PumpCriticalErrorState(
                             presentation = presentation,
                             firstSeenAt = now,
                             lastSeenAt = now,
@@ -832,32 +747,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun onPumpMessageReceived(message: Message, cached: Boolean) {
-        if (dataStore.debugPromptAwaitingResponses.value?.contains(message.javaClass.name) == true) {
-            synchronized (dataStore.debugPromptAwaitingResponses) {
-                val awaiting = dataStore.debugPromptAwaitingResponses.value ?: mutableSetOf()
-                awaiting.remove(message.javaClass.name)
-                dataStore.debugPromptAwaitingResponses.value = awaiting
-                Timber.d("removed %s from debugPromptAwaitingResponses = %s", message.javaClass.name, dataStore.debugPromptAwaitingResponses.value)
-            }
-            fun setClipboard(str: String) {
-                val clipboard: ClipboardManager =
-                    getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                val clip = ClipData.newPlainText(str, str)
-                clipboard.setPrimaryClip(clip)
-            }
-            val verboseStr = verbosePumpMessage(message)
-            AlertDialog.Builder(this)
-                .setMessage(verboseStr)
-                .setNeutralButton("Copy JSON") { dialog, which ->
-                    setClipboard(messagePairToJson(Pair(message, Instant.now())))
-                }
-                .setNegativeButton("Copy") { dialog, which ->
-                    setClipboard(verboseStr)
-                }
-                .setPositiveButton("OK") { dialog, which -> dialog.cancel() }
-                .show()
-        }
-
         // Always process error handlers first
         when (message) {
             is StatusMessage -> {
@@ -1343,179 +1232,6 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")))
         } catch (e: ActivityNotFoundException) {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg")))
-        }
-    }
-
-    private fun parseSheetLaunchRequest(intent: Intent?, source: String): SheetLaunchRequest? {
-        if (intent == null) {
-            Timber.i("parseSheetLaunchRequest[$source]: null intent")
-            return null
-        }
-
-        val uri = intent.data
-        val path = uri?.path?.trim('/')?.lowercase()
-
-        val openBolus =
-            intent.action == ACTION_OPEN_BOLUS ||
-                intent.getBooleanExtra(EXTRA_OPEN_BOLUS, false) ||
-                path == "bolus"
-
-        val openTempRate =
-            intent.action == ACTION_OPEN_TEMP_RATE ||
-                intent.getBooleanExtra(EXTRA_OPEN_TEMP_RATE, false) ||
-                path == "temp-rate" ||
-                path == "temp_rate" ||
-                path == "temprate"
-
-        Timber.i("parseSheetLaunchRequest[%s]: action=%s uri=%s path=%s openBolus=%s openTempRate=%s",
-            source, intent.action, uri, path, openBolus, openTempRate)
-
-        if (openBolus == openTempRate) {
-            Timber.i("parseSheetLaunchRequest[%s]: no unique target selected", source)
-            return null
-        }
-
-        return when {
-            openBolus -> {
-                val prefill = parseBolusInputPrefill(intent, uri)
-                val target = SheetLaunchTarget.Bolus(
-                    prefill = prefill
-                )
-                SheetLaunchRequest(target = target).also {
-                    Timber.i("Parsed bolus sheet launch request [%s] id=%s prefill=%s",
-                        source, it.requestId, prefill)
-                }
-            }
-            openTempRate -> {
-                val prefill = parseTempRateInputPrefill(intent, uri)
-                val target = SheetLaunchTarget.TempRate(
-                    prefill = prefill
-                )
-                SheetLaunchRequest(target = target).also {
-                    Timber.i("Parsed temp rate sheet launch request [%s] id=%s prefill=%s",
-                        source, it.requestId, prefill)
-                }
-            }
-            else -> null
-        }
-    }
-
-    private fun logIncomingIntent(source: String, intent: Intent?) {
-        if (intent == null) {
-            Timber.i("Incoming intent [%s]: null", source)
-            return
-        }
-        val extras = intent.extras
-        val extrasSummary = if (extras == null) {
-            "none"
-        } else {
-            extras.keySet().joinToString(prefix = "{", postfix = "}") { key ->
-                "$key=${extras.get(key)}"
-            }
-        }
-
-        Timber.i(
-            "Incoming intent [%s]: action=%s data=%s scheme=%s host=%s path=%s query=%s extras=%s",
-            source,
-            intent.action,
-            intent.dataString,
-            intent.data?.scheme,
-            intent.data?.host,
-            intent.data?.path,
-            intent.data?.query,
-            extrasSummary
-        )
-    }
-
-    private fun parseBolusInputPrefill(intent: Intent, uri: Uri?): BolusInputPrefill? {
-        val unitsRawValue = sanitizeDecimalValue(readLaunchValue(intent, uri, EXTRA_BOLUS_UNITS))
-        val carbsRawValue = sanitizeIntegerValue(readLaunchValue(intent, uri, EXTRA_BOLUS_CARBS))
-        val glucoseRawValue = sanitizeIntegerValue(readLaunchValue(intent, uri, EXTRA_BOLUS_BG))
-
-        if (unitsRawValue == null && carbsRawValue == null && glucoseRawValue == null) {
-            return null
-        }
-        return BolusInputPrefill(
-            unitsRawValue = unitsRawValue,
-            carbsRawValue = carbsRawValue,
-            glucoseRawValue = glucoseRawValue
-        )
-    }
-
-    private fun parseTempRateInputPrefill(intent: Intent, uri: Uri?): TempRateInputPrefill? {
-        val percentRawValue = sanitizeIntegerValue(readLaunchValue(intent, uri, EXTRA_TEMP_RATE_PERCENT))
-        val hoursRawValue = sanitizeIntegerValue(readLaunchValue(intent, uri, EXTRA_TEMP_RATE_HOURS))
-        val minutesRawValue = sanitizeIntegerValue(readLaunchValue(intent, uri, EXTRA_TEMP_RATE_MINUTES))
-
-        if (percentRawValue == null && hoursRawValue == null && minutesRawValue == null) {
-            return null
-        }
-        return TempRateInputPrefill(
-            percentRawValue = percentRawValue,
-            hoursRawValue = hoursRawValue,
-            minutesRawValue = minutesRawValue
-        )
-    }
-
-    private fun readLaunchValue(intent: Intent, uri: Uri?, key: String): String? {
-        val fromExtras = intent.extras?.get(key)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-        if (fromExtras != null) {
-            return fromExtras
-        }
-        return uri?.getQueryParameter(key)?.trim()?.takeIf { it.isNotEmpty() }
-    }
-
-    private fun sanitizeIntegerValue(raw: String?): String? {
-        val filtered = raw?.filter { it.isDigit() } ?: return null
-        if (filtered.isEmpty()) {
-            return null
-        }
-        return filtered.trimStart('0').ifEmpty { "0" }
-    }
-
-    private fun sanitizeDecimalValue(raw: String?): String? {
-        if (raw == null) {
-            return null
-        }
-
-        var filtered = raw.filter { it.isDigit() || it == '.' }
-        if (filtered.isEmpty()) {
-            return null
-        }
-
-        val firstDot = filtered.indexOf('.')
-        if (firstDot >= 0) {
-            val integral = filtered.substring(0, firstDot + 1)
-            val fractional = filtered.substring(firstDot + 1).replace(".", "")
-            filtered = integral + fractional
-            if (filtered.length - firstDot > 3) {
-                filtered = filtered.substring(0, firstDot + 3)
-            }
-        }
-
-        if (filtered == ".") {
-            return null
-        }
-
-        val parsed = filtered.toDoubleOrNull() ?: return null
-        if (parsed < 0) {
-            return null
-        }
-        return filtered
-    }
-
-    private fun determineStartDestination(): String {
-        val prefs = Prefs(applicationContext)
-        return when {
-            !prefs.tosAccepted() -> Screen.FirstLaunch.route
-            // In CLIENT mode the watch handles pump pairing — the phone has no
-            // pump-finder service running, so PumpSetup would wait forever.
-            prefs.deviceRole() == DeviceRole.CLIENT ->
-                if (!prefs.appSetupComplete()) Screen.AppSetup.route
-                else Screen.Landing.route
-            !prefs.pumpSetupComplete() -> Screen.PumpSetup.route
-            !prefs.appSetupComplete() -> Screen.AppSetup.route
-            else -> Screen.Landing.route
         }
     }
 }

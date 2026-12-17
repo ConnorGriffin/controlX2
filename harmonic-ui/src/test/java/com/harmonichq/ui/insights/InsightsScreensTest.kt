@@ -1,7 +1,6 @@
 package com.harmonichq.ui.insights
 
 import androidx.activity.ComponentActivity
-import androidx.compose.material3.Text
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -34,7 +33,7 @@ class InsightsScreensTest {
     val rule = createAndroidComposeRule<ComponentActivity>()
 
     private fun open(link: FakeInsights) {
-        rule.setContent { HarmonicApp(insights = link) { Text("ControlX2") } }
+        rule.setContent { HarmonicApp(insights = link) }
         rule.onNodeWithContentDescription("Insights").performClick()
     }
 

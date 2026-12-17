@@ -1,7 +1,6 @@
 package com.harmonichq.ui.overview
 
 import androidx.activity.ComponentActivity
-import androidx.compose.material3.Text
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -26,7 +25,7 @@ class OverviewScreensTest {
     val rule = createAndroidComposeRule<ComponentActivity>()
 
     private fun open(overview: FakeOverview) {
-        rule.setContent { HarmonicApp(pump = FakePump(Made.connected), overview = overview) { Text("ControlX2") } }
+        rule.setContent { HarmonicApp(pump = FakePump(Made.connected), overview = overview) }
         rule.onNodeWithContentDescription("Overview").performClick()
     }
 

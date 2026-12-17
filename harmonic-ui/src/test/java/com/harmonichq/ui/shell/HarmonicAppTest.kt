@@ -40,10 +40,8 @@ class HarmonicAppTest {
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
-    private fun open(openControlX2: Boolean = false) = rule.setContent {
-        HarmonicApp(openControlX2 = openControlX2, badges = mapOf(Tab.Day to Badge.Count(1), Tab.Pump to Badge.Alert)) {
-            Text("ControlX2 screens")
-        }
+    private fun open() = rule.setContent {
+        HarmonicApp(badges = mapOf(Tab.Day to Badge.Count(1), Tab.Pump to Badge.Alert))
     }
 
     private fun back() = rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
@@ -94,23 +92,11 @@ class HarmonicAppTest {
     }
 
     @Test
-    fun controlX2OpensFromSettingsAndBackReturns() {
+    fun settingsNoLongerOffersControlX2() {
         open()
         rule.onNodeWithContentDescription("Settings").performClick()
-        rule.onNodeWithText("ControlX2").performClick()
-        rule.onNodeWithText("ControlX2 screens").assertExists()
-        back()
-        rule.onNodeWithText("Settings").assertExists()
-        back()
-        rule.onNodeWithContentDescription("Now").assertIsSelected()
-    }
-
-    @Test
-    fun aShortcutOpensControlX2Directly() {
-        open(openControlX2 = true)
-        rule.onNodeWithText("ControlX2 screens").assertExists()
-        back()
-        rule.onNodeWithContentDescription("Now").assertIsSelected()
+        rule.onNodeWithText("Send a problem report").assertExists()
+        rule.onNodeWithText("ControlX2").assertDoesNotExist()
     }
 
     @Test

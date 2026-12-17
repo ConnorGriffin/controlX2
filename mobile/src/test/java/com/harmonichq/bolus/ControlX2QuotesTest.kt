@@ -1,7 +1,7 @@
 package com.harmonichq.bolus
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.jwoglom.controlx2.presentation.DataStore
+import com.jwoglom.controlx2.DataStore
 import com.jwoglom.pumpx2.pump.messages.Message
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.BolusCalcDataSnapshotRequest
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.LastBGRequest

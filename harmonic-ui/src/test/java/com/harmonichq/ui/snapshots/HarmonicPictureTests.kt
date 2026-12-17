@@ -91,7 +91,7 @@ class HarmonicPictureTests {
     @Config(qualifiers = "w800dp-h360dp-land-night-xhdpi")
     @Test fun shell_wide() = shell("Day, 1 waiting")
     @Test fun shell_noBadges() = picture {
-        HarmonicApp(pump = FakePump(Made.connected)) { Text("ControlX2") }
+        HarmonicApp(pump = FakePump(Made.connected))
     }
 
     // Pump, as m1-pump.png draws it, and when not connected.
@@ -225,7 +225,7 @@ class HarmonicPictureTests {
     }
 
     private fun pump(status: PumpStatus, tab: String) {
-        rule.setContent { HarmonicApp(badges = mapOf(Tab.Day to Badge.Count(1)), pump = FakePump(status)) { Text("ControlX2") } }
+        rule.setContent { HarmonicApp(badges = mapOf(Tab.Day to Badge.Count(1)), pump = FakePump(status)) }
         rule.onNodeWithContentDescription(tab).performClick()
         save()
     }
@@ -251,7 +251,7 @@ class HarmonicPictureTests {
                 dexcom = FakeDexcom(dexcom),
                 tandemSource = tandemSource?.let { FakeTandemSource(it) },
                 settings = { status },
-            ) { Text("ControlX2") }
+            )
         }
         rule.onNodeWithContentDescription("Settings").performClick()
         save()
@@ -291,7 +291,7 @@ class HarmonicPictureTests {
 
     /** Opens the shell, taps one tab or the gear, and takes its picture. */
     private fun shell(tap: String? = null) {
-        rule.setContent { HarmonicApp(badges = badges) { Text("ControlX2") } }
+        rule.setContent { HarmonicApp(badges = badges) }
         if (tap != null) rule.onNodeWithContentDescription(tap).performClick()
         save()
     }

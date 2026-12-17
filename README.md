@@ -104,8 +104,7 @@ Android app for phones and Wear OS watches which controls a Tandem t:slim X2 or 
 ### Building from source
 Clone the repo, open in Android Studio, and build the module for:
 
-* `mobile` - Android phone application
-* `wear` - Android Wear OS application
+* `mobile` - Android phone application (Harmonic; the Wear OS app was removed, see `docs/HARMONIC.md`)
 
 Enable ADB debugging on your phone or watch and then select "Run" using the correct module:
 <img width="350" alt="Screenshot of Android Studio" src="https://user-images.githubusercontent.com/192620/213927714-8338cda1-0b36-4023-9f21-8b84cf8fc7a5.png">
@@ -131,15 +130,12 @@ number was not bumped, rebuilding ControlX2 may still use a cached version of th
 
 ## Roborazzi snapshot baselines
 
-Snapshot tests for both modules use Roborazzi and write golden images to stable, versioned paths:
-
-* `mobile/src/test/snapshots/roborazzi/ComposePreviewSnapshotTests/*.png`
-* `wear/src/test/snapshots/roborazzi/ComposePreviewSnapshotTests/*.png`
+Harmonic's screens in `harmonic-ui` use Roborazzi and write golden images under `harmonic-ui/src/test/snapshots/roborazzi/`.
 
 Record snapshots with:
 
 ```bash
-./gradlew :mobile:recordRoborazziDebug :wear:recordRoborazziDebug
+./gradlew :harmonic-ui:recordRoborazziDebug
 ```
 
 When UI changes are intentional, update baselines in the same PR:

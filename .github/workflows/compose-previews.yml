@@ -52,11 +52,11 @@ jobs:
 
       - name: Record snapshots (push to main/dev)
         if: github.event_name == 'push'
-        run: ./gradlew --stacktrace :mobile:recordRoborazziDebug :wear:recordRoborazziDebug
+        run: ./gradlew --stacktrace :harmonic-ui:recordRoborazziDebug
 
       - name: Verify snapshots (pull request)
         if: github.event_name == 'pull_request'
-        run: ./gradlew --stacktrace :mobile:compareRoborazziDebug :wear:compareRoborazziDebug
+        run: ./gradlew --stacktrace :harmonic-ui:compareRoborazziDebug
         continue-on-error: true
 
       - name: Upload comparison reports
@@ -65,6 +65,5 @@ jobs:
         with:
           name: roborazzi-compare-reports
           path: |
-            mobile/build/outputs/roborazzi/
-            wear/build/outputs/roborazzi/
+            harmonic-ui/build/outputs/roborazzi/
           if-no-files-found: warn

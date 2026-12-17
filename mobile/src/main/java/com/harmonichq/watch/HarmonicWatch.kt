@@ -7,7 +7,7 @@ import com.harmonichq.bolus.ControlX2Quotes
 import com.harmonichq.bolus.HarmonicBolus
 import com.harmonichq.glucose.Glucose
 import com.jwoglom.controlx2.db.historylog.HistoryLogRepo
-import com.jwoglom.controlx2.presentation.DataStore
+import com.jwoglom.controlx2.DataStore
 import com.jwoglom.controlx2.shared.util.SendType
 import com.jwoglom.controlx2.shared.util.pumpTimeToLocalTz
 import com.jwoglom.pumpx2.pump.messages.Message

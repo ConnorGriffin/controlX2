@@ -1,7 +1,6 @@
 package com.harmonichq.ui.snapshots
 
 import androidx.activity.ComponentActivity
-import androidx.compose.material3.Text
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
@@ -68,7 +67,7 @@ class InsightsPictureTests {
 
     private fun insights(answers: InsightsAnswers?, watched: Boolean = false, then: () -> Unit = {}) {
         rule.setContent {
-            HarmonicApp(badges = mapOf(Tab.Day to Badge.Count(1)), insights = FakeInsights(answers)) { Text("ControlX2") }
+            HarmonicApp(badges = mapOf(Tab.Day to Badge.Count(1)), insights = FakeInsights(answers))
         }
         rule.onNodeWithContentDescription("Insights").performClick()
         if (watched) rule.onNodeWithContentDescription("Watched change").performClick()

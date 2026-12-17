@@ -6,7 +6,7 @@ import com.harmonichq.bolus.ControlX2Quotes
 import com.harmonichq.watch.ConnectIqWatch
 import com.harmonichq.watch.HarmonicWatch
 import com.harmonichq.watch.SdkGarminConnect
-import com.jwoglom.controlx2.presentation.DataStore
+import com.jwoglom.controlx2.DataStore
 import com.jwoglom.pumpx2.pump.messages.Message
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.BolusCalcDataSnapshotResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.LastBGResponse

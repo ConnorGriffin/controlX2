@@ -57,6 +57,8 @@ class InsulinActionsOnTest {
         val prefs = Prefs(context)
         assertTrue("ControlX2's service may start", prefs.tosAccepted() && prefs.serviceEnabled())
         assertTrue("its pump finder looks for the pump Harmonic pairs", prefs.pumpFinderServiceEnabled())
+        assertTrue("App Setup counts as done", prefs.appSetupComplete())
+        assertFalse("pump setup waits for Harmonic's pairing", prefs.pumpSetupComplete())
         assertTrue(prefs.insulinDeliveryActions())
     }
 

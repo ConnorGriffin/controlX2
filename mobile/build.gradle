@@ -95,8 +95,7 @@ android {
     }
 }
 
-// Roborazzi preview tests are defined manually in
-// src/test/java/.../snapshots/ComposePreviewSnapshotTests.kt
+// Harmonic's picture tests live in harmonic-ui; mobile has none since ControlX2's screens were removed.
 
 // Resolve build_time + build_version once at configuration time, keyed on the
 // HEAD commit. `providers.exec` is the config-cache-safe API; the previous
@@ -185,14 +184,6 @@ dependencies {
     implementation 'androidx.compose.material:material'
     implementation 'androidx.compose.runtime:runtime-livedata'
 
-    // charts
-    implementation("com.patrykandpatrick.vico:compose:2.3.6")
-    implementation("com.patrykandpatrick.vico:compose-m3:2.3.6")
-    implementation("com.patrykandpatrick.vico:core:2.3.6")
-    // in the future, if using fork from https://github.com/jwoglom/vico
-    // implementation("com.github.jwoglom.vico:compose:$vico_version")
-    // implementation("com.github.jwoglom.vico:compose-m3:$vico_version")
-    // implementation("com.github.jwoglom.vico:core:$vico_version")
 
 
     // https://issuetracker.google.com/issues/227767363
