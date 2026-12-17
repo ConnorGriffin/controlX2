@@ -12,8 +12,9 @@ package com.harmonichq.ui.insights
  * Each write is the engine's own: snooze and restore are its guidance preferences
  * (`PUT` and `DELETE /api/guidance/preferences/{subject}`), [done] records that the suggestion was
  * programmed into the pump (`POST /api/plan/apply`) and changes nothing on the pump itself,
- * [endTrial] ends the watched Trial (`POST /api/verify/trials/{id}/finish`). The screen then
- * draws what the engine serves next.
+ * [endTrial] ends the watched Trial (`POST /api/verify/trials/{id}/finish`). An implementation
+ * shows each write in [answers] the moment it is made, as the engine will leave them (a snooze
+ * sets the candidate aside, unqueued, decided now), then draws what the engine serves next.
  */
 interface InsightsLink {
     val answers: InsightsAnswers?

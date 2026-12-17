@@ -21,6 +21,18 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import com.harmonichq.ui.components.BackTopBar
+import com.harmonichq.ui.components.CardRow
+import com.harmonichq.ui.components.HarmonicCard
+import kotlinx.coroutines.delay
+import java.time.LocalDate
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,18 +68,32 @@ private val Better = Color(0xFF7FB78A)
 private val Worse = Color(0xFFE07A70)
 
 private val Down = HarmonicIcons.line("M6 9l6 6 6-6", width = 2f)
+/** Snooze: the website's alarm clock. */
+private val Snooze = HarmonicIcons.line("M19 13a7 7 0 1 1-14 0 7 7 0 0 1 14 0zM12 9.5V13l2.5 1.5M5 4.5L3 6.5M19 4.5l2 2", width = 2f)
+private val OnAmber = Color(0xFF1F1608)
+/** The snooze bar, a step above the surface. */
+private val BarColor = Color(0xFF3A342F)
 
 /**
  * Insights: the change being watched as a card at the top (gone when nothing is watched), then
- * the engine's suggestions in its order, the first open. Tapping a row opens it in its place and
- * closes the one open; the open card's chevron closes it. Tapping the watched card calls
- * [onWatched]. Done on a setting suggestion tells [link] it was programmed into the pump.
+ * the engine's suggestions in its order, the first open, then Previous and Snoozed, each shown
+ * when it has something. Tapping a row opens it in its place and closes the one open; the open
+ * card's chevron closes it. Swiping a row or the open card left snoozes it, and a bar above the
+ * tab bar reads "Snoozed until" its date with Undo. Tapping the watched card calls [onWatched];
+ * Previous and Snoozed call [onPrevious] and [onSnoozed]. Done on a setting suggestion tells
+ * [link] it was programmed into the pump.
  *
  * It reads [link]'s last answers and asks for new ones each time it comes to the front; the last
  * answers stay on screen until new ones land.
  */
 @Composable
-fun InsightsPage(link: InsightsLink, onSettings: () -> Unit, onWatched: () -> Unit) {
+fun InsightsPage(
+    link: InsightsLink,
+    onSettings: () -> Unit,
+    onWatched: () -> Unit,
+    onPrevious: () -> Unit = {},
+    onSnoozed: () -> Unit = {},
+) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(link, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { link.refresh() }
@@ -76,31 +102,95 @@ fun InsightsPage(link: InsightsLink, onSettings: () -> Unit, onWatched: () -> Un
     // The subject open, the first when he has opened nothing, or none once he closed it.
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var closed by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize()) {
-        TopBar("Insights", onSettings)
-        if (model == null) return@Column
-        val shown = model.suggestions.map { it.subject }
-        val open = when {
-            closed -> null
-            opened in shown -> opened
-            else -> shown.firstOrNull()
+    // The subject just snoozed, while its bar shows.
+    var justSnoozed by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(justSnoozed) {
+        if (justSnoozed != null) {
+            delay(BAR_MS)
+            justSnoozed = null
         }
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-            model.watched?.let { w ->
-                item(key = "watched") { WatchedCard(w, onWatched, Modifier.padding(top = 4.dp, bottom = 12.dp)) }
+    }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            TopBar("Insights", onSettings)
+            if (model == null) return@Column
+            val shown = model.suggestions.map { it.subject }
+            val open = when {
+                closed -> null
+                opened in shown -> opened
+                else -> shown.firstOrNull()
             }
-            items(model.suggestions, key = { it.subject }) { s ->
-                if (s.subject == open) {
-                    val close = { closed = true }
-                    when (s) {
-                        is PatternSuggestion -> PatternCard(s, close)
-                        is SettingSuggestion -> SettingCard(s, close, onDone = { link.done(s.subject) })
+            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+                model.watched?.let { w ->
+                    item(key = "watched") { WatchedCard(w, onWatched, Modifier.padding(top = 4.dp, bottom = 12.dp)) }
+                }
+                items(model.suggestions, key = { it.subject }) { s ->
+                    val snooze = { link.snooze(s.subject); justSnoozed = s.subject }
+                    SnoozeSwipe(onSnooze = snooze) {
+                        if (s.subject == open) {
+                            val close = { closed = true }
+                            when (s) {
+                                is PatternSuggestion -> PatternCard(s, close)
+                                is SettingSuggestion -> SettingCard(s, close, onDone = { link.done(s.subject) })
+                            }
+                        } else {
+                            SuggestionRow(s) { opened = s.subject; closed = false }
+                        }
                     }
-                } else {
-                    SuggestionRow(s) { opened = s.subject; closed = false }
+                }
+                if (model.previous.isNotEmpty() || model.snoozed.isNotEmpty()) item(key = "lists") {
+                    HarmonicCard(Modifier.padding(top = 20.dp, bottom = 20.dp)) {
+                        if (model.previous.isNotEmpty()) CardRow("Previous", onPrevious, value = "${model.previous.size}")
+                        if (model.snoozed.isNotEmpty()) CardRow("Snoozed", onSnoozed, value = "${model.snoozed.size}", divider = model.previous.isNotEmpty())
+                    }
                 }
             }
         }
+        val until = model?.snoozed?.firstOrNull { it.suggestion.subject == justSnoozed }?.until
+        if (justSnoozed != null && until != null) {
+            val subject = justSnoozed!!
+            SnoozedBar(until, onUndo = { link.restore(subject); justSnoozed = null }, Modifier.align(Alignment.BottomCenter))
+        }
+    }
+}
+
+/** How long the snooze bar stays. */
+private const val BAR_MS = 6_000L
+
+/** The amber reveal a suggestion slides left over; a screen reader offers Snooze as an action. */
+@Composable
+private fun SnoozeSwipe(onSnooze: () -> Unit, content: @Composable () -> Unit) {
+    val state = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
+        if (value == SwipeToDismissBoxValue.EndToStart) onSnooze()
+        value == SwipeToDismissBoxValue.EndToStart
+    })
+    SwipeToDismissBox(
+        state,
+        enableDismissFromStartToEnd = false,
+        modifier = Modifier.semantics { customActions = listOf(CustomAccessibilityAction("Snooze") { onSnooze(); true }) },
+        backgroundContent = {
+            Row(
+                Modifier.fillMaxSize().background(HarmonicColors.Amber).padding(end = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Snooze, contentDescription = null, tint = OnAmber, modifier = Modifier.size(22.dp))
+                Text("Snooze", style = HarmonicType.Secondary.copy(color = OnAmber, fontWeight = FontWeight.SemiBold))
+            }
+        },
+    ) { Box(Modifier.background(HarmonicColors.Canvas)) { content() } }
+}
+
+/** "Snoozed until 31 Dec" with Undo, above the tab bar. */
+@Composable
+private fun SnoozedBar(until: LocalDate, onUndo: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth().height(52.dp)
+            .clip(RoundedCornerShape(12.dp)).background(BarColor).padding(start = 16.dp, end = 0.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Snoozed until ${day(until)}", style = HarmonicType.Secondary.copy(color = HarmonicColors.Ink), modifier = Modifier.weight(1f))
+        TextButton(onClick = onUndo) { Text("Undo", style = HarmonicType.Secondary.copy(color = HarmonicColors.Primary, fontWeight = FontWeight.SemiBold)) }
     }
 }
 
@@ -379,5 +469,63 @@ private fun MetricLine(row: MetricRow) {
             modifier = Modifier.width(62.dp),
         )
         Box(Modifier.width(52.dp), contentAlignment = Alignment.CenterEnd) { row.change?.let { ChangeText(it, 15.sp) } }
+    }
+}
+
+// --- Previous and Snoozed -----------------------------------------------------
+
+/** Every earlier Trial, newest first: setting and block, old → new and the date, and its result. */
+@Composable
+fun PreviousPage(link: InsightsLink, onBack: () -> Unit) {
+    val rows = link.answers?.let(InsightsModel::of)?.previous.orEmpty()
+    Column(Modifier.fillMaxSize()) {
+        BackTopBar("Previous", onBack)
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+            items(rows, key = { it.id }) { p ->
+                Column {
+                    Row(Modifier.fillMaxWidth().height(68.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(named(p.title, p.startMin, p.endMin), style = HarmonicType.Body.copy(fontWeight = FontWeight.Medium), maxLines = 1)
+                            Text(
+                                "${format(p.before, p.decimals)} → ${format(p.after, p.decimals)} ${p.units} · ${day(p.date)}",
+                                style = HarmonicType.Label.copy(fontSize = 13.sp), modifier = Modifier.padding(top = 3.dp),
+                            )
+                        }
+                        p.result?.let {
+                            val color = when (it) { Result.Better -> Better; Result.Worse -> Worse; Result.Unclear -> HarmonicColors.Meta }
+                            Text(it.word, style = HarmonicType.Secondary.copy(color = color, fontWeight = FontWeight.Medium))
+                        }
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = HarmonicColors.Rule)
+                }
+            }
+        }
+    }
+}
+
+/** Each snoozed suggestion with its Until date and Restore. Back once nothing is left. */
+@Composable
+fun SnoozedPage(link: InsightsLink, onBack: () -> Unit) {
+    val rows = link.answers?.let(InsightsModel::of)?.snoozed
+    LaunchedEffect(rows?.isEmpty()) { if (rows?.isEmpty() == true) onBack() }
+    Column(Modifier.fillMaxSize()) {
+        BackTopBar("Snoozed", onBack)
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+            items(rows.orEmpty(), key = { it.suggestion.subject }) { s ->
+                Column {
+                    Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            val t = s.suggestion
+                            Text(if (t is SettingSuggestion) named(t.title, t.startMin, t.endMin) else buildAnnotatedString { append(t.title) }, style = HarmonicType.Body.copy(fontWeight = FontWeight.Medium), maxLines = 1)
+                            Text("Until ${day(s.until)}", style = HarmonicType.Label.copy(fontSize = 13.sp), modifier = Modifier.padding(top = 2.dp))
+                        }
+                        TextButton(onClick = { link.restore(s.suggestion.subject) }, modifier = Modifier.height(48.dp)) {
+                            Text("Restore", style = HarmonicType.Secondary.copy(color = HarmonicColors.Primary, fontWeight = FontWeight.SemiBold))
+                        }
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = HarmonicColors.Rule)
+                }
+            }
+        }
     }
 }

@@ -5,7 +5,12 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.harmonichq.ui.components.Badge
@@ -42,14 +47,33 @@ class InsightsPictureTests {
     @Test fun insights_watchedChangeCanEnd() = insights(Made.matured, watched = true)
     /** Before the engine's first answers: the title and the gear, never a spinner. */
     @Test fun insights_noAnswersYet() = insights(null)
+    /** u3-more, first: the list ends with Previous and Snoozed. */
+    @Test fun insights_listEnd() = insights(Made.withLists) { rule.onNodeWithText("Snoozed").performScrollTo() }
+    /** u3-more, second: every earlier Trial and its result. */
+    @Test fun insights_previous() = insights(Made.withLists) { rule.onNodeWithText("Previous").performScrollTo().performClick() }
+    /** u3-more, third: a snoozed suggestion with Until and Restore. */
+    @Test fun insights_snoozed() = insights(Made.withLists) { rule.onNodeWithText("Snoozed").performScrollTo().performClick() }
+    /** u3-more, fourth: a row held part way over the Snooze reveal. */
+    @Test fun insights_swiping() = insights(Made.withLists) {
+        rule.onNodeWithText("Snoozed").performScrollTo()
+        rule.onNodeWithText("Highs after treating lows").performTouchInput { down(centerRight - Offset(20f, 0f)); moveBy(Offset(-300f, 0f)) }
+    }
+    /** u3-more, fifth: after the swipe, the bar with Undo. */
+    @Test fun insights_snoozedBar() = insights(Made.withLists) {
+        rule.onNodeWithText("Snoozed").performScrollTo()
+        rule.onNodeWithText("Highs after treating lows").performTouchInput { swipeLeft() }
+        rule.mainClock.autoAdvance = false
+        rule.mainClock.advanceTimeBy(1_000)
+    }
 
-    private fun insights(answers: InsightsAnswers?, watched: Boolean = false) {
+    private fun insights(answers: InsightsAnswers?, watched: Boolean = false, then: () -> Unit = {}) {
         rule.setContent {
             HarmonicApp(badges = mapOf(Tab.Day to Badge.Count(1)), insights = FakeInsights(answers)) { Text("ControlX2") }
         }
         rule.onNodeWithContentDescription("Insights").performClick()
         if (watched) rule.onNodeWithContentDescription("Watched change").performClick()
-        rule.waitForIdle()
+        then()
+        if (rule.mainClock.autoAdvance) rule.waitForIdle()
         val name = Throwable().stackTrace.first { it.className == javaClass.name && it.methodName.startsWith("insights_") }.methodName
         val path = "src/test/snapshots/roborazzi/InsightsPictureTests/$name.png"
         File(path).parentFile?.mkdirs()

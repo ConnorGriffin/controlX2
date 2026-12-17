@@ -1,5 +1,9 @@
 package com.harmonichq.ui.insights
 
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -10,11 +14,42 @@ import kotlin.math.roundToInt
  * `priority`, a setting's blocks are the ones it admitted, and End follows its
  * `can_finish_trial`. The model only picks served fields and prints them.
  */
-data class InsightsModel(val watched: WatchedChange?, val suggestions: List<Suggestion>) {
+data class InsightsModel(
+    val watched: WatchedChange?,
+    val suggestions: List<Suggestion>,
+    val previous: List<PreviousChange> = emptyList(),
+    val snoozed: List<SnoozedSuggestion> = emptyList(),
+) {
     companion object {
-        fun of(answers: InsightsAnswers) = InsightsModel(watched(answers), ranking(answers))
+        fun of(answers: InsightsAnswers) = InsightsModel(watched(answers), ranking(answers), previous(answers), snoozed(answers))
     }
 }
+
+/** How long a snooze lasts: the website's Snoozed list dates each one fourteen days after it was made. */
+const val SNOOZE_DAYS = 14L
+
+/** A Trial's result, in the glossary's words: the engine's saved verdict on its target metric. */
+enum class Result(val word: String) { Better("Better"), Worse("Worse"), Unclear("Unclear") }
+
+/** The engine's assessment states, in the glossary's result words. */
+private val Results = mapOf("favorable" to Result.Better, "concerning" to Result.Worse, "unclear" to Result.Unclear)
+
+/** An earlier Trial: its setting and block, old → new, the day it changed, and its saved result if any. */
+data class PreviousChange(
+    val id: String,
+    val title: String,
+    val startMin: Int?,
+    val endMin: Int?,
+    val before: Double,
+    val after: Double,
+    val units: String,
+    val decimals: Int,
+    val date: LocalDate,
+    val result: Result?,
+)
+
+/** A snoozed suggestion, as its row reads, until [until]. */
+data class SnoozedSuggestion(val suggestion: Suggestion, val until: LocalDate)
 
 /** Which way glucose went wrong in a pattern: its findings row's `highs` or `lows` chip. */
 enum class Tone { High, Low }
@@ -217,6 +252,29 @@ private fun watched(a: InsightsAnswers): WatchedChange? {
     )
 }
 
+/** Every Trial but the active one, newest first; one the app cannot name or print is left out. */
+private fun previous(a: InsightsAnswers): List<PreviousChange> =
+    a.changes.trials.filter { it.id != a.changes.activeId }.mapNotNull { t ->
+        val (units, decimals) = SettingFormats[t.parameter] ?: return@mapNotNull null
+        val saved = t.ending?.outcomes?.firstOrNull { it.key in t.targetMetrics }
+        PreviousChange(
+            t.id, SettingNames.getValue(t.parameter), t.block?.first, t.block?.second,
+            t.before ?: return@mapNotNull null, t.after ?: return@mapNotNull null, units, decimals,
+            served(t.changedAt).toLocalDate(), saved?.let { Results[it.state] },
+        )
+    }.sortedByDescending { it.date }
+
+/** Each snoozed candidate as its row reads, until fourteen days after the engine's served decision time. */
+private fun snoozed(a: InsightsAnswers): List<SnoozedSuggestion> =
+    a.guidance.candidates.filter { it.setAside }.mapNotNull { c ->
+        val s = suggestion(a, c) ?: return@mapNotNull null
+        val at = c.decidedAt ?: return@mapNotNull null
+        SnoozedSuggestion(s, served(at).toLocalDate().plusDays(SNOOZE_DAYS))
+    }
+
+/** A served time, `YYYY-MM-DD HH:MM:SS`. */
+private fun served(at: String) = LocalDateTime.parse(at, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+
 /** In range, Below 70, Above 180 and Mean, each as the engine serves it; GMI and the reading count are left out (u2-open). */
 private val Metrics = listOf(
     Triple("tir", "In range", Good.Up),
@@ -254,3 +312,6 @@ fun clock(minute: Int): Pair<String, String> {
     val time = if (m % 60 == 0) "$hour" else "$hour:${(m % 60).toString().padStart(2, '0')}"
     return time to if (h < 12) "AM" else "PM"
 }
+
+/** A date as Insights prints it: "14 Oct". */
+fun day(date: LocalDate): String = date.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH))

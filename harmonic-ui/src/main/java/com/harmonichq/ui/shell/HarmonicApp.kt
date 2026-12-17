@@ -41,6 +41,8 @@ import com.harmonichq.ui.dexcom.DexcomPage
 import com.harmonichq.ui.dexcom.settingsState
 import com.harmonichq.ui.insights.InsightsLink
 import com.harmonichq.ui.insights.InsightsPage
+import com.harmonichq.ui.insights.PreviousPage
+import com.harmonichq.ui.insights.SnoozedPage
 import com.harmonichq.ui.insights.WatchedChangePage
 import com.harmonichq.ui.now.KeepNowCurrent
 import com.harmonichq.ui.now.NowLink
@@ -69,6 +71,8 @@ private const val GLOSSARY = "glossary"
 private const val DEXCOM = "dexcom"
 private const val DAY_CHART = "day-chart"
 private const val WATCHED = "watched-change"
+private const val PREVIOUS = "insights-previous"
+private const val SNOOZED = "insights-snoozed"
 
 /**
  * Harmonic's phone app: five tabs with Now first, and Settings behind the gear.
@@ -86,7 +90,7 @@ private const val WATCHED = "watched-change"
  *
  * [day] feeds Day, its opened chart, its date picker and its Lows and Rises panel; the Day tab
  * counts the questions still to answer.
- * [insights] feeds Insights; its watched card opens the watched change, with Back.
+ * [insights] feeds Insights; its watched card, Previous and Snoozed each open their page, with Back.
  *
  * [overview] feeds Overview with the engine's answers for each window.
  *
@@ -135,8 +139,8 @@ fun HarmonicApp(
     HarmonicTheme {
         val entry by navController.currentBackStackEntryAsState()
         val route = entry?.destination?.route
-        // The watched change sits inside Insights, under its tab bar (u2-open).
-        val tab = Tab.entries.firstOrNull { it.name == route } ?: Tab.Insights.takeIf { route == WATCHED }
+        // The watched change, Previous and Snoozed sit inside Insights, under its tab bar (u2-open, u3-more).
+        val tab = Tab.entries.firstOrNull { it.name == route } ?: Tab.Insights.takeIf { route in listOf(WATCHED, PREVIOUS, SNOOZED) }
         val wide = LocalConfiguration.current.screenWidthDp >= 600
         val onSelect: (Tab) -> Unit = { navController.selectTab(it) }
         val pumpShown = if (pump.status.needsAttention) badges + (Tab.Pump to Badge.Alert) else badges - Tab.Pump
@@ -158,7 +162,10 @@ fun HarmonicApp(
                                         Tab.Day -> DayPage(day, dayScreen, onSettings, onChart = { navController.navigate(DAY_CHART) })
                                         Tab.Overview -> OverviewPage(overview, onSettings)
                                         Tab.Pump -> PumpPage(pump, onSettings, onPair = { navController.navigate(BEFORE_YOU_PAIR) })
-                                        Tab.Insights -> InsightsPage(insights, onSettings, onWatched = { navController.navigate(WATCHED) })
+                                        Tab.Insights -> InsightsPage(
+                                            insights, onSettings, onWatched = { navController.navigate(WATCHED) },
+                                            onPrevious = { navController.navigate(PREVIOUS) }, onSnoozed = { navController.navigate(SNOOZED) },
+                                        )
                                         else -> TabPage(t, onSettings)
                                     }
                                 }
@@ -216,6 +223,8 @@ fun HarmonicApp(
                             composable(WATCHED) {
                                 WatchedChangePage(insights, onBack = { navController.popBackStack() }, onEnd = insights::endTrial)
                             }
+                            composable(PREVIOUS) { PreviousPage(insights, onBack = { navController.popBackStack() }) }
+                            composable(SNOOZED) { SnoozedPage(insights, onBack = { navController.popBackStack() }) }
                             composable(GLOSSARY) {
                                 GlossaryPage(onBack = { navController.popBackStack() })
                             }

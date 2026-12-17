@@ -12,8 +12,24 @@ class FakeInsights(answers: InsightsAnswers? = Made.patternFirst) : InsightsLink
     val writes = mutableListOf<String>()
 
     override fun refresh() { refreshes++ }
-    override fun snooze(subject: String) { writes += "snooze $subject" }
-    override fun restore(subject: String) { writes += "restore $subject" }
+    /** The engine's clock, for the decision time a snooze records. */
+    var now = "2026-12-17 09:00:00"
+
+    override fun snooze(subject: String) {
+        writes += "snooze $subject"
+        set(subject) { it.copy(setAside = true, queued = false, decidedAt = now) }
+    }
+
+    override fun restore(subject: String) {
+        writes += "restore $subject"
+        set(subject) { it.copy(setAside = false, queued = true, decidedAt = null) }
+    }
+
+    /** Shows a write at once, as the engine will leave its candidate. */
+    private fun set(subject: String, change: (Candidate) -> Candidate) {
+        val a = answers ?: return
+        answers = a.copy(guidance = Guidance(a.guidance.candidates.map { if (it.subject == subject) change(it) else it }))
+    }
     override fun done(subject: String) { writes += "done $subject" }
     override fun endTrial(trialId: String) { writes += "end $trialId" }
 }
@@ -151,6 +167,31 @@ object Made {
 
     /** u2-open, left: the basal suggestion open first, nothing watched. */
     val settingFirst = answers(basalFirst = true, highsAfterMealsCount = 41 to 136, watched = false)
+
+    /** Earlier Trials: one the engine judged better, one unclear, one worse. */
+    private val previousTrials = listOf(
+        Triple(Triple("basal_rate-00-00-20261014000000", 0 to 120, 0.95 to 0.85), "2026-10-14 00:00:00", "favorable"),
+        Triple(Triple("carb_ratio-11-00-20260920000000", 660 to 840, 9.0 to 8.0), "2026-09-20 00:00:00", "unclear"),
+        Triple(Triple("basal_rate-05-00-20260902000000", 300 to 480, 1.25 to 1.4), "2026-09-02 00:00:00", "concerning"),
+    ).map { (t, at, verdict) ->
+        val (id, block, values) = t
+        Trial(
+            id = id, parameter = id.substringBefore('-'), before = values.first, after = values.second, block = block,
+            changedAt = at, state = "complete", maturing = Maturing(14, 14),
+            targetMetrics = listOf("tbr"), ending = Ending(listOf(Assessed("tbr", verdict))),
+        )
+    }
+
+    /**
+     * u3-more: the watched change and three earlier ones, and Lows after meals snoozed on
+     * 17 Dec, so until 31 Dec.
+     */
+    val withLists = patternFirst.copy(
+        guidance = Guidance(patternFirst.guidance.candidates.map {
+            if (it.subject == "pattern:lows_after_meals") it.copy(queued = false, setAside = true, decidedAt = "2026-12-17 08:40:00") else it
+        }),
+        changes = watching.copy(trials = listOf(trial) + previousTrials),
+    )
 
     /** The Trial has every day it needs, and the engine accepts End. */
     val matured = patternFirst.copy(

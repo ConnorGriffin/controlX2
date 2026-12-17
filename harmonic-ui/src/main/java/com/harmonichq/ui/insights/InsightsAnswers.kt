@@ -157,6 +157,7 @@ data class Changes(
  * One Trial: the setting it changed, [before] → [after], across [block] (minutes since midnight),
  * from [changedAt]. [state] is `maturing` or `complete`; [maturing] its days so far of those it
  * needs. [reassessment] is its before-and-after comparison, null until one is available.
+ * [targetMetrics] are the metrics its result reads; [ending] is what its ending saved.
  */
 data class Trial(
     val id: String,
@@ -168,7 +169,15 @@ data class Trial(
     val state: String,
     val maturing: Maturing,
     val reassessment: Comparison? = null,
+    val targetMetrics: List<String> = emptyList(),
+    val ending: Ending? = null,
 )
+
+/** `ending.assessment.outcomes`: each metric's verdict as the ending saved it. */
+data class Ending(val outcomes: List<Assessed>)
+
+/** One saved verdict: its metric's key and `assessment.state` (`favorable`, `concerning`, `unclear`). */
+data class Assessed(val key: String, val state: String)
 
 data class Maturing(val daysElapsed: Int, val daysRequired: Int)
 
