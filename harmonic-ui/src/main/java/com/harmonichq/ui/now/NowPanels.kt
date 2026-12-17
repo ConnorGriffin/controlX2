@@ -9,12 +9,11 @@ import com.harmonichq.bolus.Answer
 import com.harmonichq.bolus.CurrentBolus
 import com.harmonichq.bolus.Outcome
 import com.harmonichq.bolus.Quote
+import com.harmonichq.ui.pump.PumpLink
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** What a waiting panel says while the pump is asked. */
 internal enum class Wait(val word: String) {
@@ -40,30 +39,32 @@ internal sealed interface Step {
 /**
  * Bolus and Log carbs: which panel is up, what is typed in it, and the requests it sends.
  *
- * Every request runs to its end even if the screen goes away, so a bolus is never cut off
- * half sent; Now then shows it as the bolus in progress. A result that closes by itself (Sent
- * to pump, Bolus canceled, Logged) stays for [closeAfterMs]; one with a button stays until he
- * acts or closes it. Deliver and Try again send only while Bolus is still offered, read
- * from [link] just before; otherwise the panel closes to Now.
+ * One per process for a link and pump ([of]), so turning the phone, or any activity made
+ * again, finds the panel as it was, a request under way included. Every request runs to its end
+ * on the process's main thread, never cut off with the screen; Now then shows it as the bolus in
+ * progress. Deliver sends only from the recap, once; Deliver and Try again send only while Bolus
+ * is still offered, read just before; otherwise the panel closes to Now.
+ *
+ * The blood sugar follows the reading while the panel is open, until he types one.
  */
 @Stable
 internal class NowPanels(
     private val link: NowLink,
+    private val pump: PumpLink,
     private val scope: CoroutineScope,
-    private val closeAfterMs: Long = 2_500,
 ) {
     var step by mutableStateOf<Step?>(null)
         private set
 
     var carbs by mutableStateOf("")
-    var bloodSugar by mutableStateOf("")
-    /** Blood sugar he typed, rather than the reading filled in. */
-    var bloodSugarTyped by mutableStateOf(false)
-        private set
-    /** The reading filled in, as of when the panel opened. */
-    var reading by mutableStateOf<NowModel?>(null)
-        private set
+    /** Blood sugar he typed; null while the reading fills it in. */
+    private var typed by mutableStateOf<String?>(null)
     var quote by mutableStateOf<Quote?>(null)
+    /** The quote the recap shows, as it stood at Next, and its blood sugar as the box showed it. */
+    var recap by mutableStateOf<Quote?>(null)
+        private set
+    var recapBloodSugar by mutableStateOf<String?>(null)
+        private set
     /** The dose on the recap, in tenths: the quote's, stepped by − and +. */
     var dose by mutableIntStateOf(0)
         private set
@@ -71,13 +72,18 @@ internal class NowPanels(
 
     /** The bolus this panel sent or names: what Check again and Cancel bolus ask about. */
     private var bolusId: String? = null
-    private var closing: Job? = null
 
-    fun openBolus(model: NowModel) {
+    /** Now as it stands. */
+    val model get() = NowModel(link.state, pump.status)
+
+    val bloodSugarTyped get() = typed != null
+
+    /** The blood sugar in its box: what he typed, or the reading's, "<40" and ">400" included. */
+    val bloodSugar get() = typed ?: model.bloodSugarText.orEmpty()
+
+    fun openBolus() {
         carbs = ""
-        bloodSugar = model.bloodSugar?.toString().orEmpty()
-        bloodSugarTyped = false
-        reading = model
+        typed = null
         quote = null
         show(Step.Enter)
     }
@@ -88,19 +94,20 @@ internal class NowPanels(
     }
 
     fun typeBloodSugar(text: String) {
-        bloodSugar = text
-        bloodSugarTyped = true
+        typed = text
     }
 
-    /** The carbs and blood sugar the quote is asked for. */
-    val asked get() = (carbs.toIntOrNull() ?: 0) to bloodSugar.toIntOrNull()
+    /** The carbs and blood sugar the quote is asked for: the reading's, at 40 or 400 for Dexcom's bounds, until he types one. */
+    val asked get() = (carbs.toIntOrNull() ?: 0) to (typed?.toIntOrNull() ?: model.bloodSugar.takeIf { typed == null })
 
-    /** The quote, when it is for what is typed now. */
+    /** The quote, when it is for what is asked now. */
     val currentQuote get() = quote?.takeIf { (it.carbs to it.bloodSugar) == asked }
 
     fun next() {
         val q = currentQuote ?: return
         if (q.tenths <= 0) return
+        recap = q
+        recapBloodSugar = bloodSugar.takeIf { q.bloodSugar != null }
         dose = q.tenths
         show(Step.Recap)
     }
@@ -116,7 +123,8 @@ internal class NowPanels(
     }
 
     fun deliver() {
-        val q = currentQuote ?: return
+        if (step !== Step.Recap) return
+        val q = recap ?: return
         send(dose, q.carbs)
     }
 
@@ -153,9 +161,14 @@ internal class NowPanels(
 
     fun close() = show(null)
 
+    /** A result that closes by itself (Sent to pump, Bolus canceled, Logged), once it has been seen. */
+    fun closeAnswered(done: Step.Answered) {
+        if (step === done) show(null)
+    }
+
     private fun send(tenths: Int, carbs: Int) {
-        val model = NowModel(link.state)
-        if (model.offer != Offer.Bolus || !link.state.pumpConnected || !link.state.bolusAllowed) return close()
+        val now = model
+        if (now.offer != Offer.Bolus || !now.pump.connected || !now.state.bolusAllowed) return close()
         run(Wait.Sending, units(tenths), tenths, carbs) { link.bolus(tenths, carbs).also { bolusId = it.id } }
     }
 
@@ -163,27 +176,27 @@ internal class NowPanels(
         val working = Step.Working(wait, amount)
         show(working)
         scope.launch {
-            val answer = withContext(NonCancellable) { request() }
-            if (step !== working) return@launch
-            val done = Step.Answered(answer, amount, tenths, carbs)
-            show(done)
-            if (answer.outcome in CLOSES) {
-                closing = scope.launch {
-                    delay(closeAfterMs)
-                    if (step === done) show(null)
-                }
-            }
+            val answer = request()
+            if (step === working) show(Step.Answered(answer, amount, tenths, carbs))
         }
     }
 
     private fun show(next: Step?) {
-        closing?.cancel()
         step = next
     }
 
     private fun units(tenths: Int) = "${NowModel.tenths(tenths)} U"
 
     companion object {
-        private val CLOSES = setOf(Outcome.SENT, Outcome.CANCELED, Outcome.LOGGED)
+        /** Results that close by themselves, after [CLOSE_AFTER_MS]; the others wait for him. */
+        val CLOSES = setOf(Outcome.SENT, Outcome.CANCELED, Outcome.LOGGED)
+        const val CLOSE_AFTER_MS = 2_500L
+
+        private var instance: NowPanels? = null
+
+        /** The process's panels for [link] and [pump]: an activity made again gets the same ones. Main thread only. */
+        fun of(link: NowLink, pump: PumpLink): NowPanels =
+            instance?.takeIf { it.link === link && it.pump === pump }
+                ?: NowPanels(link, pump, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)).also { instance = it }
     }
 }

@@ -21,9 +21,11 @@ fun interface BolusQuotes {
 /**
  * A bolus worked out for [carbs] and [bloodSugar], in tenths of a unit, as the
  * system spec's messages carry it. [forCarbs], [forBloodSugar] and [onBoard]
- * are the recap's three lines. They add up to [tenths], except when the
- * calculator holds the dose at nothing; [onBoard] is what insulin on board
- * took off, never more than nothing.
+ * are the recap's three lines, each as the calculator has it: [forBloodSugar]
+ * is the correction it applied, nothing when insulin on board holds the
+ * correction back, and [onBoard] is the insulin on board the pump reports,
+ * taken off (so never more than nothing). Like the pump's own screen, the
+ * lines need not add up to [tenths].
  *
  * [carbRatio] (thousandths of a gram per unit), [target] (mg/dL) and
  * [correctionFactor] (mg/dL per unit) are the pump's, exactly as it reports them.
@@ -41,31 +43,31 @@ data class Quote(
 ) {
     companion object {
         /**
-         * The quote for the calculator's answer: [total] units, of which
-         * [fromCarbs] for carbs and [fromBloodSugar] for the blood sugar. The
-         * dose is rounded down to the tenth, so a quote never gives more than
-         * the calculator worked out; the parts are rounded to the nearest
-         * tenth and insulin on board takes up the difference.
+         * The quote for the calculator's answer: [total] units, [fromCarbs] for
+         * the carbs, [correction] as it applied it, and [onBoard] as it took it
+         * off (zero or less). The dose is rounded down to the tenth, so a quote
+         * never gives more than the calculator worked out; the lines are each
+         * rounded to the nearest tenth.
          */
         fun of(
             carbs: Int,
             bloodSugar: Int?,
             total: Double,
             fromCarbs: Double,
-            fromBloodSugar: Double,
+            correction: Double,
+            onBoard: Double,
             carbRatio: Long,
             target: Int,
             correctionFactor: Int,
         ): Quote {
             // A hair over, so 6.7 worked out as 6.6999... stays 6.7.
             val tenths = floor(total * 10 + 1e-6).toInt().coerceAtLeast(0)
-            val forCarbs = (fromCarbs * 10).roundToInt()
-            val forBloodSugar = (fromBloodSugar * 10).roundToInt()
             return Quote(
-                carbs, bloodSugar, tenths, forCarbs, forBloodSugar,
-                onBoard = (tenths - forCarbs - forBloodSugar).coerceAtMost(0),
+                carbs, bloodSugar, tenths, tenthsOf(fromCarbs), tenthsOf(correction), tenthsOf(onBoard),
                 carbRatio = carbRatio, target = target, correctionFactor = correctionFactor,
             )
         }
+
+        private fun tenthsOf(units: Double) = (units * 10).roundToInt()
     }
 }

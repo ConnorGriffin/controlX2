@@ -258,7 +258,7 @@ class CommService : Service(), CommServiceCallbacks {
         // which reaches the pump through this service while it runs.
         ControlX2PumpLink.attach(applicationContext, ::isPumpReadyForHistoryFetch, ::sendPumpCommMessages, ::sendPumpCommBolusMessage) { pumpCommHandler?.getPumpSid() }
         HarmonicBolus.requests(applicationContext)
-        com.harmonichq.watch.HarmonicWatch.start(applicationContext, ::sendPumpCommMessages, historyLogRepo) // Harmonic (#8): the watch's messages
+        com.harmonichq.watch.HarmonicWatch.start(applicationContext, historyLogRepo) // Harmonic (#8): the watch's messages
 
         // Initialize and start HTTP Debug API service
         httpDebugApiService = HttpDebugApiService(applicationContext)

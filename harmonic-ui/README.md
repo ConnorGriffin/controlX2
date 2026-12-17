@@ -8,6 +8,16 @@ and colours come from [`mockups/now.py`](../mockups/now.py).
 This module knows nothing about ControlX2. `MainActivity` hands ControlX2's screens to
 `HarmonicApp` as a slot, and Settings opens them until each is replaced.
 
+The Pump tab and pairing read a `PumpLink` (`pump/PumpLink.kt`). The app's one is
+`com.harmonichq.android.ControlX2PumpLink` in `:mobile`, one per process, which reads and pairs
+through ControlX2's own code; the tests use `FakePump`. Now reads that same `PumpLink` for on
+board, the last bolus, the basal rate and the connection, and a `NowLink` (`now/NowLink.kt`) for
+glucose and the bolus requests: the app's is `com.harmonichq.android.ControlX2Now`, also one per
+process, and the tests use `FakeNow`. The Bolus and Log carbs panels are one per process too, so
+turning the phone keeps a request under way on screen. Settings takes its services' states as a
+function it calls again whenever the app comes back to it, and Send a problem report as a callback
+(`shareProblemReport` in `:mobile`).
+
 ## Pictures
 
     ./gradlew :harmonic-ui:recordRoborazziDebug   # write src/test/snapshots/roborazzi/

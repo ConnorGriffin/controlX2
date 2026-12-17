@@ -6,6 +6,7 @@ import com.harmonichq.bolus.Outcome
 import com.harmonichq.glucose.Bound
 import com.harmonichq.glucose.GlucoseReading
 import com.harmonichq.glucose.Trend
+import com.harmonichq.ui.pump.PumpStatus
 import com.harmonichq.ui.theme.HarmonicColors
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -15,11 +16,11 @@ import java.time.format.DateTimeFormatter
 /** The reading's state, as Now and the watch show it. */
 internal enum class Level { InRange, Low, High, Old, None }
 
-/** What the Bolus button's place holds. */
-internal enum class Offer { Bolus, CancelBolus, CheckAgain }
+/** What the Bolus button's place holds. Sending and Canceling hold it, dark, until the pump answers. */
+internal enum class Offer { Bolus, CancelBolus, CheckAgain, Sending, Canceling }
 
-/** The rules Now draws by, from what [state] reports. */
-internal class NowModel(val state: NowState) {
+/** The rules Now draws by, from what [state] and the [pump] report. */
+internal class NowModel(val state: NowState, val pump: PumpStatus) {
     val latest: GlucoseReading? = state.readings.lastOrNull { it.timeMs <= state.nowMs + FUTURE_SLACK_MS }
 
     /** Whole minutes since the latest reading. */
@@ -46,18 +47,26 @@ internal class NowModel(val state: NowState) {
     /** "3 min ago", or with no reading for 30 minutes, "No reading". */
     val ageText: String = if (level == Level.None) "No reading" else "$ageMinutes min ago"
 
-    /** The blood sugar the Bolus panel fills in: none once the reading counts as no reading. */
-    val bloodSugar: Int? = latest?.mgdl?.takeIf { level != Level.None }
+    /**
+     * The blood sugar the Bolus panel works out with: Dexcom's LOW and HIGH at 40 and 400, and
+     * none once the reading counts as no reading.
+     */
+    val bloodSugar: Int? = latest?.takeIf { level != Level.None }?.let { it.mgdl ?: if (it.bound == Bound.BELOW) 40 else 400 }
+
+    /** That blood sugar as the panel fills it in: "<40" and ">400" for Dexcom's LOW and HIGH. */
+    val bloodSugarText: String? = number?.takeIf { level != Level.None }
 
     /**
      * Bolus is offered only when no bolus could still be going out: none, or one not sent,
-     * canceled, or sent and finished (system spec, rule 10). One running or being cancelled
-     * offers Cancel bolus; any other, Check again.
+     * canceled, or sent and finished. One running offers Cancel bolus; one with no answer, Check
+     * again. One still being sent or canceled holds the place, dark, until the pump answers.
      */
     val offer: Offer = when (state.bolus?.outcome) {
         null, Outcome.NOT_SENT, Outcome.CANCELED -> Offer.Bolus
         Outcome.SENT -> if (state.bolus.running) Offer.CancelBolus else Offer.Bolus
-        Outcome.CANCELING, Outcome.CANCEL_NO_ANSWER -> Offer.CancelBolus
+        Outcome.SENDING -> Offer.Sending
+        Outcome.CANCELING -> Offer.Canceling
+        Outcome.CANCEL_NO_ANSWER -> Offer.CancelBolus
         else -> Offer.CheckAgain
     }
 
@@ -65,12 +74,14 @@ internal class NowModel(val state: NowState) {
     val bolusCell: Cell? = when (offer) {
         Offer.CancelBolus -> Cell("Bolus sent", tenths(state.bolus!!.tenths), "U")
         Offer.CheckAgain -> Cell("No answer", tenths(state.bolus!!.tenths), "U", HarmonicColors.Amber)
-        Offer.Bolus -> state.lastBolus?.takeIf { (state.onBoard ?: 0.0) >= 0.05 && state.nowMs - it.timeMs <= BOLUS_FOR_MS }
+        Offer.Sending -> Cell(Wait.Sending.word, tenths(state.bolus!!.tenths), "U")
+        Offer.Canceling -> Cell(Wait.Canceling.word, tenths(state.bolus!!.tenths), "U")
+        Offer.Bolus -> pump.lastBolus?.takeIf { (pump.onBoard ?: 0.0) >= 0.05 && state.nowMs - it.timeMs <= BOLUS_FOR_MS }
             ?.let { Cell("Bolus ${ago(state.nowMs - it.timeMs)} ago", thousandths(it.milliunits), "U") }
     }
 
     companion object {
-        /** A reading turns old after 10 minutes and counts as no reading after 30 (system spec, rule 7). */
+        /** A reading turns old after 10 minutes and counts as no reading after 30, as on the watch. */
         const val OLD_AFTER_MS = 10 * 60_000L
         const val NONE_AFTER_MS = 30 * 60_000L
         /** The last bolus shows for five hours, as on the watch. */

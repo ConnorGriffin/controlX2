@@ -62,7 +62,7 @@ class ConnectIqWatchTest {
         override val state = MutableStateFlow(FeedState.WORKING)
     }
     private val quotes = BolusQuotes { carbs, bloodSugar ->
-        Quote.of(carbs, bloodSugar, total = carbs / 10.0, fromCarbs = carbs / 10.0, fromBloodSugar = 0.0, carbRatio = 10_000, target = 110, correctionFactor = 50)
+        Quote.of(carbs, bloodSugar, total = carbs / 10.0, fromCarbs = carbs / 10.0, correction = 0.0, onBoard = 0.0, carbRatio = 10_000, target = 110, correctionFactor = 50)
     }
 
     private fun TestScope.watch(): ConnectIqWatch {

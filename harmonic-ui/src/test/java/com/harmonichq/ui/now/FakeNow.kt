@@ -9,6 +9,8 @@ import com.harmonichq.bolus.Outcome
 import com.harmonichq.bolus.Quote
 import com.harmonichq.glucose.GlucoseReading
 import com.harmonichq.glucose.Trend
+import com.harmonichq.ui.pump.LastBolus
+import com.harmonichq.ui.pump.Made
 import kotlinx.coroutines.CompletableDeferred
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -57,8 +59,10 @@ class FakeNow(state: NowState) : NowLink {
         quotes += carbs to bloodSugar
         val forCarbs = carbs / 10.0
         val forBloodSugar = bloodSugar?.let { (it - 110) / 34.0 } ?: 0.0
-        val onBoard = if (bloodSugar == null) 0.0 else minOf(0.8, max(0.0, forBloodSugar))
-        return Quote.of(carbs, bloodSugar, max(0.0, forCarbs + forBloodSugar - onBoard), forCarbs, forBloodSugar, 10_000, 110, 34)
+        // As the pump's calculator: a correction that what is on board covers is held back.
+        val held = forBloodSugar >= 0 && forBloodSugar < 0.8
+        val total = if (held) forCarbs else max(0.0, forCarbs + forBloodSugar - 0.8)
+        return Quote.of(carbs, bloodSugar, total, forCarbs, if (held) 0.0 else forBloodSugar, -0.8, 10_000, 110, 34)
     }
 
     private suspend fun ask(kind: String, id: String): Answer {
@@ -81,15 +85,18 @@ class FakeNow(state: NowState) : NowLink {
     override suspend fun logCarbs(grams: Int) = ask("log $grams", "c${++ids}")
 }
 
-/** The design's Now: 142 and rising, connected, 2.4 U on board after 3.2 U 40 minutes ago. */
+/** The design's Now: 142 and rising, with Bolus allowed. */
 fun inRange() = NowState(
     nowMs = NOW_MS,
     zone = ZoneId.of("UTC"),
     readings = day(142),
-    pumpConnected = true,
     bolusAllowed = true,
-    onBoard = 2.4,
+    bolusTimesMs = listOf(NOW_MS - 40 * 60_000L, NOW_MS - 150 * 60_000L, NOW_MS - 7 * 3_600_000L),
+)
+
+/** The design's pump: connected, 2.4 U on board after 3.2 U 40 minutes ago, 0.85 U/h. */
+fun connected(onBoard: Double? = 2.4) = Made.connected.copy(
+    onBoard = onBoard,
     lastBolus = LastBolus(3_200, NOW_MS - 40 * 60_000L),
     basal = 0.85,
-    bolusTimesMs = listOf(NOW_MS - 40 * 60_000L, NOW_MS - 150 * 60_000L, NOW_MS - 7 * 3_600_000L),
 )

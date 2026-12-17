@@ -1,7 +1,6 @@
 package com.harmonichq.bolus
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.harmonichq.Resumed
 import com.jwoglom.controlx2.presentation.DataStore
 import com.jwoglom.pumpx2.pump.messages.Message
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.BolusCalcDataSnapshotRequest
@@ -23,7 +22,7 @@ class ControlX2QuotesTest {
     private val ds = DataStore()
     private val asked = mutableListOf<Message>()
     private var clockMs = 1_000_000L
-    private val quotes = ControlX2Quotes(Resumed(), ds, { _, messages -> asked += messages }, { clockMs }, waitMs = 1_000)
+    private val quotes = ControlX2Quotes(ds, { _, messages -> asked += messages }, { clockMs }, waitMs = 1_000)
 
     /** The pump's bolus settings: 1 U per 10 g, target 110, 1 U per 34 mg/dL, [onBoard] milliunits on board. */
     private fun pumpAnswers(onBoard: Long = 800) {
@@ -50,7 +49,7 @@ class ControlX2QuotesTest {
 
         val q = quotes.quote(carbs = 45, bloodSugar = null)!!
 
-        assertEquals(listOf(45, 45, 0, 0), listOf(q.tenths, q.forCarbs, q.forBloodSugar, q.onBoard))
+        assertEquals(listOf(45, 45, 0, -8), listOf(q.tenths, q.forCarbs, q.forBloodSugar, q.onBoard))
     }
 
     @Test
@@ -60,6 +59,25 @@ class ControlX2QuotesTest {
         val q = quotes.quote(carbs = 45, bloodSugar = 76)!!
 
         assertEquals(listOf(35, 45, -10, 0), listOf(q.tenths, q.forCarbs, q.forBloodSugar, q.onBoard))
+    }
+
+    @Test
+    fun onBoardIsWhatThePumpReportsNotWhatMakesTheLinesAddUp() = runTest {
+        pumpAnswers(onBoard = 0)
+
+        val q = quotes.quote(carbs = 25, bloodSugar = 150)!!
+
+        // 2.5 for the carbs and 1.18 for the blood sugar: 3.6 floored, 2.5 and 1.2 to the nearest tenth.
+        assertEquals(listOf(36, 25, 12, 0), listOf(q.tenths, q.forCarbs, q.forBloodSugar, q.onBoard))
+    }
+
+    @Test
+    fun aCorrectionOnBoardCoversIsHeldBackAndOnBoardStillShows() = runTest {
+        pumpAnswers(onBoard = 3_000)
+
+        val q = quotes.quote(carbs = 45, bloodSugar = 144)!!
+
+        assertEquals(listOf(45, 45, 0, -30), listOf(q.tenths, q.forCarbs, q.forBloodSugar, q.onBoard))
     }
 
     @Test
