@@ -73,7 +73,9 @@ class SdkGarminConnect(private val context: Context) : GarminConnect {
         }
         for (device in connected) {
             ciq.sendMessage(device, app, message) { _, _, status ->
-                if (status != ConnectIQ.IQMessageStatus.SUCCESS) {
+                if (status == ConnectIQ.IQMessageStatus.SUCCESS) {
+                    Timber.i("GarminConnect: ${message["type"]} ${message["id"] ?: ""} delivered")
+                } else {
                     Timber.w("GarminConnect: ${message["type"]} ${message["id"] ?: ""} not delivered: $status")
                     failed()
                 }

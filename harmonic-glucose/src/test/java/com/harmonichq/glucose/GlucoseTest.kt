@@ -17,6 +17,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import timber.log.Timber
 import java.io.File
 import java.time.Duration
 import javax.crypto.KeyGenerator
@@ -83,6 +84,24 @@ class GlucoseTest {
         assertNull(nextAlarmAt())
         assertTrue(!loginFile.exists())
         assertNull(feed.latest())
+    }
+
+    @Test fun `each ask is logged with its state and the newest reading's age, never a glucose value`() {
+        server.entries.clear()
+        server.entries += (0 until 12).map { FakeShareServer.Entry(now - 2 * min - it * 5 * min, 187) }
+        val lines = mutableListOf<String>()
+        val tree = object : Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) { lines += message }
+        }
+        Timber.plant(tree)
+        try {
+            signIn()
+            Glucose.pollNow(context)
+        } finally {
+            Timber.uproot(tree)
+        }
+        assertTrue(lines.toString(), lines.any { it.startsWith("Glucose ask: WORKING, newest reading 2 min old") })
+        assertTrue(lines.toString(), lines.none { "187" in it })
     }
 
     @Test fun `start keeps the planned ask instead of asking again`() {

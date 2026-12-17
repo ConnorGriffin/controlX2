@@ -76,6 +76,9 @@ class ShareFeed internal constructor(
 
     override fun since(sinceMs: Long): List<GlucoseReading> = store.since(sinceMs)
 
+    /** How old the newest reading held is, by this feed's clock, or null with none. */
+    fun newestAgeMs(): Long? = store.latest()?.let { clock() - it.timeMs }
+
     /** When this phone received its first reading, or null. */
     fun firstArrivedMs(): Long? = store.firstArrivedMs()
 
