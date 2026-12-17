@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,7 +25,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,25 +38,19 @@ import com.harmonichq.ui.theme.HarmonicType
  */
 
 /**
- * A page's content while its first answers are worked out: the ring, "Working out" [screen], and
- * why it takes a while. [above] is what the page draws over it under the title bar, such as
- * Overview's window switch, so the ring sits at the same height on every page.
+ * A page's content while its first answers are worked out: the ring and "Processing data", the
+ * same on every page, with no sentence under them. [above] is what the page draws over it under
+ * the title bar, such as Overview's window switch, so the ring sits at the same height on every page.
  */
 @Composable
-fun Working(screen: String, modifier: Modifier = Modifier, above: Dp = 0.dp) {
+fun Working(modifier: Modifier = Modifier, above: Dp = 0.dp) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.widthIn(max = 280.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Ring(32.dp, ringWidth = 3.33.dp)
-            Text("Working out $screen", style = HarmonicType.Body.copy(fontWeight = FontWeight.SemiBold))
-            Text(
-                "The first answers on a phone can take a few minutes. They stay here after that.",
-                style = HarmonicType.Secondary.copy(lineHeight = 21.sp),
-                textAlign = TextAlign.Center,
-            )
+            Text("Processing data", style = HarmonicType.Body.copy(fontWeight = FontWeight.SemiBold))
             // The block sits a little above the middle, as drawn.
             Spacer(Modifier.height(68.dp + above))
         }

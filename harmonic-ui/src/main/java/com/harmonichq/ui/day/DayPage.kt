@@ -108,7 +108,7 @@ fun DayPage(link: DayLink, screen: DayScreen, onSettings: () -> Unit, onChart: (
     if (day == null) {
         Column(Modifier.fillMaxSize()) {
             TopBar("Day", onSettings)
-            if (link.updating) Working("Day")
+            if (link.updating) Working()
         }
         return
     }

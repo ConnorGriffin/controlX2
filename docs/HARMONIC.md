@@ -19,6 +19,7 @@ Real glucose, insulin, carb or account data; passwords or tokens; pump serial nu
 ## Working rules
 
 - Agents use an emulator, made-up data and a fake pump. They never install on Connor's phone, pair with a real pump, or send anything to one.
+- 2026-12-17 Connor, on his real data: "the agents are authorized to test with my real data if needed. I don't want like a package of my real data making it into a Git repo, but I'm absolutely fine with using my real data to validate things, to build tests around. If there's a story in my real data that you want to reference, that's fine." Agents may read his real data locally, read-only, to validate a change and to design tests, and delete their copy when done. What they learn shapes the made-up fixtures; his data, and any file derived from it, is never committed.
 - To test with the watch, link the emulator to the Connect IQ simulator: [`docs/watch-simulator.md`](watch-simulator.md).
 - The coordinator reviews and merges. Steps only Connor can do are listed in the spec.
 
