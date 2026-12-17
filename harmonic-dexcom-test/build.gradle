@@ -1,0 +1,38 @@
+// The Dexcom feed on its own, for the one-day test on a phone. It installs
+// beside ControlX2 under its own application ID and holds no pump code.
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    signingConfigs {
+        debug {
+            storeFile file('../debug.keystore')
+            storePassword 'password'
+            keyAlias 'alias_name'
+            keyPassword 'password'
+        }
+    }
+    namespace 'com.harmonichq.dexcomtest'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.harmonichq.dexcomtest'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+    kotlinOptions {
+        jvmTarget = '11'
+    }
+}
+
+dependencies {
+    implementation project(path: ':harmonic-glucose')
+}
