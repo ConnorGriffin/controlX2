@@ -95,8 +95,8 @@ internal fun signed(v: Double?): String {
 /** A share of 0 to 1 as a whole percent: "47%". */
 internal fun percent(share: Double?) = if (share == null) NONE else "${(share * 100).roundToLong()}%"
 
-/** An insulin amount in units. */
-internal fun units(v: Double?) = tenths(v)
+/** An insulin amount in units, in hundredths as every insulin amount on the phone. */
+internal fun units(v: Double?) = if (v == null) NONE else String.format(Locale.US, "%.2f", v)
 
 /** A count a day: boluses. */
 internal fun count(v: Double?) = tenths(v)
