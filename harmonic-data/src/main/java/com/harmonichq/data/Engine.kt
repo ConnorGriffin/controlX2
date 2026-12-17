@@ -8,6 +8,8 @@ import com.chaquo.python.Kwarg
 import com.chaquo.python.PyObject
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.combine
@@ -114,21 +116,32 @@ internal object Turns {
 
 /**
  * Runs [compute] once per ask, never two at once: asks made while it runs become one more
- * run. It is asked once at start, and again after each write to the store while Harmonic is
+ * run. A run that fails is asked again on its own, later each time, until one succeeds. It is asked once at start, and again after each write to the store while Harmonic is
  * on screen ([HarmonicData.onScreen]); a write made while Harmonic is away is computed when it
  * comes back.
  */
-internal class Asks(scope: CoroutineScope, private val compute: suspend () -> Unit) {
+internal class Asks(private val scope: CoroutineScope, private val compute: suspend () -> Unit) {
     private val asks = Channel<Unit>(Channel.CONFLATED)
+    private var retryMs = FIRST_RETRY_MS
+    private var retry: Job? = null
 
     init {
         ask()
         scope.launch {
             for (ask in asks) {
+                retry?.cancel()
                 try {
                     compute()
+                    retryMs = FIRST_RETRY_MS
                 } catch (e: Exception) {
-                    Timber.e(e, "Harmonic engine: an answer failed")
+                    // A failed answer is asked again: after 5 s, then twice as long each time, up to 5 minutes.
+                    Timber.e(e, "Harmonic engine: an answer failed; asking again in %d s", retryMs / 1000)
+                    val wait = retryMs
+                    retryMs = minOf(retryMs * 2, MAX_RETRY_MS)
+                    retry = scope.launch {
+                        delay(wait)
+                        ask()
+                    }
                 }
             }
         }
@@ -140,6 +153,11 @@ internal class Asks(scope: CoroutineScope, private val compute: suspend () -> Un
 
     fun ask() {
         asks.trySend(Unit)
+    }
+
+    private companion object {
+        const val FIRST_RETRY_MS = 5_000L
+        const val MAX_RETRY_MS = 300_000L
     }
 }
 

@@ -218,7 +218,10 @@ object HarmonicData {
      * test), this throws an ordinary [IllegalStateException], which every caller already logs
      * and survives, so Harmonic runs on without the engine's answers instead of crashing.
      */
+    @Synchronized
     internal fun python(context: Context): Python {
+        // Synchronized: the screens' answers, the writer and the sync each reach here on their
+        // own threads, and two that both found Python not started both started it (S22).
         if (!Python.isStarted()) {
             try {
                 Python.start(AndroidPlatform(context.applicationContext))

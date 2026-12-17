@@ -1,0 +1,84 @@
+// checkComposeVersions: every module resolves each Compose library at the version :mobile does.
+//
+// A module compiled against a newer Compose than the app runs calls methods that are missing at run
+// time (FlowRow crashed Overview on the S22: harmonic-ui compiled against 1.7.8, the app ran 1.9.4).
+// Each Android module writes the androidx.compose.* versions its classpaths resolve; the root task
+// compares them with :mobile's and fails on any difference. Every module's `check` runs it.
+
+def report = { conf ->
+    // group:module=version for every androidx.compose library a configuration resolves.
+    conf.incoming.resolutionResult.rootComponent.map { root ->
+        def seen = new HashSet()
+        def found = new TreeSet()
+        def walk
+        walk = { component ->
+            if (!seen.add(component)) return
+            def id = component.id
+            if (id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier
+                    && id.group.startsWith('androidx.compose')) {
+                found << "${id.group}:${id.module}=${id.version}"
+            }
+            component.dependencies.each { dep ->
+                if (dep instanceof org.gradle.api.artifacts.result.ResolvedDependencyResult) walk(dep.selected)
+            }
+        }
+        walk(root)
+        found as List
+    }
+}
+
+def checkComposeVersions = tasks.register('checkComposeVersions') {
+    group = 'verification'
+    description = "Fails when any module resolves a Compose library at a different version than :mobile."
+    def reports = objects.fileCollection()
+    ext.reports = reports
+    inputs.files(reports)
+    doLast {
+        def byModule = [:]
+        reports.files.each { f ->
+            def lines = f.readLines()
+            byModule[lines.head()] = lines.tail()
+        }
+        def pins = { lines -> lines.collectEntries { def (lib, v) = it.split('='); [(lib): v] } }
+        def mobile = pins(byModule[':mobile'] ?: [])
+        if (mobile.isEmpty()) throw new GradleException("checkComposeVersions: :mobile resolved no Compose libraries")
+        def wrong = []
+        byModule.each { module, lines ->
+            lines.each { line ->
+                def (lib, v) = line.split('=')
+                if (mobile.containsKey(lib) && mobile[lib] != v) wrong << "$module resolves $lib $v; :mobile runs ${mobile[lib]}"
+            }
+        }
+        if (wrong) {
+            throw new GradleException("Compose versions differ between modules. Depend on platform(compose_bom) " +
+                    "and leave Compose library versions out:\n  " + wrong.sort().unique().join('\n  '))
+        }
+    }
+}
+
+subprojects { p ->
+    p.plugins.withId('com.android.base') {
+        def out = p.layout.buildDirectory.file('compose-versions.txt')
+        def module = p.path
+        def write = p.tasks.register('composeVersions') {
+            def found = p.objects.listProperty(String)
+            ['debugRuntimeClasspath', 'releaseRuntimeClasspath', 'debugUnitTestRuntimeClasspath',
+             'debugAndroidTestRuntimeClasspath'].each { name ->
+                def conf = p.configurations.findByName(name)
+                if (conf != null) found.addAll(report(conf))
+            }
+            inputs.property('found', found)
+            outputs.file(out)
+            doLast {
+                def f = out.get().asFile
+                f.parentFile.mkdirs()
+                f.text = ([module] + found.get().toUnique()).join('\n') + '\n'
+            }
+        }
+        checkComposeVersions.configure {
+            dependsOn write
+            reports.from(out)
+        }
+        p.tasks.named('check') { dependsOn checkComposeVersions }
+    }
+}
