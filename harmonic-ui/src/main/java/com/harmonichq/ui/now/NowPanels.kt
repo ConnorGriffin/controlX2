@@ -9,6 +9,7 @@ import com.harmonichq.bolus.Answer
 import com.harmonichq.bolus.CurrentBolus
 import com.harmonichq.bolus.Outcome
 import com.harmonichq.bolus.Quote
+import com.harmonichq.ui.pump.PumpLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -49,6 +50,7 @@ internal sealed interface Step {
 @Stable
 internal class NowPanels(
     private val link: NowLink,
+    private val pump: PumpLink,
     private val scope: CoroutineScope,
     private val closeAfterMs: Long = 2_500,
 ) {
@@ -154,8 +156,8 @@ internal class NowPanels(
     fun close() = show(null)
 
     private fun send(tenths: Int, carbs: Int) {
-        val model = NowModel(link.state)
-        if (model.offer != Offer.Bolus || !link.state.pumpConnected || !link.state.bolusAllowed) return close()
+        val model = NowModel(link.state, pump.status)
+        if (model.offer != Offer.Bolus || !pump.status.connected || !link.state.bolusAllowed) return close()
         run(Wait.Sending, units(tenths), tenths, carbs) { link.bolus(tenths, carbs).also { bolusId = it.id } }
     }
 

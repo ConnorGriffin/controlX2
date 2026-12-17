@@ -1,7 +1,6 @@
 package com.harmonichq.bolus
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.harmonichq.Resumed
 import com.jwoglom.controlx2.presentation.DataStore
 import com.jwoglom.pumpx2.pump.messages.Message
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.BolusCalcDataSnapshotRequest
@@ -23,7 +22,7 @@ class ControlX2QuotesTest {
     private val ds = DataStore()
     private val asked = mutableListOf<Message>()
     private var clockMs = 1_000_000L
-    private val quotes = ControlX2Quotes(Resumed(), ds, { _, messages -> asked += messages }, { clockMs }, waitMs = 1_000)
+    private val quotes = ControlX2Quotes(ds, { _, messages -> asked += messages }, { clockMs }, waitMs = 1_000)
 
     /** The pump's bolus settings: 1 U per 10 g, target 110, 1 U per 34 mg/dL, [onBoard] milliunits on board. */
     private fun pumpAnswers(onBoard: Long = 800) {

@@ -9,6 +9,8 @@ import com.harmonichq.bolus.Outcome
 import com.harmonichq.bolus.Quote
 import com.harmonichq.glucose.GlucoseReading
 import com.harmonichq.glucose.Trend
+import com.harmonichq.ui.pump.LastBolus
+import com.harmonichq.ui.pump.Made
 import kotlinx.coroutines.CompletableDeferred
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -83,15 +85,18 @@ class FakeNow(state: NowState) : NowLink {
     override suspend fun logCarbs(grams: Int) = ask("log $grams", "c${++ids}")
 }
 
-/** The design's Now: 142 and rising, connected, 2.4 U on board after 3.2 U 40 minutes ago. */
+/** The design's Now: 142 and rising, with Bolus allowed. */
 fun inRange() = NowState(
     nowMs = NOW_MS,
     zone = ZoneId.of("UTC"),
     readings = day(142),
-    pumpConnected = true,
     bolusAllowed = true,
-    onBoard = 2.4,
+    bolusTimesMs = listOf(NOW_MS - 40 * 60_000L, NOW_MS - 150 * 60_000L, NOW_MS - 7 * 3_600_000L),
+)
+
+/** The design's pump: connected, 2.4 U on board after 3.2 U 40 minutes ago, 0.85 U/h. */
+fun connected(onBoard: Double? = 2.4) = Made.connected.copy(
+    onBoard = onBoard,
     lastBolus = LastBolus(3_200, NOW_MS - 40 * 60_000L),
     basal = 0.85,
-    bolusTimesMs = listOf(NOW_MS - 40 * 60_000L, NOW_MS - 150 * 60_000L, NOW_MS - 7 * 3_600_000L),
 )

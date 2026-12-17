@@ -1,7 +1,6 @@
 package com.harmonichq.bolus
 
 import android.os.SystemClock
-import androidx.lifecycle.LifecycleOwner
 import com.jwoglom.controlx2.presentation.DataStore
 import com.jwoglom.controlx2.presentation.screens.sections.bolusCalcDecision
 import com.jwoglom.controlx2.presentation.screens.sections.buildBolusCalculator
@@ -26,10 +25,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * window's questions, so the calculator's own choices stand.
  *
  * Build it on the main thread: it follows [DataStore]'s LiveData for as long
- * as [owner] lives.
+ * as the process lives, as Now does.
  */
 class ControlX2Quotes(
-    owner: LifecycleOwner,
     private val ds: DataStore,
     private val sendPumpCommands: (SendType, List<Message>) -> Unit,
     private val clockMs: () -> Long = SystemClock::elapsedRealtime,
@@ -39,8 +37,8 @@ class ControlX2Quotes(
     @Volatile private var lastBgAt: Long? = null
 
     init {
-        ds.bolusCalcDataSnapshot.observe(owner) { settingsAt = it?.let { clockMs() } }
-        ds.bolusCalcLastBG.observe(owner) { lastBgAt = it?.let { clockMs() } }
+        ds.bolusCalcDataSnapshot.observeForever { settingsAt = it?.let { clockMs() } }
+        ds.bolusCalcLastBG.observeForever { lastBgAt = it?.let { clockMs() } }
     }
 
     override suspend fun quote(carbs: Int, bloodSugar: Int?): Quote? {

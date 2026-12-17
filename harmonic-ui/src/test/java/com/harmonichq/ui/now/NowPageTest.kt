@@ -3,6 +3,7 @@ package com.harmonichq.ui.now
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.assert
+import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -20,6 +21,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.harmonichq.bolus.Answer
 import com.harmonichq.bolus.CurrentBolus
 import com.harmonichq.bolus.Outcome
+import com.harmonichq.ui.pump.FakePump
+import com.harmonichq.ui.pump.LastBolus
+import com.harmonichq.ui.pump.PumpStatus
 import com.harmonichq.ui.shell.HarmonicApp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -34,9 +38,12 @@ class NowPageTest {
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
-    private fun open(state: NowState = inRange()): FakeNow {
+    private lateinit var pump: FakePump
+
+    private fun open(state: NowState = inRange(), pumpStatus: PumpStatus = connected()): FakeNow {
         val link = FakeNow(state)
-        rule.setContent { HarmonicApp(now = link) { Text("ControlX2 screens") } }
+        pump = FakePump(pumpStatus)
+        rule.setContent { HarmonicApp(pump = pump, now = link) { Text("ControlX2 screens") } }
         return link
     }
 
@@ -61,6 +68,22 @@ class NowPageTest {
         rule.onNodeWithText("3.2 U").assertIsDisplayed()
         rule.onNodeWithText("0.85 U/h").assertIsDisplayed()
         assertTrue("Now asks its link to refresh", link.refreshes > 0)
+        assertTrue("Now asks the pump for its values", pump.refreshes > 0)
+    }
+
+    @Test
+    fun nowStopsAskingInTheBackgroundAndAsksAgainOnReturn() {
+        val link = open()
+        rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        rule.waitForIdle()
+        val asked = link.refreshes to pump.refreshes
+        rule.mainClock.advanceTimeBy(120_000)
+        assertEquals(asked, link.refreshes to pump.refreshes)
+
+        rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        rule.waitForIdle()
+        assertTrue(link.refreshes > asked.first)
+        assertTrue(pump.refreshes > asked.second)
     }
 
     @Test
@@ -85,13 +108,13 @@ class NowPageTest {
 
     @Test
     fun theLastBolusIsHiddenOnceNothingIsOnBoard() {
-        open(inRange().copy(onBoard = 0.0))
+        open(pumpStatus = connected(onBoard = 0.0))
         rule.onNodeWithText("Bolus 40m ago").assertDoesNotExist()
     }
 
     @Test
     fun theLastBolusPastAnHourReadsInHoursAndMinutes() {
-        open(inRange().copy(lastBolus = LastBolus(3_200, NOW_MS - (4 * 60 + 48) * 60_000L)))
+        open(pumpStatus = connected().copy(lastBolus = LastBolus(3_200, NOW_MS - (4 * 60 + 48) * 60_000L)))
         rule.onNodeWithText("Bolus 4h 48m ago").assertIsDisplayed()
     }
 
@@ -99,7 +122,7 @@ class NowPageTest {
 
     @Test
     fun withThePumpNotConnectedBolusCannotBeTappedButLogCarbsCan() {
-        open(inRange().copy(pumpConnected = false))
+        open(pumpStatus = connected().copy(connected = false))
         rule.onNodeWithText("Pump not connected").assertIsDisplayed()
         rule.onNodeWithText("On board").assertDoesNotExist()
         rule.onNodeWithText("Bolus").assertIsNotEnabled()
@@ -284,7 +307,7 @@ class NowPageTest {
 
     @Test
     fun logCarbsLogsThemAndCloses() {
-        val link = open(inRange().copy(pumpConnected = false))
+        val link = open(pumpStatus = connected().copy(connected = false))
         link.answer = { _, id -> Answer(id, Outcome.LOGGED) }
         rule.onNodeWithText("Log carbs").performClick()
         field("Carbs").performTextInput("20")

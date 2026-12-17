@@ -65,7 +65,7 @@ private const val GLOSSARY = "glossary"
  * Leaving Pair pump, by Back or by pairing, tells [pump] so. [openPairing] opens Pair pump
  * directly, for a pairing that restarted the app part way.
  *
- * [now] feeds Now, and its Bolus and Log carbs panels, which slide up over the tabs too.
+ * [now] feeds Now with [pump], and its Bolus and Log carbs panels, which slide up over the tabs too.
  *
  * Settings reads [settings] when it opens and each time the app comes back to it. Its Glossary
  * opens the glossary; Send a problem report calls [onProblemReport].
@@ -110,7 +110,7 @@ fun HarmonicApp(
         val onSelect: (Tab) -> Unit = { navController.selectTab(it) }
         val shown = if (pump.status.needsAttention) badges + (Tab.Pump to Badge.Alert) else badges - Tab.Pump
         val scope = rememberCoroutineScope()
-        val panels = remember(now) { NowPanels(now, scope) }
+        val panels = remember(now, pump) { NowPanels(now, pump, scope) }
         Box(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) {
                 if (tab != null && wide) NavRail(selected = tab, badges = shown, onSelect = onSelect)
@@ -121,7 +121,7 @@ fun HarmonicApp(
                             Tab.entries.forEach { t ->
                                 composable(t.name) {
                                     when (t) {
-                                        Tab.Now -> NowPage(now, panels, onSettings)
+                                        Tab.Now -> NowPage(now, pump, panels, onSettings)
                                         Tab.Pump -> PumpPage(pump, onSettings, onPair = { navController.navigate(BEFORE_YOU_PAIR) })
                                         else -> TabPage(t, onSettings)
                                     }

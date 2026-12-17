@@ -6,6 +6,7 @@ import com.harmonichq.bolus.Outcome
 import com.harmonichq.glucose.Bound
 import com.harmonichq.glucose.GlucoseReading
 import com.harmonichq.glucose.Trend
+import com.harmonichq.ui.pump.PumpStatus
 import com.harmonichq.ui.theme.HarmonicColors
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -18,8 +19,8 @@ internal enum class Level { InRange, Low, High, Old, None }
 /** What the Bolus button's place holds. */
 internal enum class Offer { Bolus, CancelBolus, CheckAgain }
 
-/** The rules Now draws by, from what [state] reports. */
-internal class NowModel(val state: NowState) {
+/** The rules Now draws by, from what [state] and the [pump] report. */
+internal class NowModel(val state: NowState, val pump: PumpStatus) {
     val latest: GlucoseReading? = state.readings.lastOrNull { it.timeMs <= state.nowMs + FUTURE_SLACK_MS }
 
     /** Whole minutes since the latest reading. */
@@ -65,7 +66,7 @@ internal class NowModel(val state: NowState) {
     val bolusCell: Cell? = when (offer) {
         Offer.CancelBolus -> Cell("Bolus sent", tenths(state.bolus!!.tenths), "U")
         Offer.CheckAgain -> Cell("No answer", tenths(state.bolus!!.tenths), "U", HarmonicColors.Amber)
-        Offer.Bolus -> state.lastBolus?.takeIf { (state.onBoard ?: 0.0) >= 0.05 && state.nowMs - it.timeMs <= BOLUS_FOR_MS }
+        Offer.Bolus -> pump.lastBolus?.takeIf { (pump.onBoard ?: 0.0) >= 0.05 && state.nowMs - it.timeMs <= BOLUS_FOR_MS }
             ?.let { Cell("Bolus ${ago(state.nowMs - it.timeMs)} ago", thousandths(it.milliunits), "U") }
     }
 

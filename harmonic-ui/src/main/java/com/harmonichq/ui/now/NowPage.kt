@@ -45,25 +45,42 @@ import com.harmonichq.ui.components.TopBar
 import com.harmonichq.ui.theme.HarmonicColors
 import com.harmonichq.ui.theme.HarmonicIcons
 import com.harmonichq.ui.theme.HarmonicType
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.harmonichq.ui.pump.PumpLink
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** The chart's hours. */
 private val HOURS = listOf(3, 6, 12, 24)
 
 /**
  * Now: the reading with its arrow and age, the chart, insulin on board, the last bolus and
- * the basal rate, then Bolus and Log carbs side by side. [panels] opens Bolus and Log carbs
- * over it, and over the tabs.
+ * the basal rate, then Bolus and Log carbs side by side. On board, the last bolus, the basal
+ * rate and the connection are [pump]'s, as the Pump tab reads them. [panels] opens Bolus and
+ * Log carbs over it, and over the tabs.
  */
 @Composable
-internal fun NowPage(link: NowLink, panels: NowPanels, onSettings: () -> Unit) {
-    LaunchedEffect(link) {
-        while (true) {
-            link.refresh()
-            delay(1_000)
+internal fun NowPage(link: NowLink, pump: PumpLink, panels: NowPanels, onSettings: () -> Unit) {
+    // While the app is in front, as the Pump tab reads; not in the background. The clock and the
+    // bolus in progress each second, the pump's values each minute.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(link, pump, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            launch {
+                while (true) {
+                    pump.refresh(profile = false)
+                    delay(60_000)
+                }
+            }
+            while (true) {
+                link.refresh()
+                delay(1_000)
+            }
         }
     }
-    val model = NowModel(link.state)
+    val model = NowModel(link.state, pump.status)
     var hours by rememberSaveable { mutableIntStateOf(3) }
     Column(Modifier.fillMaxSize()) {
         TopBar("Now", onSettings)
@@ -71,7 +88,7 @@ internal fun NowPage(link: NowLink, panels: NowPanels, onSettings: () -> Unit) {
             Reading(model)
             GlucoseChart(model, hours, Modifier.padding(top = 8.dp).fillMaxWidth().weight(1f))
             HoursPicker(hours) { hours = it }
-            if (model.state.pumpConnected) InsulinRow(model) else NotConnected()
+            if (model.pump.connected) InsulinRow(model) else NotConnected()
         }
         Actions(model, panels)
     }
@@ -140,7 +157,7 @@ private fun HoursPicker(hours: Int, onPick: (Int) -> Unit) {
 /** On board, the last bolus or the bolus in progress, and the basal rate. */
 @Composable
 private fun InsulinRow(model: NowModel) {
-    val s = model.state
+    val s = model.pump
     val cells = listOfNotNull(
         Cell("On board", s.onBoard?.let { NowModel.decimal(it, 1) }.orEmpty(), "U"),
         model.bolusCell,
@@ -206,7 +223,7 @@ private fun Actions(model: NowModel, panels: NowPanels) {
         val wide = Modifier.weight(1f)
         when (model.offer) {
             Offer.Bolus -> if (s.bolusAllowed) {
-                HarmonicButton("Bolus", onClick = { panels.openBolus(model) }, icon = HarmonicIcons.Drop, enabled = s.pumpConnected, modifier = wide)
+                HarmonicButton("Bolus", onClick = { panels.openBolus(model) }, icon = HarmonicIcons.Drop, enabled = model.pump.connected, modifier = wide)
             }
             Offer.CancelBolus ->
                 HarmonicButton("Cancel bolus", onClick = { panels.cancel(s.bolus!!) }, kind = ButtonKind.Stop, icon = HarmonicIcons.Close, modifier = wide)
