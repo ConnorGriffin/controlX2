@@ -23,8 +23,8 @@ interface GarminConnect {
     /** Listens to the watch app on every watch Garmin Connect knows now; [heard] gets each batch of messages. How many watches. */
     fun listen(heard: (List<Any?>) -> Unit): Int
 
-    /** Sends [message] to the watch app on every connected watch. */
-    fun send(message: Map<String, Any>)
+    /** Sends [message] to the watch app on every connected watch; [failed] runs, at most once, if it reached none. */
+    fun send(message: Map<String, Any>, failed: () -> Unit)
 }
 
 /**
@@ -64,11 +64,19 @@ class SdkGarminConnect(private val context: Context) : GarminConnect {
         return devices.size
     }
 
-    override fun send(message: Map<String, Any>) {
-        for (device in ciq.knownDevices.orEmpty()) {
-            if (ciq.getDeviceStatus(device) != IQDevice.IQDeviceStatus.CONNECTED) continue
+    override fun send(message: Map<String, Any>, failed: () -> Unit) {
+        val connected = ciq.knownDevices.orEmpty().filter { ciq.getDeviceStatus(it) == IQDevice.IQDeviceStatus.CONNECTED }
+        if (connected.isEmpty()) {
+            Timber.w("GarminConnect: ${message["type"]} ${message["id"] ?: ""} not sent: no watch connected")
+            failed()
+            return
+        }
+        for (device in connected) {
             ciq.sendMessage(device, app, message) { _, _, status ->
-                if (status != ConnectIQ.IQMessageStatus.SUCCESS) Timber.w("GarminConnect: ${message["type"]} ${message["id"] ?: ""} not delivered: $status")
+                if (status != ConnectIQ.IQMessageStatus.SUCCESS) {
+                    Timber.w("GarminConnect: ${message["type"]} ${message["id"] ?: ""} not delivered: $status")
+                    failed()
+                }
             }
         }
     }

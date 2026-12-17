@@ -20,10 +20,15 @@ import kotlin.coroutines.CoroutineContext
  * lives as long as the pump connection; [stop] ends it.
  *
  * The phone sends its state when the watch asks (`refresh`), after every
- * answer, when a new reading arrives, every [BOLUS_EVERY_MS] while a Harmonic
- * bolus is in progress (and once more after, so the watch sees it end), and
- * every [STATE_EVERY_MS] otherwise; but only within [AWAKE_MS] of the watch's
- * last message, so a watch app that is closed is not sent anything.
+ * answer, when a new reading arrives, as soon as anything else the state shows
+ * changes ([WatchLink.changed], looked at every [CHANGES_EVERY_MS]), every
+ * [BOLUS_EVERY_MS] while a Harmonic bolus is in progress (and once more after,
+ * so the watch sees it end), and every [STATE_EVERY_MS] otherwise; but only
+ * within [AWAKE_MS] of the watch's last message, so a watch app that is closed
+ * is not sent anything. Each time it sends on its timers it asks the pump for
+ * its insulin on board again, and the answer goes out as soon as it arrives.
+ * A message Garmin Connect could not deliver is followed by the state once
+ * more, [RESEND_MS] later.
  *
  * Nothing that fails here takes the app down: a failure is logged, and the next
  * message and the next send go on. When Garmin Connect stops or cannot be
@@ -51,6 +56,8 @@ class ConnectIqWatch(
     @Volatile private var heardMs = Long.MIN_VALUE / 2
     @Volatile private var stateMs = 0L
     @Volatile private var retrying: Job? = null
+    @Volatile private var resend: Job? = null
+    @Volatile private var resending = false
 
     fun start() {
         connect()
@@ -65,10 +72,19 @@ class ConnectIqWatch(
                     if (!awake()) return@safely
                     val now = link.bolusInProgress()
                     if (now || inProgress || clockMs() - stateMs >= STATE_EVERY_MS) {
-                        if (!now) pump.ask()
+                        // Its answer goes out when it comes, as a change.
+                        pump.ask()
                         sendState()
                     }
                     inProgress = now
+                }
+            }
+        }
+        scope.launch {
+            while (true) {
+                delay(CHANGES_EVERY_MS)
+                safely("changes") {
+                    if (awake() && link.changed()) sendState()
                 }
             }
         }
@@ -123,9 +139,26 @@ class ConnectIqWatch(
         link.sendState()
     }
 
-    /** One message the watch may miss; a refusal is logged, so what is sent after it still goes. */
+    /** One message; a refusal is logged, so what is sent after it still goes. */
     private fun send(message: Map<String, Any>) {
-        if (ready) safely("sending ${message["type"]} ${message["id"] ?: ""}") { garmin.send(message) }
+        if (!ready) return
+        val again = !resending
+        safely("sending ${message["type"]} ${message["id"] ?: ""}") {
+            garmin.send(message) { if (again) sendAgain() }
+        }
+    }
+
+    /** The state once more, [RESEND_MS] from now, after a message that did not reach the watch. */
+    private fun sendAgain() {
+        if (resend?.isActive == true) return
+        resend = scope.launch {
+            delay(RESEND_MS)
+            safely("resend") {
+                if (!awake()) return@safely
+                resending = true
+                try { sendState() } finally { resending = false }
+            }
+        }
     }
 
     /** Runs [block], logging anything it throws but a cancellation, so the link keeps going. */
@@ -144,6 +177,9 @@ class ConnectIqWatch(
         const val AWAKE_MS = 15 * 60_000L
         const val BOLUS_EVERY_MS = 10_000L
         const val STATE_EVERY_MS = 60_000L
+        /** How often the phone looks for a change in what the state shows. */
+        const val CHANGES_EVERY_MS = 1_000L
+        const val RESEND_MS = 5_000L
         const val RETRY_FIRST_MS = 5_000L
         const val RETRY_MAX_MS = 5 * 60_000L
     }

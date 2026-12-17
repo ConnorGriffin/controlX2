@@ -6,6 +6,7 @@ import com.harmonichq.bolus.Quote
 import com.harmonichq.glucose.FeedState
 import com.harmonichq.glucose.GlucoseFeed
 import com.harmonichq.glucose.GlucoseReading
+import com.jwoglom.pumpx2.pump.messages.response.currentStatus.CurrentBolusStatusResponse
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -38,6 +39,8 @@ class ConnectIqWatchTest {
         val sent = mutableListOf<Map<String, Any>>()
         /** The types whose next send throws, as Connect IQ's sendMessage may. */
         val throwsOnce = mutableSetOf<String>()
+        /** How many of the next sends do not reach the watch. */
+        var fails = 0
 
         override fun start(ready: () -> Unit, gone: (String) -> Unit) {
             starts++
@@ -50,7 +53,8 @@ class ConnectIqWatchTest {
             this.heard = heard
             return watches
         }
-        override fun send(message: Map<String, Any>) {
+        override fun send(message: Map<String, Any>, failed: () -> Unit) {
+            if (fails > 0) { fails--; failed(); return }
             if (throwsOnce.remove(message["type"])) throw IllegalStateException("Garmin Connect refused ${message["type"]}")
             sent += message
         }
@@ -119,6 +123,85 @@ class ConnectIqWatchTest {
             // The watch learns how the cancel ended from the state and a check instead.
             assertTrue(garmin.sent.none { it["type"] == "result" })
             assertTrue(garmin.sent.any { it["type"] == "state" })
+        }
+    }
+
+    private fun states() = garmin.sent.filter { it["type"] == "state" }
+
+    /** Ready, heard from, its first state sent and set aside. */
+    private fun TestScope.heardFrom() {
+        garmin.ready()
+        runCurrent()
+        garmin.heard(listOf(request("refresh", "r1")))
+        runCurrent()
+        garmin.sent.clear()
+    }
+
+    @Test fun `new insulin on board is sent to the watch at once`() = runTest {
+        running {
+            heardFrom()
+            pump.onBoardMilliunits = 5120
+            advanceTimeBy(ConnectIqWatch.CHANGES_EVERY_MS + 1)
+            assertEquals(5120, states().single()["iob"])
+            advanceTimeBy(ConnectIqWatch.CHANGES_EVERY_MS * 3)
+            assertEquals(1, states().size)
+        }
+    }
+
+    @Test fun `the pump's last bolus, and the pump connecting or not, are sent at once`() = runTest {
+        running {
+            heardFrom()
+            pump.lastBolus = PastBolus(1_800_000_100L, 2500)
+            advanceTimeBy(ConnectIqWatch.CHANGES_EVERY_MS + 1)
+            assertEquals(1, states().size)
+            pump.connected = false
+            advanceTimeBy(ConnectIqWatch.CHANGES_EVERY_MS + 1)
+            assertEquals(false, states().last()["pump"])
+            pump.connected = true
+            advanceTimeBy(ConnectIqWatch.CHANGES_EVERY_MS + 1)
+            assertEquals(true, states().last()["pump"])
+        }
+    }
+
+    @Test fun `a bolus from the watch ending is sent at once`() = runTest {
+        running {
+            heardFrom()
+            garmin.heard(listOf(request("bolus", "b1", "units" to 250, "carbs" to 0)))
+            runCurrent()
+            assertTrue(states().last().containsKey("bolus"))
+            pump.finish()
+            pump.phone.onPumpMessage(CurrentBolusStatusResponse(0, 0, 0, 0, 0, 0))
+            advanceTimeBy(ConnectIqWatch.CHANGES_EVERY_MS + 1)
+            assertTrue(!states().last().containsKey("bolus"))
+        }
+    }
+
+    @Test fun `the pump is asked for insulin on board during a bolus too`() = runTest {
+        running {
+            heardFrom()
+            garmin.heard(listOf(request("bolus", "b1", "units" to 250, "carbs" to 0)))
+            runCurrent()
+            val before = pump.asked
+            advanceTimeBy(ConnectIqWatch.BOLUS_EVERY_MS + 1)
+            assertEquals(before + 1, pump.asked)
+        }
+    }
+
+    @Test fun `a state that does not reach the watch is sent again 5 seconds later, once`() = runTest {
+        running {
+            garmin.ready()
+            runCurrent()
+            garmin.fails = 2
+            garmin.heard(listOf(request("refresh", "r1")))
+            runCurrent()
+            assertEquals(0, states().size)
+            advanceTimeBy(ConnectIqWatch.RESEND_MS + 1)
+            // The resend failed too: no third try before the minute's state.
+            assertEquals(0, states().size)
+            advanceTimeBy(ConnectIqWatch.RESEND_MS * 2)
+            assertEquals(0, states().size)
+            advanceTimeBy(ConnectIqWatch.STATE_EVERY_MS)
+            assertEquals(1, states().size)
         }
     }
 

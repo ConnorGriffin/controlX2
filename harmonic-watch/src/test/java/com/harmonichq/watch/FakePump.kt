@@ -37,6 +37,7 @@ class FakePump : PumpLink, WatchPump {
     override val apiVersion: ApiVersion = KnownApiVersion.API_V2_5.get()
 
     override var onBoardMilliunits: Long? = 2415
+    override var lastBolus: PastBolus? = null
     var history = listOf(PastBolus(1_800_000_000L, 3215))
     var asked = 0
 
