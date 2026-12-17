@@ -1,0 +1,66 @@
+// Dexcom Share on its own, for the one-day test on a phone. It installs beside
+// ControlX2 under its own application ID and holds no pump code.
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+android {
+    signingConfigs {
+        debug {
+            storeFile file('../debug.keystore')
+            storePassword 'password'
+            keyAlias 'alias_name'
+            keyPassword 'password'
+        }
+        // The same as the main app's release signing.
+        release {
+            storeFile file(System.properties.getOrDefault('RELEASE_STORE_FILE', '../debug.keystore'))
+            storePassword System.properties.getOrDefault('RELEASE_STORE_PASSWORD', 'password')
+            keyAlias System.properties.getOrDefault('RELEASE_KEY_ALIAS', 'alias_name')
+            keyPassword System.properties.getOrDefault('RELEASE_KEY_PASSWORD', 'password')
+        }
+    }
+    namespace 'com.harmonichq.dexcomtest'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.harmonichq.dexcomtest'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1'
+    }
+    buildTypes {
+        // The build Connor installs from the pre-release.
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+        // Only for the emulator check against the fake Share server. Never published.
+        fakeServer {
+            initWith debug
+            matchingFallbacks = ['debug']
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+    kotlinOptions {
+        jvmTarget = '11'
+    }
+    buildFeatures {
+        compose true
+    }
+}
+
+dependencies {
+    implementation project(path: ':harmonic-glucose')
+    implementation 'androidx.core:core-ktx:1.15.0'
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
+    implementation "androidx.compose.ui:ui:$compose_version"
+    implementation "androidx.compose.material3:material3:1.3.1"
+}

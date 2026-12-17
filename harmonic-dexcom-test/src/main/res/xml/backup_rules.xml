@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Backup is off for this app; these rules are a second guard. Android 11 and older. -->
+<full-backup-content>
+    <exclude domain="root" path="no_backup/dexcom-share-login.bin"/>
+    <exclude domain="database" path="harmonic-glucose.db"/>
+</full-backup-content>
