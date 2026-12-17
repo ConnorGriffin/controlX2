@@ -21,6 +21,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import com.harmonichq.android.ControlX2Now
 import com.harmonichq.ui.shell.HarmonicApp
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -175,7 +176,8 @@ class MainActivity : ComponentActivity() {
             sheetLaunchRequestState.value = parseSheetLaunchRequest(intent, "onCreate")
         }
 
-        setContent { HarmonicApp(openControlX2 = sheetLaunchRequestState.value != null) {
+        val now = ControlX2Now(this, this, dataStore, ::sendPumpCommands, historyLogViewModel.latestItemsForTypes(listOf(BolusDeliveryHistoryLog::class.java), ControlX2Now.BOLUSES))
+        setContent { HarmonicApp(openControlX2 = sheetLaunchRequestState.value != null, now = now) {
             MobileApp(
                 startDestination = startDestination,
                 sendMessage = { path, message -> sendMessage(path, message) },
