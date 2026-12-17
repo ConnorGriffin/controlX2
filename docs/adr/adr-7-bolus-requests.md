@@ -41,7 +41,7 @@
 6. **Cancel.**
    - A bolus the pump was never asked for is stopped on the phone and answers `canceled`, with delivered empty: only the pump reports a number.
    - Otherwise the phone asks the pump to cancel it, then reads the pump. Delivered is reported only from the pump's last-bolus report for this bolus's number, in thousandths of a unit, exactly as the pump reports it. It is never 0, or any other number, by inference.
-   - If the pump shows the bolus not running but its last-bolus report has not caught up, the phone reads again every second for up to 10 seconds.
+   - If the pump shows the bolus not running but its last-bolus report has not caught up, the phone reads again every second for up to 10 seconds on its monotonic clock, the reads included, so slow reads cannot stretch it.
    - Then: the last-bolus report shows it, `canceled` with that number; the pump shows it not running, `canceled` with delivered empty; no answer, or the bolus still running, `cancelNoAnswer`, and a cancel can be tried again.
    - A bolus the pump finished before the cancel answers `canceled` with everything delivered.
    - A cancel that stops mid-step, an error or a cancellation included, stores both the cancel and its bolus as `cancelNoAnswer`, so the same id again answers that rather than `canceling`.

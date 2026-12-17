@@ -36,6 +36,8 @@ class ConnectIqWatchTest {
         var gone: (String) -> Unit = {}
         var heard: (List<Any?>) -> Unit = {}
         val sent = mutableListOf<Map<String, Any>>()
+        /** The types whose next send throws, as Connect IQ's sendMessage may. */
+        val throwsOnce = mutableSetOf<String>()
 
         override fun start(ready: () -> Unit, gone: (String) -> Unit) {
             starts++
@@ -49,6 +51,7 @@ class ConnectIqWatchTest {
             return watches
         }
         override fun send(message: Map<String, Any>) {
+            if (throwsOnce.remove(message["type"])) throw IllegalStateException("Garmin Connect refused ${message["type"]}")
             sent += message
         }
     }
@@ -100,6 +103,22 @@ class ConnectIqWatchTest {
             garmin.heard(listOf(request("quote", "q1", "carbs" to 45)))
             runCurrent()
             assertEquals(450, garmin.sent.last()["units"])
+        }
+    }
+
+    @Test fun `an answer Garmin Connect refuses still has the state sent after it`() = runTest {
+        running {
+            garmin.ready()
+            runCurrent()
+            garmin.heard(listOf(request("bolus", "b1", "units" to 25, "carbs" to 0)))
+            runCurrent()
+            garmin.sent.clear()
+            garmin.throwsOnce += "result"
+            garmin.heard(listOf(request("cancel", "x1", "bolusId" to "b1")))
+            runCurrent()
+            // The watch learns how the cancel ended from the state and a check instead.
+            assertTrue(garmin.sent.none { it["type"] == "result" })
+            assertTrue(garmin.sent.any { it["type"] == "state" })
         }
     }
 

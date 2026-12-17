@@ -54,7 +54,16 @@ class FakePump : PumpLink, WatchPump {
     var running: Bolus? = null
     var last = Bolus(id = 199, requested = 1000, delivered = 1000)
     var deliveredBeforeCancel = 1215L
+    /** True: a cancel stops the bolus but its reply waits until [replyToCancel]. */
+    var holdCancelReply = false
+    @Volatile private var heldReply: Message? = null
+    val cancelReplyHeld get() = heldReply != null
     private var nextBolusId = 200
+
+    /** Sends the cancel reply [holdCancelReply] held back. */
+    fun replyToCancel() {
+        heldReply?.let { heldReply = null; phone.onPumpMessage(it) }
+    }
 
     /** The running bolus finishes, all of it delivered. */
     fun finish() {
@@ -93,6 +102,7 @@ class FakePump : PumpLink, WatchPump {
                 LastBolusStatusV2Response(0, last.id, 0, last.delivered, 3, 0, 0, 0, last.requested)
             else -> null
         }
-        if (answer != null) phone.onPumpMessage(answer)
+        if (holdCancelReply && answer is CancelBolusResponse) heldReply = answer
+        else if (answer != null) phone.onPumpMessage(answer)
     }
 }

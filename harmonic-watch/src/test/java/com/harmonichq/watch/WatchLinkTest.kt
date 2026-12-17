@@ -2,6 +2,7 @@ package com.harmonichq.watch
 
 import com.harmonichq.bolus.BolusQuotes
 import com.harmonichq.bolus.BolusRequests
+import com.harmonichq.bolus.Outcome
 import com.harmonichq.bolus.Quote
 import com.harmonichq.glucose.Bound
 import com.harmonichq.glucose.FeedState
@@ -20,6 +21,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import kotlin.concurrent.thread
 
 /**
  * The phone side of the watch's messages, through a fake transport, the real
@@ -31,7 +33,7 @@ class WatchLinkTest {
     @get:Rule val tmp = TemporaryFolder()
 
     private val pump = FakePump()
-    private val sent = mutableListOf<Map<String, Any>>()
+    private val sent = java.util.Collections.synchronizedList(mutableListOf<Map<String, Any>>())
     private val asked = mutableListOf<Pair<Int, Int?>>()
     private val nowMs = System.currentTimeMillis()
     private val readings = listOf(
@@ -62,7 +64,7 @@ class WatchLinkTest {
     private fun request(type: String, id: String, vararg fields: Pair<String, Any>, sentAt: Long = nowS()) =
         hashMapOf<Any, Any>("v" to 2, "type" to type, "id" to id, "sentAt" to sentAt.toInt()).apply { putAll(fields) }
     private fun handle(m: Any?) = runBlocking { link.handle(m) }
-    private fun last(type: String) = sent.last { it["type"] == type }
+    private fun last(type: String) = synchronized(sent) { sent.last { it["type"] == type } }
     @Suppress("UNCHECKED_CAST")
     private fun bolusInState() = last("state")["bolus"] as Map<String, Any>?
 
@@ -111,6 +113,24 @@ class WatchLinkTest {
         handle(request("cancel", "x1", "bolusId" to "b1"))
         assertEquals(mapOf("v" to 2, "type" to "result", "id" to "x1", "outcome" to "canceled", "delivered" to 1215, "carbs" to 0), last("result"))
         assertNull(bolusInState())
+    }
+
+    @Test fun `while a cancel waits on the pump, the state says canceling, then a check finds it canceled`() {
+        handle(request("bolus", "b1", "units" to 250, "carbs" to 0))
+        pump.holdCancelReply = true
+        val cancel = thread { handle(request("cancel", "x1", "bolusId" to "b1")) }
+        val until = System.currentTimeMillis() + 5_000
+        while (!pump.cancelReplyHeld && System.currentTimeMillis() < until) Thread.sleep(10)
+        assertEquals(Outcome.CANCELING, requests.current()?.outcome)
+        runBlocking { link.sendState() }
+        assertEquals(mapOf("id" to "b1", "units" to 250, "carbs" to 0, "outcome" to "canceling", "running" to true), bolusInState())
+
+        // The cancel's answer may never reach the watch: its state stops naming the bolus, so it checks.
+        pump.replyToCancel()
+        cancel.join()
+        assertNull(bolusInState())
+        handle(request("check", "c1", "bolusId" to "b1"))
+        assertEquals(mapOf("v" to 2, "type" to "result", "id" to "c1", "outcome" to "canceled", "delivered" to 1215, "carbs" to 0), last("result"))
     }
 
     @Test fun `the same id again answers what it answered and sends nothing more`() {

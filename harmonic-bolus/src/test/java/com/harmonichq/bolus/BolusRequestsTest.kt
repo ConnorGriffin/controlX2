@@ -518,6 +518,18 @@ class BolusRequestsTest {
     }
 
     @Test
+    fun cancelWaitsForALaggingLastReportTenSecondsReadsIncluded() = rig { r ->
+        r.phone.bolus("b1", r.sentAt(), 45, 0)
+        r.pump.lastCatchesUpAfterMs = 120_000
+        r.pump.answerAfterMs = 2_000
+
+        val start = currentTime
+        assertEquals(Answer("x1", CANCELED, carbs = 0), r.phone.cancel("x1", r.sentAt(), "b1"))
+        // The cancel's reply and first read take 6 s; then at most 10 s more, and the read under way.
+        assertTrue("took ${currentTime - start} ms", currentTime - start <= 6_000 + 10_000 + 5_000)
+    }
+
+    @Test
     fun aCheckAfterAnUnansweredCancelNeverSaysNotSent() = rig { r ->
         r.phone.bolus("b1", r.sentAt(), 450, 0)
         r.pump.connected = false

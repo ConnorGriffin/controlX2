@@ -188,11 +188,11 @@ class BolusRequests internal constructor(
             val (reply, seen) = exchange.session(urgent = true) {
                 val reply = ask(CancelBolusRequest(x), CancelBolusResponse::class.java) { it.bolusId == x }
                 var seen = read()
-                // The pump's last-bolus report can lag a stopped bolus: wait for it rather than guess.
-                var waited = 0L
-                while (seen.current != null && !seen.runs(x) && !seen.stopped(x) && waited < LAST_CATCHES_UP_MS) {
+                // The pump's last-bolus report can lag a stopped bolus: wait for it rather than guess,
+                // for LAST_CATCHES_UP_MS by the clock, so slow reads cannot stretch the wait.
+                val until = monoMs() + LAST_CATCHES_UP_MS
+                while (seen.current != null && !seen.runs(x) && !seen.stopped(x) && monoMs() < until) {
                     delay(REREAD_MS)
-                    waited += REREAD_MS
                     seen = read()
                 }
                 reply to seen

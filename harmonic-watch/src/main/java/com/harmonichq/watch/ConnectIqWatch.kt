@@ -123,8 +123,9 @@ class ConnectIqWatch(
         link.sendState()
     }
 
+    /** One message the watch may miss; a refusal is logged, so what is sent after it still goes. */
     private fun send(message: Map<String, Any>) {
-        if (ready) garmin.send(message)
+        if (ready) safely("sending ${message["type"]} ${message["id"] ?: ""}") { garmin.send(message) }
     }
 
     /** Runs [block], logging anything it throws but a cancellation, so the link keeps going. */
