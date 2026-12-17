@@ -21,6 +21,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import com.harmonichq.ui.shell.HarmonicApp
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.compositionLocalOf
@@ -174,7 +175,7 @@ class MainActivity : ComponentActivity() {
             sheetLaunchRequestState.value = parseSheetLaunchRequest(intent, "onCreate")
         }
 
-        setContent {
+        setContent { HarmonicApp(openControlX2 = sheetLaunchRequestState.value != null) {
             MobileApp(
                 startDestination = startDestination,
                 sendMessage = { path, message -> sendMessage(path, message) },
@@ -202,7 +203,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             )
-        }
+        } }
 
         // Load glucose unit preference into DataStore
         val savedGlucoseUnit = Prefs(applicationContext).glucoseUnit()

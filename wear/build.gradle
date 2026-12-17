@@ -20,7 +20,7 @@ android {
     compileSdk 36
 
     defaultConfig {
-        applicationId "com.jwoglom.controlx2"
+        applicationId "com.harmonichq.android"
         minSdk 30
         targetSdk 33
         versionCode 1

@@ -1,0 +1,176 @@
+package com.harmonichq.ui.snapshots
+
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.harmonichq.ui.components.BackTopBar
+import com.harmonichq.ui.components.Badge
+import com.harmonichq.ui.components.BottomBar
+import com.harmonichq.ui.components.ButtonKind
+import com.harmonichq.ui.components.CardRow
+import com.harmonichq.ui.components.HarmonicButton
+import com.harmonichq.ui.components.HarmonicCard
+import com.harmonichq.ui.components.HarmonicPanel
+import com.harmonichq.ui.components.Tab
+import com.harmonichq.ui.components.TopBar
+import com.harmonichq.ui.shell.HarmonicApp
+import com.harmonichq.ui.theme.HarmonicColors
+import com.harmonichq.ui.theme.HarmonicIcons
+import com.harmonichq.ui.theme.HarmonicTheme
+import com.harmonichq.ui.theme.HarmonicType
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/**
+ * Pictures of the shell and each shared part, at the design's 360 x 780 dp, dark.
+ * xhdpi makes each picture 720 x 1560, the same size as one phone in `mockups/now/`.
+ * Every number in them is made up.
+ */
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w360dp-h780dp-night-xhdpi")
+class HarmonicPictureTests {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val badges = mapOf(Tab.Day to Badge.Count(1), Tab.Pump to Badge.Alert)
+
+    // The shell: each tab, and Settings.
+    @Test fun shell_now() = shell()
+    @Test fun shell_day() = shell("Day, 1 waiting")
+    @Test fun shell_insights() = shell("Insights")
+    @Test fun shell_overview() = shell("Overview")
+    @Test fun shell_pump() = shell("Pump, needs attention")
+    @Test fun shell_settings() = shell("Settings")
+    @Test fun shell_noBadges() = picture {
+        HarmonicApp { Text("ControlX2") }
+    }
+
+    // The shared parts, each on a 360 x 780 dark screen where it sits.
+    @Test fun part_topBars() = part {
+        TopBar("Now", onSettings = {})
+        BackTopBar("Settings", onBack = {})
+    }
+
+    @Test fun part_bottomBar() = part {
+        Spacer(Modifier.weight(1f))
+        BottomBar(selected = Tab.Now, onSelect = {})
+        Spacer(Modifier.height(24.dp))
+        BottomBar(selected = Tab.Day, onSelect = {}, badges = mapOf(Tab.Day to Badge.Count(1), Tab.Pump to Badge.Alert))
+        Spacer(Modifier.height(24.dp))
+        BottomBar(selected = Tab.Pump, onSelect = {}, badges = mapOf(Tab.Insights to Badge.Count(12), Tab.Pump to Badge.Alert))
+    }
+
+    @Test fun part_buttons() = part {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                HarmonicButton("Bolus", onClick = {}, icon = HarmonicIcons.Drop, modifier = Modifier.weight(1f))
+                HarmonicButton("Log carbs", onClick = {}, kind = ButtonKind.Secondary, icon = HarmonicIcons.Carbs, iconTint = HarmonicColors.Meal, modifier = Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                HarmonicButton("Bolus", onClick = {}, icon = HarmonicIcons.Drop, enabled = false, modifier = Modifier.weight(1f))
+                HarmonicButton("Log carbs", onClick = {}, kind = ButtonKind.Secondary, icon = HarmonicIcons.Carbs, iconTint = HarmonicColors.Meal, modifier = Modifier.weight(1f))
+            }
+            HarmonicButton("Cancel bolus", onClick = {}, kind = ButtonKind.Stop, icon = HarmonicIcons.Close, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                HarmonicButton("Next", onClick = {}, modifier = Modifier.weight(1f))
+                HarmonicButton("Log", onClick = {}, kind = ButtonKind.Meal, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+
+    @Test fun part_cards() = part {
+        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 60.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            HarmonicCard {
+                CardRow("Dexcom", onClick = {}, value = "3 min ago")
+                CardRow("Watch", onClick = {}, value = "Connected", divider = true)
+                CardRow("Tandem Source", onClick = {}, value = "Not synced", valueColor = HarmonicColors.Amber, divider = true)
+            }
+            HarmonicCard {
+                CardRow("Glossary", onClick = {})
+                CardRow("Send a problem report", onClick = {}, divider = true)
+            }
+        }
+    }
+
+    @Test fun part_panel() = picture {
+        HarmonicTheme {
+            Box(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) {
+                Column {
+                    TopBar("Now", onSettings = {})
+                    Text("142", style = HarmonicType.Title.copy(fontSize = 76.sp), modifier = Modifier.padding(horizontal = 20.dp))
+                }
+                HarmonicPanel(visible = true, title = "Log carbs", onClose = {}) {
+                    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f).background(HarmonicColors.Rail, RoundedCornerShape(16.dp))) {
+                            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                Text("Carbs", style = HarmonicType.Secondary)
+                                Text("20 g", style = HarmonicType.Title.copy(fontSize = 34.sp))
+                            }
+                        }
+                        HarmonicButton("Log", onClick = {}, kind = ButtonKind.Meal)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun part_badges() = part {
+        Row(Modifier.padding(20.dp).padding(top = 60.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            com.harmonichq.ui.components.BadgeDot(Badge.Count(1))
+            com.harmonichq.ui.components.BadgeDot(Badge.Count(12))
+            com.harmonichq.ui.components.BadgeDot(Badge.Alert)
+        }
+    }
+
+    /** Opens the shell, taps one tab or the gear, and takes its picture. */
+    private fun shell(tap: String? = null) {
+        rule.setContent { HarmonicApp(badges = badges) { Text("ControlX2") } }
+        if (tap != null) rule.onNodeWithContentDescription(tap).performClick()
+        save()
+    }
+
+    private fun part(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) = picture {
+        HarmonicTheme {
+            Column(Modifier.fillMaxSize().background(HarmonicColors.Canvas), content = content)
+        }
+    }
+
+    private fun picture(content: @Composable () -> Unit) {
+        rule.setContent(content)
+        save()
+    }
+
+    private fun save() {
+        rule.waitForIdle()
+        val name = Throwable().stackTrace.first { it.className == javaClass.name && (it.methodName.startsWith("shell_") || it.methodName.startsWith("part_")) }.methodName
+        val path = "src/test/snapshots/roborazzi/HarmonicPictureTests/$name.png"
+        File(path).parentFile?.mkdirs()
+        rule.onRoot().captureRoboImage(filePath = path)
+    }
+}

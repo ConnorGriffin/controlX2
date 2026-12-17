@@ -10,7 +10,7 @@
             android:action="android.intent.action.VIEW"
             android:data="com_jwoglom_controlx2://controlx2/bolus"
             android:targetClass="com.jwoglom.controlx2.MainActivity"
-            android:targetPackage="com.jwoglom.controlx2" />
+            android:targetPackage="com.harmonichq.android" />
     </shortcut>
 
     <shortcut
@@ -23,6 +23,6 @@
             android:action="android.intent.action.VIEW"
             android:data="com_jwoglom_controlx2://controlx2/temp-rate"
             android:targetClass="com.jwoglom.controlx2.MainActivity"
-            android:targetPackage="com.jwoglom.controlx2" />
+            android:targetPackage="com.harmonichq.android" />
     </shortcut>
 </shortcuts>
