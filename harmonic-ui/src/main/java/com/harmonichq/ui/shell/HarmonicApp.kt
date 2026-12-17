@@ -44,6 +44,8 @@ import com.harmonichq.ui.now.NowLink
 import com.harmonichq.ui.now.NowPage
 import com.harmonichq.ui.now.NowPanelHost
 import com.harmonichq.ui.now.NowPanels
+import com.harmonichq.ui.overview.OverviewLink
+import com.harmonichq.ui.overview.OverviewPage
 import com.harmonichq.ui.pump.BeforeYouPairPage
 import com.harmonichq.ui.pump.PairPumpPage
 import com.harmonichq.ui.pump.Pairing
@@ -81,6 +83,8 @@ private const val DAY_CHART = "day-chart"
  * [day] feeds Day, its opened chart, its date picker and its Lows and Rises panel; the Day tab
  * counts the questions still to answer.
  *
+ * [overview] feeds Overview with the engine's answers for each window.
+ *
  * Settings reads [settings] when it opens and each time the app comes back to it. Its Dexcom row
  * follows [dexcom] and opens the Dexcom page; with no [dexcom] the row is hidden. Both tell a
  * reading's age by Now's clock. Its Glossary opens the glossary; Send a problem report calls
@@ -97,6 +101,7 @@ fun HarmonicApp(
     pump: PumpLink = PumpLink.None,
     now: NowLink = NowLink.None,
     day: DayLink = DayLink.None,
+    overview: OverviewLink = OverviewLink.None,
     dexcom: DexcomLink? = null,
     settings: () -> SettingsStatus = { SettingsStatus() },
     onProblemReport: () -> Unit = {},
@@ -143,6 +148,7 @@ fun HarmonicApp(
                                     when (t) {
                                         Tab.Now -> NowPage(now, pump, panels, onSettings, onPump = { navController.selectTab(Tab.Pump) })
                                         Tab.Day -> DayPage(day, dayScreen, onSettings, onChart = { navController.navigate(DAY_CHART) })
+                                        Tab.Overview -> OverviewPage(overview, onSettings)
                                         Tab.Pump -> PumpPage(pump, onSettings, onPair = { navController.navigate(BEFORE_YOU_PAIR) })
                                         else -> TabPage(t, onSettings)
                                     }

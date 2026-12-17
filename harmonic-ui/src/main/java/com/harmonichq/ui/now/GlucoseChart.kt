@@ -134,9 +134,9 @@ internal fun GlucoseChart(model: NowModel, hours: Int, modifier: Modifier = Modi
 /** Where a reading sits on the chart; Dexcom's bounds sit at 40 and 400. */
 private fun value(r: GlucoseReading) = r.mgdl ?: if (r.bound == Bound.BELOW) 40 else 400
 
-/** The line through [p], smoothed as the pictures smooth it. */
-internal fun smooth(p: List<Offset>) = Path().apply {
-    moveTo(p[0].x, p[0].y)
+/** The line through [p], smoothed as the pictures smooth it; appended to [path] with a line to its start when [join]. */
+internal fun smooth(p: List<Offset>, path: Path = Path(), join: Boolean = false) = path.apply {
+    if (join) lineTo(p[0].x, p[0].y) else moveTo(p[0].x, p[0].y)
     for (i in 0 until p.size - 1) {
         val a = p[maxOf(i - 1, 0)]
         val b = p[i]
