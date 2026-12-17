@@ -1,0 +1,170 @@
+package com.harmonichq.data
+
+import android.content.Context
+import com.chaquo.python.PyObject
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
+import com.harmonichq.glucose.Glucose
+import com.jwoglom.controlx2.db.historylog.HistoryLogItem
+import com.jwoglom.controlx2.db.historylog.HistoryLogRepo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import timber.log.Timber
+import java.io.File
+import java.time.ZoneId
+
+/**
+ * Harmonic's data on the phone: pump history, Dexcom readings and logged carbs, in
+ * the engine's own SQLite store ([storeFile]), written by the engine's own code.
+ *
+ * The screens that compute with the engine read [storeFile]. Every write goes
+ * through one queue, so the store has one writer at a time.
+ */
+object HarmonicData {
+    /** What one check printed, and whether it found nothing wrong. */
+    data class Report(val text: String, val ok: Boolean)
+
+    /** Where Connor puts the website's export for [moveHistory] and [compareWithWebsite]. */
+    fun exportFile(context: Context): File =
+        File(context.getExternalFilesDir(null), "harmonic-export.sqlite")
+
+    /** The engine's store: Harmonic's `harmonic.sqlite`, in the app's private files. */
+    fun storeFile(context: Context): File =
+        File(context.applicationContext.filesDir, "harmonic/harmonic.sqlite").also { it.parentFile?.mkdirs() }
+
+    /**
+     * The pump's time zone, the engine's `TIMEZONE_NAME`: every stored time is on its
+     * wall clock. The phone's zone stands in for it; ControlX2 keeps the pump's
+     * clock on the phone's.
+     */
+    fun pumpZone(): String = ZoneId.systemDefault().id
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val writer = Dispatchers.IO.limitedParallelism(1)
+    private val scope = CoroutineScope(SupervisorJob() + writer)
+    private var syncing: Job? = null
+
+    /** Pump history re-read before the last stored event, so a bolus finds its request. */
+    private const val OVERLAP_SEC = 24 * 60 * 60L
+    /** Pump history is written a week at a time. */
+    private const val WINDOW_SEC = 7 * 24 * 60 * 60L
+    private const val SYNC_EVERY_MS = 5 * 60 * 1000L
+
+    /**
+     * Keep the store up to date with the pump's history (from ControlX2's history
+     * log) and Dexcom's readings, every five minutes while the service runs.
+     */
+    fun start(context: Context, historyLogRepo: HistoryLogRepo, pumpSid: () -> Int?) {
+        val app = context.applicationContext
+        syncing?.cancel()
+        syncing = scope.launch {
+            while (isActive) {
+                try {
+                    pumpSid()?.let { sid ->
+                        prefs(app).edit().putInt("pumpSid", sid).apply()
+                        syncPumpHistory(app, historyLogRepo, sid)
+                    }
+                    syncGlucose(app)
+                } catch (e: Exception) {
+                    Timber.e(e, "HarmonicData: sync failed")
+                }
+                delay(SYNC_EVERY_MS)
+            }
+        }
+    }
+
+    fun stop() {
+        syncing?.cancel()
+        syncing = null
+    }
+
+    /** Log carbs eaten without a bolus at [timeMs]; returns the entry's id in the carb log. */
+    suspend fun logCarbs(context: Context, timeMs: Long, grams: Double, note: String? = null): Long =
+        withContext(writer) {
+            feed(context).callAttr("log_carbs", storeFile(context).path, pumpZone(), clock().wallClock(timeMs), grams, note)
+                .toLong()
+        }
+
+    /**
+     * Copy the website's history from [export] into the store, then check per table
+     * that every website row is on the phone and none is doubled.
+     */
+    suspend fun moveHistory(context: Context, export: File): Report = withContext(writer) {
+        report(python(context).getModule("harmonic_data.move")
+            .callAttr("move_history", storeFile(context).path, export.path))
+    }
+
+    /** The phone's own pump history against the website's, key by key. Writes nothing. */
+    suspend fun compareWithWebsite(context: Context, export: File, historyLogRepo: HistoryLogRepo): Report =
+        withContext(writer) {
+            val sid = prefs(context).getInt("pumpSid", -1)
+            val items = if (sid < 0) emptyList()
+            else historyLogRepo.getItemsForTypesSince(sid, PumpEvents.TYPE_IDS, 0).first()
+            report(python(context).getModule("harmonic_data.move").callAttr(
+                "compare_with_website", export.path, pumpZone(), records(items),
+                storeFile(context).parentFile!!.path))
+        }
+
+    private suspend fun syncPumpHistory(context: Context, repo: HistoryLogRepo, pumpSid: Int) {
+        val prefs = prefs(context)
+        val through = prefs.getLong("pumpSyncedThroughSec", 0)
+        val items = repo.getItemsForTypesSince(pumpSid, PumpEvents.TYPE_IDS, (through - OVERLAP_SEC).coerceAtLeast(0))
+            .first().sortedBy { it.pumpTimeSec }
+        if (items.isEmpty()) return
+        // A week at a time, each with the day before it, so no bolus loses its request
+        // and no delivery's length is cut at a window's edge.
+        var start = items.first().pumpTimeSec
+        val last = items.last().pumpTimeSec
+        while (start <= last) {
+            val end = start + WINDOW_SEC
+            val window = items.filter { it.pumpTimeSec >= start - OVERLAP_SEC && it.pumpTimeSec < end }
+            val written = feed(context).callAttr("record_pump_history", storeFile(context).path, pumpZone(), records(window))
+            Timber.i("HarmonicData: pump history %s", written)
+            start = end
+        }
+        prefs.edit().putLong("pumpSyncedThroughSec", maxOf(through, last)).apply()
+    }
+
+    private fun syncGlucose(context: Context) {
+        val prefs = prefs(context)
+        val through = prefs.getLong("glucoseSyncedThroughMs", 0)
+        val readings = Glucose.feed(context).since((through - 30 * 60 * 1000L).coerceAtLeast(0))
+        if (readings.isEmpty()) return
+        val clock = clock()
+        val json = JSONArray(readings.map { JSONObject().put("t", clock.wallClock(it.timeMs)).put("mgdl", it.mgdl ?: JSONObject.NULL) })
+        feed(context).callAttr("record_glucose", storeFile(context).path, pumpZone(), json.toString())
+        prefs.edit().putLong("glucoseSyncedThroughMs", maxOf(through, readings.maxOf { it.timeMs })).apply()
+    }
+
+    private fun records(items: List<HistoryLogItem>): String {
+        val clock = clock()
+        return JSONArray(items.mapNotNull { item ->
+            PumpEvents.record(item.parse())?.let { JSONObject(it).put("epochSec", clock.epochSec(item.pumpTimeSec)) }
+        }).toString()
+    }
+
+    private fun clock() = PumpClock(ZoneId.of(pumpZone()))
+
+    private fun report(result: PyObject) =
+        Report(result.callAttr("text").toString(), result["ok"]!!.toBoolean())
+
+    private fun feed(context: Context) = python(context).getModule("harmonic_data.feed")
+
+    private fun python(context: Context): Python {
+        if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
+        return Python.getInstance()
+    }
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences("harmonic-data", Context.MODE_PRIVATE)
+}

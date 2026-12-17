@@ -1,0 +1,42 @@
+# ADR 11 — Harmonic's data on the phone: the engine writes its own store
+
+2026-12-17. Issue #11 (A9). The engine already runs in the app through Chaquopy (issue #10, `docs/phone-engine.md`).
+
+## Decision
+
+The phone keeps Harmonic's data in the engine's own SQLite store, `files/harmonic/harmonic.sqlite`, and only the engine's own Python writes it: `Store.upsert_*` for pump history and Dexcom readings, `Store.upsert_carb_entry` for logged carbs. The module is `:harmonic-data` (`com.harmonichq.data.HarmonicData`). The screens that compute with the engine read `HarmonicData.storeFile`.
+
+The other way, mapping ControlX2's Room history into the store's tables from Kotlin, was turned down. It would be a second copy of the store's rules: `seqNum` keys, the pump's wall clock and `TIMEZONE_NAME`, a basal delivery's length from the gap to the next one capped at 10 minutes, the 0xFFFF "no rate" value, the bolus join on `bolusId`, carbs and carb ratio only on doses with carbs, and the revision counters every result is keyed by. Each of those has broken once on the website. One copy, the engine's, keeps both apps in step.
+
+## How the pump's history gets in
+
+The website reads Tandem Source events through tconnectsync; `ciq_autotune.tandemsource_map.events_to_rows` picks each event by its class name (`LidBasalDelivery`) and reads raw fields (`commandedRate`). The phone has the same pump events from Bluetooth, in ControlX2's history log, parsed by pumpX2 under other names. `PumpEvents.kt` renames each event and field to tconnectsync's and nothing more; `harmonic_data.feed` builds objects of those names and hands them to `events_to_rows`. A pump event has the same `seqNum` on both feeds, so the website's rows and the phone's land on the same keys.
+
+The two parsers read the same 26-byte record in two layouts. Tandem Source keeps each 4-byte word from byte 10 on in reverse order, so tconnectsync's big-endian field at 16 is pumpX2's little-endian field at 14. Every field the engine reads lines up under that rule. pumpX2 does not read Exercise's planned minutes; `PumpEvents` reads them from bytes 20–21. Floats go across as the exact double of the pump's 32-bit value, as tconnectsync reads them.
+
+Times: Python on Android has no zone database, so `zoneinfo` cannot load the pump's zone there, and the engine's `normalize_time` fails on any time tagged with a zone. The app therefore hands the engine only the pump's wall clock, which it stores as given, and works out every zone question with Android's own zone data (`PumpClock`):
+
+- A pump event's `pumpTimeSec` is already the pump's wall clock. It reaches `events_to_rows` as an arrow-like time: the wall clock for the row, and the instant (from `PumpClock`) for a basal delivery's length, so a delivery across a clock change still lasts five minutes.
+- Dexcom's readings and logged carbs are instants; `PumpClock` turns them into the pump's wall clock first.
+- The phone's zone stands in for `TIMEZONE_NAME`; ControlX2 keeps the pump's clock on the phone's.
+
+Dexcom Share readings go in through `upsert_cgm`. When the pump also logs the same reading from the sensor, the two land seconds apart in one five-minute slot, and the engine's `cgm_readings` reader keeps one (ADR 519 in harmonic).
+
+`HarmonicData.start`, called from `CommService`, writes both every five minutes. Pump history is written a week at a time, each week with the day before it, so a bolus always meets its request and a delivery's length is never cut at a week's edge. Each pass starts a day before the last event it stored.
+
+## Moving the website's history
+
+`harmonic_data.move.move_history` copies the website's export (a `sqlite3 .backup` of its database) into the phone's store, table by table, after the engine's own `Store.open` brings a private copy of the export to the phone engine's schema.
+
+- Moved: every table the engine keeps: pump history, readings, settings captures, carbs and prompt answers, and every decision (Plan, Focus, Trial follow-ups, guidance, pattern reviews). Insights on the phone only matches the website with the decisions too.
+- Left on the website: the Tandem Source password (its key stays on the server), the website's fetch status, the two revision counters (the phone keeps its own and advances them), and any table this app's engine does not know.
+- Pump history, readings and settings captures merge by key; where both hold a key, the phone's row stays. Every other table must hold nothing on the phone that the website lacks, or the move refuses and writes nothing. A column the phone's engine does not know also refuses: update the app first.
+- The check, printed per table: website rows, phone rows before and after, website keys missing on the phone, rows doubled, and keys where the phone kept its own row. It passes when nothing is missing or doubled. Running the move again copies nothing and prints the same check.
+
+`compare_with_website` answers the system spec's A9 question, whether the phone's own feed gives what the website's does: it runs the phone's pump history through the engine into a store in memory and compares it with the export, key by key and column by column, for the days the phone holds. It writes nothing.
+
+## Costs
+
+- The app now carries Python and the engine: about 23 MB for arm64 (measured in `docs/phone-engine.md`). Python is packaged for arm64-v8a and x86_64 only, which covers the S22 and the Mac's emulators.
+- The build fetches the pinned engine from GitHub (`gradle/harmonic-engine.gradle`, shared with the engine test) and needs `git`.
+- `MoveHistoryActivity` is a one-time tool opened over adb, plain like the engine test's screen, not a designed Harmonic screen.

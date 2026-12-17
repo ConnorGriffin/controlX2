@@ -1,0 +1,118 @@
+"""The phone's own feeds into Harmonic's store: pump history, Dexcom readings, carbs.
+
+Pump history arrives as plain records, one per pump event, named and shaped like
+the Tandem Source events the website's fetch reads (``LidBasalDelivery`` with
+``commandedRate``, ``seqNum`` and so on). The app builds them from ControlX2's
+Bluetooth history (``PumpEvents.kt``). Each record becomes an object of that class
+name and goes through the engine's own ``events_to_rows`` and ``Store.upsert_*``,
+exactly as a website fetch does, so both feeds land on the same keys and rules.
+
+Times: Python on Android has no time zone database, so ``zoneinfo`` cannot load
+the pump's zone there. The app works out every time with Android's own zone data
+and hands the engine only the pump's wall clock, which the engine stores as given.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timezone
+from functools import cache
+
+from ciq_autotune.events import CarbEntry
+from ciq_autotune.store import Store
+from ciq_autotune.tandemsource_map import events_to_rows
+
+# Seconds from 1970 to the pump's 2008-01-01 epoch.
+_TANDEM_EPOCH = 1199145600
+
+# The store tables each list from events_to_rows goes to, by its key there.
+_UPSERTS = (
+    ("basal", "upsert_basal"),
+    ("bolus", "upsert_bolus"),
+    ("cgm", "upsert_cgm"),
+    ("iob", "upsert_iob"),
+    ("pump", "upsert_pump"),
+)
+
+
+def use_zone(tz: str) -> None:
+    """Name the pump's zone to the engine (``TIMEZONE_NAME``) for this process."""
+    os.environ["TIMEZONE_NAME"] = tz
+
+
+class _PumpTime:
+    """An event's time as tconnectsync's ``arrow`` gives it to the engine.
+
+    ``format()`` is the pump's wall clock, which the engine stores; on the website
+    it carries the zone's offset and the engine converts it back to the same wall
+    clock. ``int_timestamp`` is the instant, which the engine uses for the length
+    of a basal delivery.
+    """
+
+    def __init__(self, pump_time_sec: int, epoch_sec: int):
+        self._wall = datetime.fromtimestamp(_TANDEM_EPOCH + pump_time_sec, timezone.utc) \
+            .strftime("%Y-%m-%d %H:%M:%S")
+        self.int_timestamp = epoch_sec
+
+    def format(self) -> str:
+        return self._wall
+
+
+@cache
+def _event_class(name: str) -> type:
+    # events_to_rows picks each event by its class name, as tconnectsync names them.
+    return type(name, (), {})
+
+
+def pump_events(records: list) -> list:
+    """Records from the app as objects ``events_to_rows`` reads.
+
+    ``pumpTimeSec`` is the pump's own clock: seconds since 2008 on its local wall
+    clock. ``epochSec`` is the same moment as an instant, from the app.
+    """
+    events = []
+    for record in records:
+        event = _event_class(record["name"])()
+        for key, value in record.items():
+            if key not in ("name", "pumpTimeSec", "epochSec"):
+                setattr(event, key, value)
+        event.eventTimestamp = _PumpTime(record["pumpTimeSec"], record["epochSec"])
+        events.append(event)
+    return events
+
+
+def pump_rows(records: list, tz: str) -> dict:
+    """The store rows the engine makes of these pump records, by table."""
+    use_zone(tz)
+    return events_to_rows(pump_events(records))
+
+
+def record_pump_history(store_path: str, tz: str, records_json: str) -> str:
+    """Write pump history records into the store. Returns rows written per table, as JSON."""
+    rows = pump_rows(json.loads(records_json), tz)
+    with Store.open(store_path) as store:
+        written = {table: getattr(store, upsert)(rows[table]) for table, upsert in _UPSERTS}
+    return json.dumps(written)
+
+
+def record_glucose(store_path: str, tz: str, readings_json: str) -> int:
+    """Write Dexcom readings ``[{"t": wall clock, "mgdl": ...}]``; returns how many.
+
+    LOW and HIGH have no number (``mgdl`` null), which the engine reads as no
+    usable value, as it does for the pump's own.
+    """
+    use_zone(tz)
+    rows = [{"EventDateTime": r["t"], "Readings (CGM / BGM)": r["mgdl"], "Description": "EGV"}
+            for r in json.loads(readings_json)]
+    with Store.open(store_path) as store:
+        return store.upsert_cgm(rows)
+
+
+def log_carbs(store_path: str, tz: str, wall_time: str, grams: float, note: str | None = None) -> int:
+    """Log carbs eaten without a bolus at ``wall_time`` on the pump's clock; returns the entry's id."""
+    use_zone(tz)
+    entry = CarbEntry(t=datetime.fromisoformat(wall_time), grams=grams,
+                      certainty="exact", source="manual", note=note)
+    with Store.open(store_path) as store:
+        return store.upsert_carb_entry(entry)

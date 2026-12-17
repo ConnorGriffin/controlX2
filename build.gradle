@@ -27,6 +27,7 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose' version '2.2.0' apply false
     id 'com.google.devtools.ksp' version '2.2.0-2.0.2' apply false
     id 'io.github.takahirom.roborazzi' version '1.58.0' apply false
+    id 'com.chaquo.python' version '17.2.0' apply false // Harmonic: the engine on the phone
 }
 
 // Connected Android tests can hang on CI when Gradle attempts to exercise

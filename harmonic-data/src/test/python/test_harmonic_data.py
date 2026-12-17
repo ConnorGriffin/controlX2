@@ -1,0 +1,239 @@
+"""Harmonic's data on the phone, through its public functions, on the real engine.
+
+Run by Gradle (`:harmonic-data:testPython`), which puts the pinned engine and this
+module's Python on the path and names the synthetic database in
+HARMONIC_SYNTHETIC_DB. Every row here is synthetic.
+"""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import sqlite3
+import tempfile
+import unittest
+from datetime import datetime, timezone
+
+from ciq_autotune.events import CarbEntry
+from ciq_autotune.store import Store
+
+from harmonic_data import feed, move
+
+TZ = "America/Phoenix"  # UTC-7 all year: no daylight saving to reason about
+EPOCH_2008 = 1199145600
+
+
+def pump_time(wall: str) -> int:
+    """The pump's clock for a wall-clock time: seconds since 2008 on that wall clock."""
+    return int(datetime.fromisoformat(wall).replace(tzinfo=timezone.utc).timestamp()) - EPOCH_2008
+
+
+def event(name, seq, wall, **fields):
+    """A pump record as the app sends it; the instant is Phoenix's, UTC-7."""
+    return {"name": name, "seqNum": seq, "pumpTimeSec": pump_time(wall),
+            "epochSec": pump_time(wall) + EPOCH_2008 + 7 * 3600, **fields}
+
+
+def basal(seq, wall, rate_mu, profile_mu=600, source=3):
+    return event("LidBasalDelivery", seq, wall, commandedRateSourceRaw=source,
+                 commandedRate=rate_mu, profileBasalRate=profile_mu)
+
+
+def rows(path, sql):
+    with Store.open_readonly(path) as store:
+        return [tuple(r) for r in store.conn.execute(sql)]
+
+
+class Folder(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def path(self, name):
+        return os.path.join(self.dir, name)
+
+    def synthetic_export(self):
+        """A copy of the synthetic database, as the website would export it, with
+        carbs, an answered prompt, a Focus and a saved password added."""
+        path = self.path("export.sqlite")
+        shutil.copyfile(os.environ["HARMONIC_SYNTHETIC_DB"], path)
+        feed.use_zone(TZ)
+        with Store.open(path) as web:
+            web.upsert_carb_entry(CarbEntry(t=datetime(2024, 6, 3, 15, 0), grams=20.0,
+                                            certainty="exact", source="manual"))
+            web.record_carb_entry_with_response(
+                CarbEntry(t=datetime(2024, 6, 4, 22, 10), grams=15.0, certainty="estimate",
+                          source="low-prompt"),
+                detector="low", anchor_t=datetime(2024, 6, 4, 22, 0))
+            web.pin_focus("basal", "2024-06-05 08:00:00")
+            web.set_credentials(email="synthetic@example.invalid", password_encrypted=b"x",
+                                region="US", updated_at="2024-06-01 00:00:00")
+        return path
+
+
+class PumpHistory(Folder):
+    def test_pump_records_land_on_the_pumps_wall_clock_keyed_by_seq_num(self):
+        store = self.path("phone.sqlite")
+        records = [
+            basal(501, "2026-12-01 08:00:00", 850, profile_mu=700, source=3),
+            basal(502, "2026-12-01 08:05:00", 700, profile_mu=700, source=1),
+            event("LidCgmDataG7", 503, "2026-12-01 08:06:10", glucoseValueStatusRaw=0,
+                  currentGlucoseDisplayValue=142, egvTimeStamp=pump_time("2026-12-01 08:04:58")),
+            event("LidBolusRequestedMsg1", 504, "2026-12-01 08:07:00", bolusId=77, carbAmount=45,
+                  bg=142, iob=0.5, carbRatioRaw=9000),
+            event("LidBolusCompleted", 505, "2026-12-01 08:09:00", bolusId=77, completionStatusRaw=3,
+                  insulinDelivered=5.0, insulinRequested=5.0),
+            event("LidAaUserModeChange", 506, "2026-12-01 09:00:00", currentUserModeRaw=2,
+                  exerciseTime=60),
+            event("LidAlarmActivated", 507, "2026-12-01 09:01:00"),
+        ]
+        written = json.loads(feed.record_pump_history(store, TZ, json.dumps(records)))
+        self.assertEqual(written, {"basal": 2, "bolus": 1, "cgm": 1, "iob": 0, "pump": 1})
+        self.assertEqual(rows(store, "SELECT seq_num, t, delivery_type, duration_mins, basal_rate, "
+                                     "profile_basal_rate FROM basal_events ORDER BY seq_num"),
+                         [(501, "2026-12-01 08:00:00", "algorithmDelivery", 5.0, 0.85, 0.7),
+                          (502, "2026-12-01 08:05:00", "profileDelivery", 5.0, 0.7, 0.7)])
+        # A reading is keyed by its own time, not when the pump stored it.
+        self.assertEqual(rows(store, "SELECT t, bg FROM cgm_readings"), [("2026-12-01 08:04:58", 142.0)])
+        self.assertEqual(rows(store, "SELECT seq_num, t, insulin, carbs, bg, carb_ratio FROM bolus_events"),
+                         [(505, "2026-12-01 08:09:00", 5.0, 45.0, 142.0, 9.0)])
+        self.assertEqual(rows(store, "SELECT seq_num, event_type, duration_mins FROM pump_events"),
+                         [(506, "Exercise", 60.0)])
+
+        # The same events again, as after a reconnect: merged, never doubled.
+        feed.record_pump_history(store, TZ, json.dumps(records))
+        self.assertEqual(rows(store, "SELECT count(*) FROM basal_events"), [(2,)])
+        self.assertEqual(rows(store, "SELECT count(*) FROM bolus_events"), [(1,)])
+
+    def test_a_deliverys_length_comes_from_the_instants_not_the_wall_clock(self):
+        # Clocks go back at 02:00: the pump's 01:55 and its second 01:00 are five minutes apart.
+        store = self.path("phone.sqlite")
+        first, second = basal(601, "2026-11-01 01:55:00", 800), basal(602, "2026-11-01 01:00:00", 800)
+        second["epochSec"] = first["epochSec"] + 300
+        feed.record_pump_history(store, "America/Denver", json.dumps([first, second]))
+        self.assertEqual(rows(store, "SELECT seq_num, t, duration_mins FROM basal_events ORDER BY seq_num"),
+                         [(601, "2026-11-01 01:55:00", 5.0), (602, "2026-11-01 01:00:00", 5.0)])
+
+    def test_dexcom_readings_are_stored_at_their_wall_clock_time(self):
+        store = self.path("phone.sqlite")
+        readings = [{"t": "2026-12-01 08:02:30", "mgdl": 118},
+                    {"t": "2026-12-01 08:07:30", "mgdl": None}]
+        self.assertEqual(feed.record_glucose(store, TZ, json.dumps(readings)), 2)
+        # Sent again, as Share returns the last hours each time: merged, not doubled.
+        feed.record_glucose(store, TZ, json.dumps(readings))
+        self.assertEqual(rows(store, "SELECT t, bg FROM cgm_readings ORDER BY t"),
+                         [("2026-12-01 08:02:30", 118.0), ("2026-12-01 08:07:30", None)])
+
+    def test_logged_carbs_go_in_the_engines_carb_log(self):
+        store = self.path("phone.sqlite")
+        first = feed.log_carbs(store, TZ, "2026-12-01 12:30:00", 30.0)
+        second = feed.log_carbs(store, TZ, "2026-12-01 12:31:00", 12.5, "apple")
+        self.assertNotEqual(first, second)
+        with Store.open(store) as s:
+            entries = s.carb_entries()
+        self.assertEqual([(e.t, e.grams, e.source, e.note) for e in entries],
+                         [(datetime(2026, 12, 1, 12, 30), 30.0, "manual", None),
+                          (datetime(2026, 12, 1, 12, 31), 12.5, "manual", "apple")])
+
+
+class MoveHistory(Folder):
+    def test_move_copies_every_table_and_checks_it(self):
+        export = self.synthetic_export()
+        store = self.path("phone.sqlite")
+        # The phone already holds two basal deliveries: one the website also has
+        # (seq 10000, read differently) and one it does not.
+        feed.record_pump_history(store, TZ, json.dumps([
+            basal(10000, "2024-06-01 00:00:00", 650, profile_mu=600),
+            basal(990000, "2026-12-01 08:00:00", 650)]))
+
+        report = move.move_history(store, export)
+        text = report.text()
+        self.assertTrue(report.ok, text)
+        self.assertIn("Nothing was lost or doubled.", text)
+        line = next(l for l in report.lines if l.startswith("basal_events"))
+        self.assertEqual(line.split()[1:], ["8640", "2", "8641", "0", "0", "1"])
+        self.assertEqual(rows(store, "SELECT basal_rate FROM basal_events WHERE seq_num = 10000"), [(0.65,)])
+        for table, n in (("cgm_readings", 10080), ("bolus_events", 94), ("profile_settings", 3),
+                         ("carb_entries", 2), ("prompt_responses", 1), ("focus", 1)):
+            self.assertEqual(rows(store, f"SELECT count(*) FROM {table}"), [(n,)], table)
+        self.assertEqual(rows(store, "SELECT count(*) FROM credentials"), [(0,)])
+        self.assertIn("credentials (1 rows)", text)
+        self.assertIn("synthetic_fixture_provenance (1 rows)", text)
+        # The prompt answer still points at its carb entry.
+        self.assertEqual(rows(store, "SELECT count(*) FROM prompt_responses p JOIN carb_entries c "
+                                     "ON c.id = p.carb_entry_id"), [(1,)])
+
+        # The engine reads the moved history: its revision moved on and its readers work.
+        with Store.open(store) as s:
+            self.assertGreater(s.recorded_data_revision(), 0)
+            self.assertEqual(len(s.cgm_readings("2024-06-01 00:00:00", "2024-06-02 00:00:00")), 288)
+
+        again = move.move_history(store, export)
+        self.assertTrue(again.ok, again.text())
+        line = next(l for l in again.lines if l.startswith("carb_entries"))
+        self.assertEqual(line.split()[1:], ["2", "2", "2", "0", "0", "0"])
+
+    def test_move_refuses_when_the_phone_has_carbs_of_its_own(self):
+        export = self.synthetic_export()
+        store = self.path("phone.sqlite")
+        feed.log_carbs(store, TZ, "2026-12-01 12:30:00", 30.0)
+        report = move.move_history(store, export)
+        self.assertFalse(report.ok)
+        self.assertIn("REFUSED: the phone's carb_entries", report.text())
+        self.assertEqual(rows(store, "SELECT count(*) FROM basal_events"), [(0,)])
+
+    def test_move_refuses_a_website_newer_than_the_app(self):
+        export = self.synthetic_export()
+        conn = sqlite3.connect(export)
+        conn.execute("ALTER TABLE bolus_events ADD COLUMN future_field REAL")
+        conn.commit()
+        conn.close()
+        store = self.path("phone.sqlite")
+        report = move.move_history(store, export)
+        self.assertFalse(report.ok)
+        self.assertIn("future_field", report.text())
+        self.assertEqual(rows(store, "SELECT count(*) FROM bolus_events"), [(0,)])
+
+    def test_command_line_prints_the_check(self):
+        export = self.synthetic_export()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = move.main(["--store", self.path("phone.sqlite"), "--export", export])
+        self.assertEqual(code, 0)
+        self.assertIn("Nothing was lost or doubled.", out.getvalue())
+
+
+class CompareWithWebsite(Folder):
+    def test_the_same_pump_events_from_both_feeds_match_and_a_difference_shows(self):
+        events = [basal(seq, f"2026-12-01 08:{5 * i:02d}:00", 800 + 10 * i)
+                  for i, seq in enumerate(range(100, 106))]
+        # The website fetched these events through the engine too.
+        website = self.path("website.sqlite")
+        feed.record_pump_history(website, TZ, json.dumps(events + [
+            basal(106, "2026-12-01 08:30:00", 900)]))
+
+        same = move.compare_with_website(website, TZ, json.dumps(events), self.dir)
+        self.assertTrue(same.ok, same.text())
+        self.assertIn("The phone's pump history matches the website's.", same.text())
+
+        phone = [dict(e) for e in events]
+        phone[2]["commandedRate"] = 999
+        report = move.compare_with_website(website, TZ, json.dumps(phone), self.dir)
+        self.assertFalse(report.ok)
+        line = next(l for l in report.lines if l.startswith("basal_events"))
+        self.assertEqual(line.split()[-4:], ["6", "0", "0", "1"])
+        self.assertIn("basal_rate differs in 1 rows, first at seq_num 102: phone 0.999, website 0.82",
+                      report.text())
+
+        # An event the phone missed, inside the days it covers, shows as website-only.
+        gap = [e for e in events if e["seqNum"] != 103]
+        missed = move.compare_with_website(website, TZ, json.dumps(gap), self.dir)
+        line = next(l for l in missed.lines if l.startswith("basal_events"))
+        # The delivery before the gap then runs to the next one, so its length differs too.
+        self.assertEqual(line.split()[-4:], ["6", "0", "1", "1"])
+        self.assertIn("duration_mins differs in 1 rows, first at seq_num 102", missed.text())
+
+
+if __name__ == "__main__":
+    unittest.main()
