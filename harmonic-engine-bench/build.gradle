@@ -2,7 +2,6 @@
 // -Pharmonic.engineBench=true; see docs/phone-engine.md.
 plugins {
     id 'com.android.application'
-    id 'org.jetbrains.kotlin.android'
     id 'com.chaquo.python'
 }
 
@@ -17,7 +16,7 @@ def hostPython = providers.gradleProperty('harmonic.buildPython').getOrElse("pyt
 
 android {
     namespace 'com.harmonichq.enginebench'
-    compileSdk 36
+    compileSdk 37
 
     defaultConfig {
         applicationId 'com.harmonichq.enginebench'
@@ -38,9 +37,6 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
-    }
-    kotlinOptions {
-        jvmTarget = '11'
     }
 }
 

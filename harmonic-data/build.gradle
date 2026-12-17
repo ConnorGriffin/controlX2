@@ -2,7 +2,6 @@
 // written by the engine's own Python through Chaquopy. See docs/adr/adr-11-phone-data.md.
 plugins {
     id 'com.android.library'
-    id 'org.jetbrains.kotlin.android'
     id 'com.chaquo.python'
 }
 
@@ -10,7 +9,7 @@ apply from: rootProject.file('gradle/harmonic-engine.gradle')
 
 android {
     namespace 'com.harmonichq.data'
-    compileSdk 36
+    compileSdk 37
 
     defaultConfig {
         minSdk 26
@@ -33,9 +32,6 @@ android {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
     }
-    kotlinOptions {
-        jvmTarget = '11'
-    }
 }
 
 chaquopy {
@@ -52,7 +48,7 @@ chaquopy {
 }
 
 // The device tests run the engine on a copy of its synthetic database.
-android.sourceSets.androidTest.assets.srcDir(harmonicEngine.assets)
+android.sourceSets.androidTest.assets.srcDir(harmonicEngine.assets.get().asFile)
 
 tasks.configureEach { task ->
     if ((task.name.contains('Python') || task.name.contains('AndroidTestAssets'))
