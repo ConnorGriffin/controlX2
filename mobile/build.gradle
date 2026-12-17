@@ -95,8 +95,7 @@ android {
     }
 }
 
-// Roborazzi preview tests are defined manually in
-// src/test/java/.../snapshots/ComposePreviewSnapshotTests.kt
+// Harmonic's picture tests live in harmonic-ui; mobile has none since ControlX2's screens were removed.
 
 // Resolve build_time + build_version once at configuration time, keyed on the
 // HEAD commit. `providers.exec` is the config-cache-safe API; the previous
