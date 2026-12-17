@@ -71,8 +71,11 @@ jobs:
 
       # Cache the Robolectric framework jars across runs. Key includes the
       # workflow file hash so a change to the version list invalidates it.
-      - name: Cache Robolectric jars
-        uses: actions/cache@v4
+      # Restored here and saved right after the download, not at the end of the job:
+      # a job whose tests fail still keeps the jars for the next run.
+      - name: Restore Robolectric jars
+        id: robolectric-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.robolectric
           key: robolectric-jars-${{ runner.os }}-${{ hashFiles('.github/workflows/android.yml') }}
@@ -80,6 +83,10 @@ jobs:
             robolectric-jars-${{ runner.os }}-
 
       - name: Download Robolectric jars
+        # A stalled download used to hold the job for over an hour. Each jar now
+        # gives up when it moves under 100 kB/s for 30 s or takes over 5 minutes,
+        # and is retried; the step as a whole stops at 20 minutes.
+        timeout-minutes: 20
         # The unit tests set `robolectric.offline=true` on CI and expect the
         # framework jars at ~/.robolectric/. If a download is silently
         # corrupt (e.g. Maven Central serves a 404 HTML page), Robolectric
@@ -119,6 +126,7 @@ jobs:
             fi
             echo "Downloading $v"
             curl -L --fail --retry 5 --retry-delay 10 --retry-all-errors \
+              --connect-timeout 30 --speed-limit 100000 --speed-time 30 --max-time 300 \
               -o "$jar" \
               "https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/$v/android-all-instrumented-$v.jar"
             size=$(stat -c%s "$jar")
@@ -129,6 +137,13 @@ jobs:
             fi
             echo "  OK: $size bytes"
           done
+
+      - name: Save Robolectric jars
+        if: steps.robolectric-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.robolectric
+          key: ${{ steps.robolectric-cache.outputs.cache-primary-key }}
 
       - name: Assemble Release & Test
         # Single Gradle invocation:
