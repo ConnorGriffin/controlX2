@@ -108,7 +108,7 @@ fun OverviewPage(overview: OverviewLink, onSettings: () -> Unit, scroll: ScrollS
                 Spacer(Modifier.height(12.dp))
                 BolusReviewCard(answer.insulin)
             } else if (working) {
-                Working("Overview", above = 48.dp)
+                Working(above = 48.dp)
             } else {
                 // Before the first answer: the shapes of the first three cards, nothing in them.
                 listOf(233.dp, 87.dp, 230.dp).forEachIndexed { i, h ->

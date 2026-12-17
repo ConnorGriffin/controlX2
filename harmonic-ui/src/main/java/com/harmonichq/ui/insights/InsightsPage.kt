@@ -115,7 +115,7 @@ fun InsightsPage(
         Column(Modifier.fillMaxSize()) {
             TopBar("Insights", onSettings, updating = model != null && link.updating)
             if (model == null) {
-                if (link.updating) Working("Insights")
+                if (link.updating) Working()
                 return@Column
             }
             val shown = model.suggestions.map { it.subject }

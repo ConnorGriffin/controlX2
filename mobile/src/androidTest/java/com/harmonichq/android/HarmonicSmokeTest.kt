@@ -104,7 +104,7 @@ class HarmonicSmokeTest {
             assertTrue("the engine failed on $tab:\n" + engineErrors.joinToString("\n\n"), engineErrors.isEmpty())
         }
         if (engine) {
-            rule.waitUntilDoesNotExist(hasText("Updating") or hasText("Working out", substring = true), timeoutMillis = ANSWER_WAIT_MS)
+            rule.waitUntilDoesNotExist(hasText("Updating") or hasText("Processing data"), timeoutMillis = ANSWER_WAIT_MS)
             assertTrue("the engine failed on $tab:\n" + engineErrors.joinToString("\n\n"), engineErrors.isEmpty())
         }
     }

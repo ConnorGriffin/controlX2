@@ -10,11 +10,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.github.takahirom.roborazzi.captureRoboImage
 import com.harmonichq.ui.components.Badge
 import com.harmonichq.ui.components.BottomBar
 import com.harmonichq.ui.components.Tab
@@ -102,6 +100,6 @@ class OverviewPictureTests {
         val name = Throwable().stackTrace.first { it.className == javaClass.name && it.methodName.startsWith("overview_") }.methodName
         val path = "src/test/snapshots/roborazzi/OverviewPictureTests/$name.png"
         File(path).parentFile?.mkdirs()
-        rule.onRoot().captureRoboImage(filePath = path)
+        rule.picture(path)
     }
 }
