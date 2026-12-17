@@ -36,6 +36,9 @@ import com.harmonichq.ui.components.HarmonicCard
 import com.harmonichq.ui.components.HarmonicPanel
 import com.harmonichq.ui.components.Tab
 import com.harmonichq.ui.components.TopBar
+import com.harmonichq.ui.dexcom.DexcomAccount
+import com.harmonichq.ui.dexcom.DexcomPage
+import com.harmonichq.ui.dexcom.FakeDexcom
 import com.harmonichq.ui.pump.BeforeYouPairPage
 import com.harmonichq.ui.pump.FakePump
 import com.harmonichq.ui.pump.Made
@@ -100,11 +103,22 @@ class HarmonicPictureTests {
     @Test fun pair_couldNotConnect() = pair(Pairing.CouldNotConnect)
     @Test fun pair_longCode() = pair(Pairing.Ready, "A1B2C3D4E5", long = true)
 
-    // Settings, as s1-settings.png draws it, when one stops, and as the app shows it today: Dexcom
-    // and Watch hidden until A2 and A6 wire them up.
-    @Test fun settings_working() = settings(SettingsStatus(ServiceState.Working("3 min ago"), ServiceState.Working("Connected"), ServiceState.Working("Synced 2:05 PM")))
-    @Test fun settings_stopped() = settings(SettingsStatus(ServiceState.Working("3 min ago"), ServiceState.Working("Connected"), ServiceState.Stopped("Not synced")))
-    @Test fun settings_today() = settings(SettingsStatus(tandemSource = ServiceState.Working("Off")))
+    // Settings, as s1-settings.png draws it, when one stops, and as the app shows it today: Watch
+    // hidden until A6 wires it up.
+    @Test fun settings_working() = settings(SettingsStatus(ServiceState.Working("Connected"), ServiceState.Working("Synced 2:05 PM")), FakeDexcom.signedIn())
+    @Test fun settings_stopped() = settings(SettingsStatus(ServiceState.Working("Connected"), ServiceState.Stopped("Not synced")), FakeDexcom.signedIn())
+    @Test fun settings_today() = settings(SettingsStatus(tandemSource = ServiceState.Working("Off")), DexcomAccount.SignedOut())
+    @Test fun settings_dexcomWrongPassword() = settings(SettingsStatus(tandemSource = ServiceState.Working("Off")), DexcomAccount.WrongPassword(FakeDexcom.USERNAME))
+
+    // Dexcom, as dx1-dexcom.png draws it: signed out, signed in, and a refused password.
+    @Test fun dexcom_signedOut() = dexcom(FakeDexcom()) {
+        rule.onNodeWithContentDescription("Username").performTextInput(FakeDexcom.USERNAME)
+        rule.onNodeWithContentDescription("Password").performTextInput("made-up-1")
+        // Leave no box focused, as the picture draws them.
+        rule.runOnIdle { focus.clearFocus() }
+    }
+    @Test fun dexcom_signedIn() = dexcom(FakeDexcom(FakeDexcom.signedIn()))
+    @Test fun dexcom_wrongPassword() = dexcom(FakeDexcom(DexcomAccount.WrongPassword(FakeDexcom.USERNAME)))
     @Test fun settings_glossary() = page { GlossaryPage(onBack = {}) }
 
     // The shared parts, each on a 360 x 780 dark screen where it sits.
@@ -203,9 +217,22 @@ class HarmonicPictureTests {
         save()
     }
 
-    private fun settings(status: SettingsStatus) {
-        rule.setContent { HarmonicApp(pump = FakePump(Made.connected), settings = { status }) { Text("ControlX2") } }
+    private fun settings(status: SettingsStatus, dexcom: DexcomAccount) {
+        rule.setContent { HarmonicApp(pump = FakePump(Made.connected), dexcom = FakeDexcom(dexcom), settings = { status }) { Text("ControlX2") } }
         rule.onNodeWithContentDescription("Settings").performClick()
+        save()
+    }
+
+    private lateinit var focus: androidx.compose.ui.focus.FocusManager
+
+    private fun dexcom(dexcom: FakeDexcom, then: () -> Unit = {}) {
+        rule.setContent {
+            focus = androidx.compose.ui.platform.LocalFocusManager.current
+            HarmonicTheme {
+                Box(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) { DexcomPage(dexcom, onBack = {}) }
+            }
+        }
+        then()
         save()
     }
 
@@ -233,7 +260,7 @@ class HarmonicPictureTests {
         save()
     }
 
-    private val Prefixes = listOf("shell_", "part_", "pump_", "pair_", "settings_")
+    private val Prefixes = listOf("shell_", "part_", "pump_", "pair_", "settings_", "dexcom_")
 
     private fun save() {
         rule.waitForIdle()

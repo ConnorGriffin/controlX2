@@ -242,9 +242,9 @@ class PumpScreensTest {
 
     @Test
     fun aStoppedServiceShowsItsState() {
-        open(FakePump(), settings = { SettingsStatus(dexcom = ServiceState.Working("3 min ago"), tandemSource = ServiceState.Stopped("Not synced")) })
+        open(FakePump(), settings = { SettingsStatus(watch = ServiceState.Working("Connected"), tandemSource = ServiceState.Stopped("Not synced")) })
         rule.onNodeWithContentDescription("Settings").performClick()
-        rule.onNodeWithText("Dexcom").assertHasNoClickAction()
+        rule.onNodeWithText("Watch").assertHasNoClickAction()
         rule.onNodeWithText("Not synced").assertExists()
     }
 

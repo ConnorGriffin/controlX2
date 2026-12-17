@@ -19,6 +19,7 @@ Frames: 360 x 780 dp (Samsung S22), dark theme. The pictures are the dark theme;
 - Overview — owns: the 14, 30 and 90 day numbers. Nothing to act on.
 - Pump — owns: pump alerts, insulin left, battery, Control-IQ, the active profile, sensor, connection and pairing. Read only: Connor's pump is a t:slim X2, and the app offers it remote bolus and nothing else (`sections/Actions.kt:218`). Not here: bolus, which lives on Now.
 - Settings — owns: app settings, accounts, glossary.
+- Dexcom — opened from Settings. Owns: signing in to and out of Dexcom, the signed-in account and the last reading's age.
 
 - Bolus — a panel that slides up over Now, in two steps. Owns: working out and delivering a bolus. Its title and its button name the job.
 - Log carbs — a panel that slides up over Now. Owns: recording carbs eaten without a bolus. Its title and its button name the job.
@@ -78,6 +79,7 @@ Read 2026-12-16 from developer.android.com. Lines marked (ours) are our reading,
 - 2026-12-16 Connor, Now when low and with an old reading: "I like them". Low: number, arrow, end of the line and its dot red. Old reading, up to 30 minutes: grey number and arrow, amber age, solid dot at the last reading, dotted trail to a hollow ring at now. Picture: `mockups/now/p14-low-old.png`.
 - 2026-12-16 Connor, Pair pump: "Yep, that's good." Steps on the pump, six code boxes, connects after the last digit; "Code didn't work" clears the boxes; a 16-character code swaps to one long field. He asked for instructions to unpair and stop the Tandem app first (next entry). Picture: `mockups/now/m2-pair.png`.
 - 2026-12-16 Connor, Before you pair: "Yes, that covers it". A page ahead of Pair pump: Stop the t:slim app (Open goes to its Android app settings, he taps Force stop), Unpair the pump (Open goes to Bluetooth settings), Unpair Device on the pump, Next directly under the steps. Picture: `mockups/now/m3-before.png`, left.
+- 2026-12-16 Connor, the Dexcom page: "yep that's fine". Opened from Settings → Dexcom. Signed out: Username and Password, then Sign in. Signed in: a card with Account and Last reading ("3 min ago"), then Sign out. Password refused: amber "Wrong password" above the boxes, the username kept, the password emptied and its box highlighted. Settings' Dexcom row reads the last reading's age, or "Not signed in". Picture: `mockups/now/dx1-dexcom.png`.
 
 ## Review findings, 2026-12-16 (cold critique, one pass; 12 findings)
 Fixed in the pictures: the old-reading dot now sits at its number; Pump's 7:30 AM carb ratio matches the Bolus recap; the Open buttons are 48 dp.

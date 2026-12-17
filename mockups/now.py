@@ -462,3 +462,15 @@ def bolus_bg(kind):
         back = amber(); front = front.replace(lab, f'<i>Blood sugar</i><b style="font-size:20px;font-weight:500;color:{AMBER}">No reading</b>').replace("6.7 <u>U</u>", "4.5 <u>U</u>")
     return back[:-6] + front
 shoot("p16-bg", [("Old reading", bolus_bg("old")), ("No reading", bolus_bg("none"))])
+def dexcom(state):
+    head = f'<div class="sb"><span>2:30</span><span>100%</span></div><div class="bar" style="padding-left:4px;justify-content:flex-start;gap:4px"><div class="ib">{icon("back", 24, INK)}</div>Dexcom</div>'
+    field = lambda label, val, on=False, dots=False: f'<div style="font-size:15px;color:{META};margin:16px 0 8px">{label}</div><div style="height:56px;border-radius:12px;background:{RAIL};border:2px solid {BLUE if on else RULE};display:flex;align-items:center;padding:0 16px;font-size:17px;{"letter-spacing:3px" if dots else ""}">{val}</div>'
+    row = lambda n, v, last=False: f'<div style="display:flex;align-items:center;height:60px;font-size:17px;{"" if last else f"border-bottom:1px solid {RULE}"}"><span style="flex:1">{n}</span><span style="color:{META};font-size:15px">{v}</span></div>'
+    if state == "in":
+        body = f'<div style="background:{SURF};border-radius:16px;padding:0 16px;margin-top:4px">' + row("Account", "pat.example") + row("Last reading", "3 min ago", True) + f'</div><div class="btn q" style="flex:none;margin-top:20px">Sign out</div>'
+    else:
+        bad = state == "bad"
+        msg = f'<div style="color:{AMBER};font-weight:500;font-size:15px;margin-top:4px">Wrong password</div>' if bad else ""
+        body = msg + field("Username", "pat.example") + field("Password", "" if bad else "•"*10, on=bad, dots=True) + f'<div class="btn p" style="flex:none;margin-top:24px">Sign in</div>'
+    return f'<div class="ph">{head}<div class="main">{body}</div></div>'
+shoot("dx1-dexcom", [("Signed out", dexcom("out")), ("Signed in", dexcom("in")), ("Password refused", dexcom("bad"))])

@@ -23,6 +23,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import com.harmonichq.ui.shell.HarmonicApp
 import com.harmonichq.android.ControlX2PumpLink
+import com.harmonichq.android.GlucoseDexcomLink
 import com.harmonichq.android.harmonicSettings
 import com.harmonichq.android.shareProblemReport
 import com.harmonichq.ui.pump.Pairing
@@ -183,7 +184,7 @@ class MainActivity : ComponentActivity() {
         val pump = ControlX2PumpLink.of(this, dataStore, historyLogViewModel.latestItemsForType(CartridgeFilledHistoryLog::class.java, 1))
         val resumePairing = savedInstanceState == null && pump.pairing == Pairing.Connecting
         setContent { HarmonicApp(openControlX2 = sheetLaunchRequestState.value != null, openPairing = resumePairing,
-            pump = pump, settings = { harmonicSettings(Prefs(applicationContext)) }, onProblemReport = { shareProblemReport(this) }) {
+            pump = pump, dexcom = GlucoseDexcomLink.of(this), settings = { harmonicSettings(Prefs(applicationContext)) }, onProblemReport = { shareProblemReport(this) }) {
             MobileApp(
                 startDestination = startDestination,
                 sendMessage = { path, message -> sendMessage(path, message) },

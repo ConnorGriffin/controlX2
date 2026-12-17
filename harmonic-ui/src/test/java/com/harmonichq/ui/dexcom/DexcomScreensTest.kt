@@ -1,0 +1,156 @@
+package com.harmonichq.ui.dexcom
+
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.harmonichq.ui.pump.FakePump
+import com.harmonichq.ui.shell.HarmonicApp
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/** Settings → Dexcom, driven through the shell as he would use it, against a fake account. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35], qualifiers = "w360dp-h780dp-night-xhdpi")
+class DexcomScreensTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private fun open(dexcom: FakeDexcom) = rule.setContent {
+        HarmonicApp(pump = FakePump(), dexcom = dexcom) { Text("ControlX2 screens") }
+    }
+
+    private fun openDexcom(dexcom: FakeDexcom) {
+        open(dexcom)
+        rule.onNodeWithContentDescription("Settings").performClick()
+        rule.onNodeWithText("Dexcom").performClick()
+    }
+
+    private fun typed(field: String) = rule.onNodeWithContentDescription(field).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
+    @Test
+    fun settingsShowsNotSignedIn() {
+        open(FakeDexcom())
+        rule.onNodeWithContentDescription("Settings").performClick()
+        rule.onNodeWithText("Not signed in").assertExists()
+    }
+
+    @Test
+    fun settingsShowsTheLastReadingsAge() {
+        open(FakeDexcom(FakeDexcom.signedIn(minutesAgo = 3)))
+        rule.onNodeWithContentDescription("Settings").performClick()
+        rule.onNodeWithText("3 min ago").assertExists()
+    }
+
+    @Test
+    fun settingsShowsAWrongPassword() {
+        open(FakeDexcom(DexcomAccount.WrongPassword(FakeDexcom.USERNAME)))
+        rule.onNodeWithContentDescription("Settings").performClick()
+        rule.onNodeWithText("Wrong password").assertExists()
+    }
+
+    @Test
+    fun settingsHidesDexcomWhenItIsNotWiredUp() {
+        rule.setContent { HarmonicApp(pump = FakePump()) { Text("ControlX2 screens") } }
+        rule.onNodeWithContentDescription("Settings").performClick()
+        rule.onNodeWithText("Dexcom").assertDoesNotExist()
+    }
+
+    @Test
+    fun signInSendsTheUsernameAndPassword() {
+        val dexcom = FakeDexcom()
+        openDexcom(dexcom)
+        rule.onNodeWithContentDescription("Username").performTextInput(FakeDexcom.USERNAME)
+        rule.onNodeWithContentDescription("Password").performTextInput("made-up-1")
+        rule.onNodeWithText("Sign in").performClick()
+        assertEquals(listOf(FakeDexcom.USERNAME to "made-up-1"), dexcom.signIns)
+        // While Dexcom answers, a second tap sends nothing.
+        rule.onNodeWithText("Sign in").assertIsNotEnabled()
+    }
+
+    @Test
+    fun signInWithAnEmptyBoxSendsNothing() {
+        val dexcom = FakeDexcom()
+        openDexcom(dexcom)
+        rule.onNodeWithContentDescription("Username").performTextInput(FakeDexcom.USERNAME)
+        rule.onNodeWithText("Sign in").performClick()
+        assertEquals(emptyList<Pair<String, String>>(), dexcom.signIns)
+    }
+
+    @Test
+    fun signedInShowsTheAccountAndLastReading() {
+        val dexcom = FakeDexcom()
+        openDexcom(dexcom)
+        rule.onNodeWithContentDescription("Username").performTextInput(FakeDexcom.USERNAME)
+        rule.onNodeWithContentDescription("Password").performTextInput("made-up-1")
+        rule.onNodeWithText("Sign in").performClick()
+        dexcom.answer(FakeDexcom.signedIn(minutesAgo = 3))
+        rule.onNodeWithText("Account").assertExists()
+        rule.onNodeWithText(FakeDexcom.USERNAME).assertExists()
+        rule.onNodeWithText("Last reading").assertExists()
+        rule.onNodeWithText("3 min ago").assertExists()
+        rule.onNodeWithContentDescription("Password").assertDoesNotExist()
+    }
+
+    @Test
+    fun signedInWithNoReadingYetSaysNoReading() {
+        openDexcom(FakeDexcom(DexcomAccount.SignedIn(FakeDexcom.USERNAME, lastReading = null)))
+        rule.onNodeWithText("No reading").assertExists()
+    }
+
+    @Test
+    fun aWrongPasswordKeepsTheUsernameAndEmptiesThePassword() {
+        val dexcom = FakeDexcom()
+        openDexcom(dexcom)
+        rule.onNodeWithText("Wrong password").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Username").performTextInput(FakeDexcom.USERNAME)
+        rule.onNodeWithContentDescription("Password").performTextInput("made-up-1")
+        rule.onNodeWithText("Sign in").performClick()
+        dexcom.answer(DexcomAccount.WrongPassword(FakeDexcom.USERNAME))
+        rule.onNodeWithText("Wrong password").assertExists()
+        assertEquals(FakeDexcom.USERNAME, typed("Username"))
+        assertEquals("", typed("Password"))
+        rule.onNodeWithContentDescription("Password").assertIsFocused()
+
+        // A second wrong password empties the box again, though the answer is the same.
+        rule.onNodeWithContentDescription("Password").performTextInput("made-up-2")
+        rule.onNodeWithText("Sign in").performClick()
+        dexcom.answer(DexcomAccount.WrongPassword(FakeDexcom.USERNAME))
+        assertEquals("", typed("Password"))
+        assertEquals(2, dexcom.signIns.size)
+    }
+
+    @Test
+    fun aRefusalFoundLaterOpensWithTheUsernameFilledIn() {
+        openDexcom(FakeDexcom(DexcomAccount.WrongPassword(FakeDexcom.USERNAME)))
+        rule.onNodeWithText("Wrong password").assertExists()
+        assertEquals(FakeDexcom.USERNAME, typed("Username"))
+    }
+
+    @Test
+    fun signOutReturnsToTheSignInBoxes() {
+        val dexcom = FakeDexcom(FakeDexcom.signedIn())
+        openDexcom(dexcom)
+        rule.onNodeWithText("Sign out").performClick()
+        assertEquals(1, dexcom.signOuts)
+        rule.onNodeWithContentDescription("Username").assertExists()
+        rule.onNodeWithText("Sign in").assertExists()
+    }
+
+    @Test
+    fun backReturnsToSettings() {
+        openDexcom(FakeDexcom())
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("Glossary").assertExists()
+    }
+}

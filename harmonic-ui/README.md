@@ -10,7 +10,10 @@ This module knows nothing about ControlX2. `MainActivity` hands ControlX2's scre
 
 The Pump tab and pairing read a `PumpLink` (`pump/PumpLink.kt`). The app's one is
 `com.harmonichq.android.ControlX2PumpLink` in `:mobile`, one per process, which reads and pairs
-through ControlX2's own code; the tests use `FakePump`. Settings takes its services' states as a
+through ControlX2's own code; the tests use `FakePump`. The Dexcom page and Settings' Dexcom row
+read a `DexcomLink` (`dexcom/DexcomLink.kt`); the app's one is
+`com.harmonichq.android.GlucoseDexcomLink`, which signs in through `harmonic-glucose`, and the
+tests use `FakeDexcom`. Settings takes its services' states as a
 function it calls again whenever the app comes back to it, and Send a problem report as a callback
 (`shareProblemReport` in `:mobile`).
 
