@@ -17,7 +17,9 @@ process, and the tests use `FakeNow`. The Bolus and Log carbs panels are one per
 turning the phone keeps a request under way on screen. The Dexcom page and Settings' Dexcom row
 read a `DexcomLink` (`dexcom/DexcomLink.kt`); the app's one is
 `com.harmonichq.android.GlucoseDexcomLink`, which signs in through `harmonic-glucose`, and the
-tests use `FakeDexcom`. Settings takes its services' states as a
+tests use `FakeDexcom`. Day reads a `DayLink` (`day/DayLink.kt`): the engine's answers for a day, its navigator and its
+questions, in the shapes the engine serves them. Nothing in `:mobile` supplies one yet (A9 will), so
+Day is the bare tab until then; the tests use `FakeDay`. Settings takes its services' states as a
 function it calls again whenever the app comes back to it, and Send a problem report as a callback
 (`shareProblemReport` in `:mobile`).
 

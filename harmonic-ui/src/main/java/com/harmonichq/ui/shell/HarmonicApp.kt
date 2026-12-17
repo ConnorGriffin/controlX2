@@ -31,6 +31,11 @@ import com.harmonichq.ui.components.BottomBar
 import com.harmonichq.ui.components.NavRail
 import com.harmonichq.ui.components.Tab
 import com.harmonichq.ui.components.TopBar
+import com.harmonichq.ui.day.DayChartPage
+import com.harmonichq.ui.day.DayHost
+import com.harmonichq.ui.day.DayLink
+import com.harmonichq.ui.day.DayPage
+import com.harmonichq.ui.day.DayScreen
 import com.harmonichq.ui.dexcom.DexcomLink
 import com.harmonichq.ui.dexcom.DexcomPage
 import com.harmonichq.ui.dexcom.settingsState
@@ -57,6 +62,7 @@ private const val BEFORE_YOU_PAIR = "before-you-pair"
 private const val PAIR_PUMP = "pair-pump"
 private const val GLOSSARY = "glossary"
 private const val DEXCOM = "dexcom"
+private const val DAY_CHART = "day-chart"
 
 /**
  * Harmonic's phone app: five tabs with Now first, and Settings behind the gear.
@@ -71,6 +77,9 @@ private const val DEXCOM = "dexcom"
  * directly, for a pairing that restarted the app part way.
  *
  * [now] feeds Now with [pump], and its Bolus and Log carbs panels, which slide up over the tabs too.
+ *
+ * [day] feeds Day, its opened chart, its date picker and its Lows and Rises panel; the Day tab
+ * counts the questions still to answer.
  *
  * Settings reads [settings] when it opens and each time the app comes back to it. Its Dexcom row
  * follows [dexcom] and opens the Dexcom page; with no [dexcom] the row is hidden. Both tell a
@@ -87,6 +96,7 @@ fun HarmonicApp(
     badges: Map<Tab, Badge> = emptyMap(),
     pump: PumpLink = PumpLink.None,
     now: NowLink = NowLink.None,
+    day: DayLink = DayLink.None,
     dexcom: DexcomLink? = null,
     settings: () -> SettingsStatus = { SettingsStatus() },
     onProblemReport: () -> Unit = {},
@@ -116,7 +126,10 @@ fun HarmonicApp(
         val tab = Tab.entries.firstOrNull { it.name == entry?.destination?.route }
         val wide = LocalConfiguration.current.screenWidthDp >= 600
         val onSelect: (Tab) -> Unit = { navController.selectTab(it) }
-        val shown = if (pump.status.needsAttention) badges + (Tab.Pump to Badge.Alert) else badges - Tab.Pump
+        val pumpShown = if (pump.status.needsAttention) badges + (Tab.Pump to Badge.Alert) else badges - Tab.Pump
+        val questions = day.state.prompts.count { it.answer == null }
+        val shown = if (questions > 0) pumpShown + (Tab.Day to Badge.Count(questions)) else pumpShown
+        val dayScreen = remember(day) { DayScreen() }
         val panels = remember(now, pump) { NowPanels.of(now, pump) }
         Box(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) {
@@ -129,6 +142,7 @@ fun HarmonicApp(
                                 composable(t.name) {
                                     when (t) {
                                         Tab.Now -> NowPage(now, pump, panels, onSettings, onPump = { navController.selectTab(Tab.Pump) })
+                                        Tab.Day -> DayPage(day, dayScreen, onSettings, onChart = { navController.navigate(DAY_CHART) })
                                         Tab.Pump -> PumpPage(pump, onSettings, onPair = { navController.navigate(BEFORE_YOU_PAIR) })
                                         else -> TabPage(t, onSettings)
                                     }
@@ -181,6 +195,9 @@ fun HarmonicApp(
                                     DexcomPage(dexcom, Instant.ofEpochMilli(now.state.nowMs), onBack = { navController.popBackStack() })
                                 }
                             }
+                            composable(DAY_CHART) {
+                                DayChartPage(day, dayScreen, onClose = { navController.popBackStack() })
+                            }
                             composable(GLOSSARY) {
                                 GlossaryPage(onBack = { navController.popBackStack() })
                             }
@@ -194,6 +211,7 @@ fun HarmonicApp(
                 }
             }
             NowPanelHost(panels, now)
+            DayHost(dayScreen, day)
         }
     }
 }

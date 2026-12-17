@@ -1,0 +1,95 @@
+package com.harmonichq.ui.snapshots
+
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.Text
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.harmonichq.ui.components.Tab
+import com.harmonichq.ui.day.DayState
+import com.harmonichq.ui.day.FakeDay
+import com.harmonichq.ui.day.LOW_SAT
+import com.harmonichq.ui.day.LOW_WED
+import com.harmonichq.ui.day.RISE_THU
+import com.harmonichq.ui.day.dayState
+import com.harmonichq.ui.day.sunday
+import com.harmonichq.ui.pump.FakePump
+import com.harmonichq.ui.pump.Made
+import com.harmonichq.ui.shell.HarmonicApp
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.time.LocalTime
+
+/**
+ * Day, its opened chart, the date picker and the Lows and Rises panel in every state the design
+ * lists, at the design's 360 x 780 dp, dark, each the size of one phone in `mockups/now/`. Every
+ * reading, dose and date in them is made up.
+ */
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w360dp-h780dp-night-xhdpi")
+class DayPictureTests {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    /** `d1-day.png`, right: one low to answer. */
+    @Test fun day_lows() = day(dayState())
+    /** Today, at 2:30 PM: the line stops at the last reading and the rest of the chart is empty. */
+    @Test fun day_today() = day(dayState(day = sunday(until = LocalTime.of(14, 27))))
+    /** Every question answered: no Lows row and no count on the tab. */
+    @Test fun day_answered() = day(dayState(prompts = listOf(LOW_SAT.copy(answer = "no"))))
+    /** A low and a rise to answer: both rows, and the tab counts both. */
+    @Test fun day_lowsAndRises() = day(dayState(prompts = listOf(LOW_SAT, RISE_THU)))
+    /** Lower down: logged carbs and a site change in the day's list. */
+    @Test fun day_logged() = day(dayState(day = sunday(logged = true))) {
+        rule.onNodeWithText("Carbs").performScrollTo()
+    }
+
+    /** `d2-full.png`, right. */
+    @Test fun chart_open() = day(dayState()) { rule.onNodeWithContentDescription("Open the chart").performClick() }
+    /** The opened chart's key with logged carbs, a site change and suspends. */
+    @Test fun chart_logged() = day(dayState(day = sunday(logged = true))) { rule.onNodeWithContentDescription("Open the chart").performClick() }
+
+    /** `d3-lows.png`, left. */
+    @Test fun lows_question() = day(dayState(prompts = listOf(LOW_SAT, LOW_WED))) { rule.onNodeWithText("Lows").performClick() }
+    /** `d3-lows.png`, right. */
+    @Test fun lows_yes() = day(dayState(prompts = listOf(LOW_SAT, LOW_WED))) {
+        rule.onNodeWithText("Lows").performClick()
+        rule.onNodeWithText("Yes").performClick()
+        rule.onNodeWithContentDescription("Carbs, grams").performTextInput("15")
+    }
+    /** The second low after answering the first. */
+    @Test fun lows_second() = day(dayState(prompts = listOf(LOW_SAT, LOW_WED))) {
+        rule.onNodeWithText("Lows").performClick()
+        rule.onNodeWithText("No").performClick()
+    }
+    /** A rise: no False low. */
+    @Test fun rises_question() = day(dayState(prompts = listOf(LOW_SAT, RISE_THU))) { rule.onNodeWithText("Rises").performClick() }
+
+    /** `d7-views.png`, A. */
+    @Test fun picker_weeks() = day(dayState()) { rule.onNodeWithText("Sun 25 May").performClick() }
+
+    private fun day(state: DayState, act: (FakeDay) -> Unit = {}) {
+        val link = FakeDay(state)
+        rule.setContent { HarmonicApp(pump = FakePump(Made.connected), day = link) { Text("ControlX2") } }
+        rule.onNodeWithText(Tab.Day.title).performClick()
+        rule.waitForIdle()
+        act(link)
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
+        val name = Throwable().stackTrace.first { it.className == javaClass.name && it.methodName.contains('_') }.methodName
+        val path = "src/test/snapshots/roborazzi/DayPictureTests/$name.png"
+        File(path).parentFile?.mkdirs()
+        rule.onRoot().captureRoboImage(filePath = path)
+    }
+}

@@ -1,0 +1,195 @@
+package com.harmonichq.ui.day
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.YearMonth
+import kotlin.math.exp
+import kotlin.math.roundToInt
+import kotlin.random.Random
+
+/**
+ * Day with made-up answers in the engine's shapes. It records what it is asked. A day it is
+ * asked to open is answered from [later] only when [answerLater] says so, so a test can see what
+ * stays on screen meanwhile. An answer marks its prompt answered, as the engine's store does.
+ */
+class FakeDay(state: DayState) : DayLink {
+    override var state by mutableStateOf(state)
+    val opened = mutableListOf<LocalDate>()
+    val months = mutableListOf<YearMonth>()
+    val answers = mutableListOf<Pair<Prompt, PromptAnswer>>()
+    /** Answers held back until [answerLater]. */
+    val later = mutableMapOf<LocalDate, DayAnswer>()
+
+    override fun open(date: LocalDate) {
+        opened += date
+    }
+
+    override fun month(month: YearMonth) {
+        months += month
+    }
+
+    override fun answer(prompt: Prompt, answer: PromptAnswer) {
+        answers += prompt to answer
+        state = state.copy(prompts = state.prompts.map { if (it == prompt) it.copy(answer = answer.wire) else it })
+    }
+
+    fun answerLater(date: LocalDate) {
+        state = state.copy(days = state.days + (date to later.getValue(date)))
+    }
+}
+
+/** The pictures' day: Sunday 25 May. */
+val SUNDAY: LocalDate = LocalDate.of(2025, 5, 25)
+
+/**
+ * The pictures' Sun 25 May: in range overnight, a meal at 6:55, a gap in the sensor from 9:00
+ * to 11:15, highs through the afternoon, a suspend at 11:06, a late bolus counted at 1:10 PM,
+ * and sleep to 7:00 and from 11:00 PM. With [until], the readings stop there, as today's do.
+ */
+fun sunday(until: LocalTime? = null, logged: Boolean = false): DayAnswer {
+    val date = SUNDAY
+    val at = { h: Double -> date.atStartOfDay().plusSeconds((h * 3600).roundToInt().toLong()) }
+    val keys = listOf(0.0 to 98, 3.0 to 102, 6.0 to 96, 7.2 to 112, 8.8 to 176, 10.0 to 168, 11.6 to 112, 13.0 to 92, 14.0 to 132, 15.0 to 214, 17.4 to 220, 18.8 to 164, 20.4 to 204, 22.0 to 150, 23.0 to 166, 24.0 to 196)
+    fun bg(h: Double): Double {
+        val (a, b) = keys.zipWithNext().first { (a, b) -> h >= a.first && h <= b.first }
+        var f = (h - a.first) / (b.first - a.first)
+        f = f * f * (3 - 2 * f)
+        return a.second + (b.second - a.second) * f
+    }
+    val cgm = (0 until 288).map { it * 5 / 60.0 }
+        .filter { it < 9.0 || it >= 11.25 }
+        .filter { until == null || at(it).toLocalTime() <= until }
+        .map { Cgm(at(it), Math.round(bg(it)).toDouble()) }
+    val boluses = listOf(
+        Bolus(at(6 + 55 / 60.0), 1.86, 13.0, 98.0, false),
+        Bolus(at(8 + 20 / 60.0), 1.30, 0.0, 176.0, false),
+        Bolus(at(10 + 20 / 60.0), 1.39, null, null, false),
+        Bolus(at(13 + 12 / 60.0), 6.40, 45.0, 96.0, false),
+        Bolus(at(14 + 50 / 60.0), 2.85, 20.0, 205.0, false),
+        Bolus(at(16 + 20 / 60.0), 1.10, 0.0, 218.0, false),
+        Bolus(at(18 + 35 / 60.0), 4.20, 30.0, 170.0, false),
+        Bolus(at(21 + 20 / 60.0), 2.10, 15.0, 172.0, false),
+    ).filter { until == null || it.t.toLocalTime() <= until }
+    val random = Random(4)
+    val basal = (0 until 72).flatMap { i ->
+        val h = i / 3.0
+        if (until != null && at(h).toLocalTime() > until) return@flatMap emptyList()
+        val v = bg(h)
+        val diff = (if (v < 118) -1 else 1) * (0.1 + random.nextDouble() * 0.35 + if (v > 195) 0.3 else 0.0)
+        if (h >= 11.0 && h < 11.4) {
+            listOf(Basal(at(11.0), "control-iq", 6.0, 0.85, 0.85), Basal(at(11.1), "control-iq suspension", 14.0, 0.0, null))
+        } else {
+            listOf(Basal(at(h), "control-iq", 20.0, (0.85 + diff).coerceAtLeast(0.05), 0.85))
+        }
+    }
+    val pumpEvents = if (logged) listOf(PumpEvent(at(9.5), PumpEvent.SITE_CHANGE, null)) else emptyList()
+    val carbs = if (logged) listOf(CarbEntry(1, at(11 + 40 / 60.0), 16.0, "estimated", "manual")) else emptyList()
+    return DayAnswer(
+        date = date,
+        timeline = Timeline(
+            cgm = cgm,
+            boluses = boluses,
+            basal = basal,
+            pumpEvents = pumpEvents,
+            sleepWindows = listOf(Span(date.atStartOfDay(), at(7.0)), Span(at(23.0), date.plusDays(1).atStartOfDay())),
+            insulinTotals = InsulinTotals(basal = 29.4, meal = 22.1, correction = 4.2, controlIqBolus = 6.8, total = 62.4, basalProgrammed = 20.4),
+        ),
+        carbEntries = carbs,
+        findings = listOf(Finding(at(13 + 10 / 60.0), "meal", 92.0, listOf(Lever("late-bolus", "Late bolus")))),
+    )
+}
+
+/** A quieter Saturday 24 May, for picking another day. */
+fun saturday(): DayAnswer {
+    val date = SUNDAY.minusDays(1)
+    val s = sunday()
+    val shift = { t: LocalDateTime -> t.minusDays(1) }
+    return DayAnswer(
+        date = date,
+        timeline = s.timeline.copy(
+            cgm = s.timeline.cgm.map { Cgm(shift(it.t), it.bg * 0.85 + 12) },
+            boluses = s.timeline.boluses.take(3).map { it.copy(t = shift(it.t)) },
+            basal = s.timeline.basal.map { it.copy(t = shift(it.t)) },
+            sleepWindows = s.timeline.sleepWindows.map { Span(shift(it.start), shift(it.end)) },
+            insulinTotals = InsulinTotals(27.9, 14.6, 2.7, 4.1, 49.3, 20.4),
+        ),
+        carbEntries = emptyList(),
+        findings = emptyList(),
+    )
+}
+
+/** The low of the pictures' panel: Sat 24 May, 10:35 PM, 60. */
+val LOW_SAT = low(LocalDateTime.of(2025, 5, 24, 22, 35), 60)
+/** A second low: Wed 21 May, 3:10 AM, 64. */
+val LOW_WED = low(LocalDateTime.of(2025, 5, 21, 3, 10), 64)
+/** A rise never bolused for: Thu 22 May, 1:40 PM, 236. */
+val RISE_THU = rise(LocalDateTime.of(2025, 5, 22, 13, 40), 236)
+
+/** A low at [nadir] mg/dL, its readings two hours either side shaped as in the picture. */
+fun low(at: LocalDateTime, nadir: Int): Prompt {
+    val keys = listOf(0.0 to 104.0, 0.5 to 92.0, 1.0 to 80.0, 1.5 to 69.0, 2.0 to nadir.toDouble(), 2.3 to 72.0, 2.6 to 100.0, 3.0 to 134.0, 3.5 to 148.0, 4.0 to 150.0)
+    return prompt(Prompt.LOW, at, nadir, keys, "Did you eat carbs to treat this low?")
+}
+
+/** A rise to [peak] mg/dL after a meal with no bolus. */
+fun rise(at: LocalDateTime, peak: Int): Prompt {
+    val keys = listOf(0.0 to 118.0, 0.5 to 116.0, 1.0 to 124.0, 1.5 to 168.0, 2.0 to peak.toDouble(), 2.5 to 224.0, 3.0 to 196.0, 3.5 to 172.0, 4.0 to 160.0)
+    return prompt(Prompt.RISE, at, peak, keys, "Did you eat without a bolus?")
+}
+
+private fun prompt(detector: String, at: LocalDateTime, key: Int, keys: List<Pair<Double, Double>>, question: String): Prompt {
+    val start = at.minusHours(2)
+    val cgm = (0..48).map { i ->
+        val h = i * 5 / 60.0
+        val (a, b) = keys.zipWithNext().first { (a, b) -> h >= a.first && h <= b.first }
+        val f = (h - a.first) / (b.first - a.first)
+        Cgm(start.plusMinutes(i * 5L), Math.round(a.second + (b.second - a.second) * f).toDouble())
+    }
+    return Prompt(detector, at.minusMinutes(25), key.toDouble(), at, question, null, 1.0, cgm, null)
+}
+
+/**
+ * The navigator for April and May: readings every day from 28 April to 25 May, one line wandering
+ * through meals with now and then a high or a low, as in the picker's picture. A month runs from a
+ * week before it to a week after.
+ */
+fun navigator(today: LocalDate = SUNDAY): Map<YearMonth, DayNavigator> {
+    val first = LocalDate.of(2025, 3, 24)
+    val random = Random(21)
+    val curves = mutableMapOf<LocalDate, List<CurvePoint>>()
+    var g = 120.0
+    var d = first
+    while (d <= today) {
+        val bad = random.nextDouble(0.0, 0.6)
+        val peaks = listOf(random.nextDouble(7.0, 9.5) to 45 + 190 * bad * random.nextDouble(), random.nextDouble(12.0, 14.5) to 50 + 170 * bad, random.nextDouble(18.0, 20.5) to 45 + 230 * bad * random.nextDouble(0.5, 1.0))
+        val dip = if (random.nextDouble() < 0.5) listOf(3.5, 16.5, 22.8)[random.nextInt(3)] else null
+        curves[d] = (0 until 48).map { k ->
+            val h = k / 2.0
+            val v = 108 + peaks.sumOf { (c, a) -> a * exp(-((h - c) / 1.5) * ((h - c) / 1.5)) } - (if (dip != null) 62 * exp(-((h - dip) / 0.8) * ((h - dip) / 0.8)) else 0.0) + random.nextDouble(-5.0, 5.0)
+            g += (v - g) * 0.75
+            CurvePoint(k / 48.0, Math.round(g.coerceIn(52.0, 285.0)).toDouble())
+        }
+        d = d.plusDays(1)
+    }
+    return listOf(YearMonth.of(2025, 4), YearMonth.of(2025, 5)).associateWith { m ->
+        val days = generateSequence(m.atDay(1).minusDays(7)) { it.plusDays(1) }.takeWhile { it <= m.atEndOfMonth().plusDays(7) }.map { day ->
+            val curve = curves[day].orEmpty()
+            NavigatorDay(day, curve.isNotEmpty(), 0, 0, 0, curve)
+        }.toList()
+        DayNavigator(m, days)
+    }
+}
+
+/** Day as the pictures show it, with [prompts] still to answer. */
+fun dayState(prompts: List<Prompt> = listOf(LOW_SAT), day: DayAnswer = sunday()) = DayState(
+    today = SUNDAY,
+    latest = SUNDAY,
+    first = YearMonth.of(2025, 3),
+    days = mapOf(day.date to day),
+    navigator = navigator(),
+    prompts = prompts,
+)
