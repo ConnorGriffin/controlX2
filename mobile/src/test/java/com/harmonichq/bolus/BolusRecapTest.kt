@@ -58,6 +58,8 @@ class BolusRecapTest {
             override suspend fun check(bolusId: String) = error("not sent")
             override suspend fun cancel(bolusId: String) = error("not sent")
             override suspend fun logCarbs(grams: Int) = error("not sent")
+            override suspend fun deliver(suggestion: com.harmonichq.ui.now.Suggestion) = error("not sent")
+            override fun dismiss(suggestion: com.harmonichq.ui.now.Suggestion) {}
         }
         val pump = object : PumpLink by PumpLink.None {
             // Now's own On board is left out, so the only units on screen are the panel's.

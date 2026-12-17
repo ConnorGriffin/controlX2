@@ -16,6 +16,7 @@ import com.harmonichq.glucose.Glucose
 import com.harmonichq.glucose.GlucoseFeed
 import com.harmonichq.ui.now.NowLink
 import com.harmonichq.ui.now.NowState
+import com.harmonichq.ui.now.Suggestion
 import com.jwoglom.controlx2.Prefs
 import com.jwoglom.controlx2.db.historylog.HistoryLogItem
 import com.jwoglom.controlx2.DataStore
@@ -90,6 +91,9 @@ class ControlX2Now(
             Answer(id, Outcome.NOT_LOGGED)
         }
     }
+
+    override suspend fun deliver(suggestion: Suggestion): Answer? = null
+    override fun dismiss(suggestion: Suggestion) {}
 
     /**
      * Sends one new request, [cannot] when the bolus layer's log cannot be read, then reads the

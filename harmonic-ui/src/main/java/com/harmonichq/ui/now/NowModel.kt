@@ -70,6 +70,9 @@ internal class NowModel(val state: NowState, val pump: PumpStatus) {
         else -> Offer.CheckAgain
     }
 
+    /** Deliver on a suggestion can be tapped only where Bolus could: offered, the pump connected, delivery on. */
+    val deliverable: Boolean = offer == Offer.Bolus && pump.connected && state.bolusAllowed
+
     /** The middle cell: the bolus in progress, or the last bolus while it still counts. */
     val bolusCell: Cell? = when (offer) {
         Offer.CancelBolus -> Cell("Bolus sent", hundredths(state.bolus!!.hundredths), "U")

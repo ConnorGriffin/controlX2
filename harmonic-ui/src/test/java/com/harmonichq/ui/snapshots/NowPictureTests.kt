@@ -20,6 +20,7 @@ import com.harmonichq.ui.now.NowState
 import com.harmonichq.ui.now.connected
 import com.harmonichq.ui.now.day
 import com.harmonichq.ui.now.inRange
+import com.harmonichq.ui.now.suggested
 import com.harmonichq.ui.pump.FakePump
 import com.harmonichq.ui.pump.PumpStatus
 import com.harmonichq.ui.shell.HarmonicApp
@@ -61,6 +62,24 @@ class NowPictureTests {
     /** Dexcom's LOW, under 40: no number. Not in the design. */
     @Test fun now_dexcomLow() = now(dexcomLow())
     @Test fun now_hours24() = now(inRange()) { rule.onNodeWithText("24h").performClick() }
+
+    // A suggestion, as in sg4-final.
+    @Test fun now_suggested() = now(inRange().copy(suggestion = suggested()))
+    /** Insulin delivery actions off: Deliver is dark, as Bolus is. */
+    @Test fun suggested_bolusOff() = now(inRange().copy(suggestion = suggested(), bolusAllowed = false))
+    @Test fun suggested_sending() = now(inRange().copy(suggestion = suggested())) { link ->
+        link.hold = CompletableDeferred()
+        rule.onNodeWithText("Deliver").performClick()
+    }
+    @Test fun suggested_sent() = now(inRange().copy(suggestion = suggested())) { link ->
+        link.answer = { _, id -> Answer(id, Outcome.SENT, running = true) }
+        rule.onNodeWithText("Deliver").performClick()
+    }
+    /** A new reading changed it before Deliver: nothing is sent, and the new amount shows. */
+    @Test fun suggested_changed() = now(inRange().copy(suggestion = suggested())) { link ->
+        link.changedTo = suggested(35)
+        rule.onNodeWithText("Deliver").performClick()
+    }
 
     // Bolus.
     @Test fun bolus_empty() = now(high(), pumpHigh) { rule.onNodeWithText("Bolus").performClick() }

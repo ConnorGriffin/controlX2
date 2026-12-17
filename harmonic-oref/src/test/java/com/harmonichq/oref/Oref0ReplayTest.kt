@@ -32,7 +32,7 @@ class Oref0ReplayTest {
         val out = File(System.getProperty("harmonic.orefReplayOut")!!)
         val zone = ZoneId.of(System.getProperty("harmonic.orefReplayZone") ?: ZoneId.systemDefault().id)
         check(zone == ZoneId.systemDefault()) { "oref0 reads times of day on the process's zone; run with TZ=$zone" }
-        val db = DriverManager.getConnection("jdbc:sqlite:file:$storePath?mode=ro")
+        val db = DriverManager.getConnection("jdbc:sqlite:file:$storePath?mode=ro&immutable=1")
         val store = Oref0History.Store { sql, args ->
             db.prepareStatement(sql).use { st ->
                 args.forEachIndexed { i, a -> st.setString(i + 1, a) }
@@ -82,6 +82,8 @@ class Oref0ReplayTest {
         s.cob?.let { o.addProperty("cob", it) }
         s.informationalTempBasal?.let { o.addProperty("tempRate", it.unitsPerHour); o.addProperty("tempMinutes", it.minutes) }
         s.predictions.iob?.minOrNull()?.let { o.addProperty("minIobPred", it) }
+        s.predictions.cob?.lastOrNull()?.let { o.addProperty("cobEnd", it) }
+        s.predictions.uam?.lastOrNull()?.let { o.addProperty("uamEnd", it) }
         s.error?.let { o.addProperty("error", it) }
         o.addProperty("reason", s.reason)
         o.addProperty("readings", inputs.glucose.size)

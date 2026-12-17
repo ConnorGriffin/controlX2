@@ -32,6 +32,15 @@ interface NowLink : BolusQuotes {
     suspend fun cancel(bolusId: String): Answer
     suspend fun logCarbs(grams: Int): Answer
 
+    /**
+     * Deliver on a suggestion: sends a bolus of its units only if [suggestion] is still the live
+     * one with that amount. Null, with nothing sent, when a new reading changed or ended it.
+     */
+    suspend fun deliver(suggestion: Suggestion): Answer?
+
+    /** Dismiss: hides [suggestion] until oref0 stops suggesting. */
+    fun dismiss(suggestion: Suggestion)
+
     /** Nothing: no reading, no pump, and a clock that stands still, so a picture of it never changes. */
     object None : NowLink {
         override val state = NowState(nowMs = 0, zone = ZoneOffset.UTC)
@@ -41,6 +50,8 @@ interface NowLink : BolusQuotes {
         override suspend fun check(bolusId: String) = error("no pump")
         override suspend fun cancel(bolusId: String) = error("no pump")
         override suspend fun logCarbs(grams: Int) = error("no pump")
+        override suspend fun deliver(suggestion: Suggestion): Answer? = null
+        override fun dismiss(suggestion: Suggestion) {}
     }
 }
 
@@ -49,7 +60,8 @@ interface NowLink : BolusQuotes {
  *
  * [readings] are the day's Dexcom readings, oldest first. [bolusAllowed] is ControlX2's "actions
  * affecting insulin delivery": without it Bolus cannot be tapped. [bolus] is the Harmonic bolus
- * in progress. [bolusTimesMs] are the pump's boluses, for the chart's dots.
+ * in progress. [bolusTimesMs] are the pump's boluses, for the chart's dots. [suggestion] is
+ * oref0's suggested bolus while one is live and not dismissed.
  */
 data class NowState(
     val nowMs: Long = System.currentTimeMillis(),
@@ -58,4 +70,19 @@ data class NowState(
     val bolusAllowed: Boolean = false,
     val bolus: CurrentBolus? = null,
     val bolusTimesMs: List<Long> = emptyList(),
+    val suggestion: Suggestion? = null,
+)
+
+/**
+ * oref0's suggested bolus (docs/oref0.md), good until the next reading. [hundredths] is the amount
+ * on show; [headingTo] is oref0's eventual BG in mg/dL and [stillNeeded] its insulin still needed,
+ * in hundredths. [forecast] is the next hour of the forecast the chart draws, as epoch
+ * milliseconds and mg/dL, oldest first.
+ */
+data class Suggestion(
+    val id: String,
+    val hundredths: Int,
+    val headingTo: Int?,
+    val stillNeeded: Int?,
+    val forecast: List<Pair<Long, Int>> = emptyList(),
 )
