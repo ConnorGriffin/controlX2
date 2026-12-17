@@ -87,4 +87,22 @@ class HarmonicShellInAppTest {
             app.pause().stop().destroy()
         }
     }
+
+    @Test
+    fun aSecondShortcutAfterLeavingTheFirstStillOpensControlX2() {
+        setUpAsPaired()
+        val bolus = Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_BOLUS)
+        val app = Robolectric.buildActivity(MainActivity::class.java, bolus).setup()
+        try {
+            rule.onNodeWithContentDescription("Now").assertDoesNotExist()
+            app.get().onBackPressedDispatcher.onBackPressed()
+            rule.onNodeWithContentDescription("Day").performClick()
+            app.recreate()
+            rule.onNodeWithContentDescription("Day").assertIsSelected()
+            app.newIntent(Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_BOLUS))
+            rule.onNodeWithContentDescription("Now").assertDoesNotExist()
+        } finally {
+            app.pause().stop().destroy()
+        }
+    }
 }
