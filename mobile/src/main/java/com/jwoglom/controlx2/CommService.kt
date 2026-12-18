@@ -78,6 +78,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.time.Instant
 
@@ -234,6 +235,9 @@ class CommService : Service(), CommServiceCallbacks {
         }
 
         com.harmonichq.glucose.Glucose.start(this) // Harmonic: Dexcom Share, kept alive by this service
+        // Harmonic (#71): the standing notification shows each new reading, and comes back when notifications are allowed again.
+        scope.launch { com.harmonichq.glucose.Glucose.feed(this@CommService).changes.collect { updateNotification() } }
+        stopStatusReposts = statusNotification.onAllowed { updateNotification() }
         com.harmonichq.android.InsulinActionsOn.apply(applicationContext) // Harmonic: bolus on before the pump session starts
 
         // Start up the thread running the service. Note that we create a
@@ -847,6 +851,7 @@ class CommService : Service(), CommServiceCallbacks {
     override fun onDestroy() {
         super.onDestroy()
         unregisterAppReloadShutdownHook(appReloadShutdownHook)
+        stopStatusReposts()
         pumpCommHandler?.stopHistoryLogSyncWorker()
         scope.cancel()
         messageBus.close()
@@ -860,33 +865,16 @@ class CommService : Service(), CommServiceCallbacks {
         Toast.makeText(this, "ControlX2 service destroyed", Toast.LENGTH_SHORT).show()
     }
 
+    // Harmonic (#71): ControlX2's notification, on Harmonic's silent channel.
+    private val statusNotification by lazy { com.harmonichq.android.StatusNotification(this) }
+    private var stopStatusReposts: () -> Unit = {}
+
     private fun createNotification(): Notification {
-        val notificationChannelId = "ControlX2 Background Notification"
-
-        val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager;
-        val channel = NotificationChannel(
-            notificationChannelId,
-            "Endless Service notifications channel",
-            NotificationManager.IMPORTANCE_NONE
-        ).let {
-            it.description = "Endless Service channel"
-            it.setShowBadge(false)
-            it.lockscreenVisibility = 0
-
-            it
-        }
-        notificationManager.createNotificationChannel(channel)
-
         val pendingIntent: PendingIntent =
             Intent(this, MainActivity::class.java).let { notificationIntent ->
                 PendingIntent.getActivity(this, 0, notificationIntent,
                     PendingIntent.FLAG_IMMUTABLE)
             }
-
-        val builder: NotificationCompat.Builder = NotificationCompat.Builder(
-            this,
-            notificationChannelId
-        )
 
         var title = "${currentPumpData.statusText}"
         var atTime = currentPumpData.lastMessageTime
@@ -907,21 +895,9 @@ class CommService : Service(), CommServiceCallbacks {
         if (currentPumpData.cartridgeRemainingUnits != null) {
             contentText += "Cartridge: ${currentPumpData.cartridgeRemainingUnits}u"
         }
-        currentPumpData.connectionTime?.let {
-            contentText += "    \nConnection established at: ${shortTime(it)}"
-        }
 
-        builder
-            .setContentTitle(title)
-            .setContentText(contentText)
-            .setContentIntent(pendingIntent)
-            .setFullScreenIntent(pendingIntent, false)
-            .setSmallIcon(IconCompat.createWithResource(this, R.drawable.pump_notif_1d))
-            .setTicker(currentPumpData.statusText)
-            .setPriority(NotificationCompat.PRIORITY_MAX) // for under android 26 compatibility
-            .setOngoing(true)
-
-        return builder.build()
+        val reading = com.harmonichq.glucose.Glucose.feed(this).latest()
+        return statusNotification.build(title, contentText, reading, pendingIntent)
     }
 
     private fun prefs(context: Context): SharedPreferences? {
