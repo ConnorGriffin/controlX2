@@ -153,3 +153,32 @@ The adjustment would be its own recap line, so the recap still adds up. Each use
 4. for stage 2 only, the distribution of B's would-be adjustment against the calculator's dose.
 
 Stage 1 does not depend on the replay; stage 2 does. This follow-up is not filed yet.
+
+## Replay (#122)
+
+Aggregates only; no record-level values leave the local snapshot. Vendored oref0 (`advise.js`) run under node over a read-only snapshot of Connor's own history, last 90 days: 445 meal boluses with carbs (all user-entered; none of the automatic ones carry carbs), 429 of them with qualifying post-meal moments.
+
+**Approximations.** (a) Inputs rebuilt in a scratch script following `Oref0History`/`Oref0Inputs`/`advise.js` (12 h window, profile in force at each moment from the captured profile history), not the Kotlin code itself, run on node rather than QuickJS. (b) `max_iob` 0 (it only shapes SMB; COB and IOB are unaffected). (c) The calculator's insulin on board is oref0's IOB, not the pump's figure: at 599 user boluses oref0 minus pump IOB was median 0.11 U (IQR -0.04 to 0.36). (d) The calculator's target and correction factor are the profile's, not the per-bolus values. (e) "B" is `onBoard' = min(0, -IOB + COB/carb ratio)`, amount `max(0, correction + onBoard')`; the pump's max bolus, `max_iob` and `maxCOB` clamps were not applied (maxCOB never bound). (f) Moments are every 5 min from +30 to +240 min, so they are strongly clustered by meal.
+
+**1. COB on logged meals (n=445).** COB/logged carbs at +0 h: median 1.00. At +1, 2, 3, 4, 6 h the median COB is 24, 7, 0, 0, 0 g (IQR upper end 37, 21, 14, 16, 18 g). Time to reach 0: median 135 min (IQR 90-175); 433/445 (97%) reach 0 within 6 h. COB at +0 h was already 0 for 9 (2%). Capped by `maxCOB` 120 g: 0%. Zombie-carb guard fired within 6 h for 44 (10%), within the first hour for 18 (4%). Meals with no other carbs in the next 6 h (n=108): median 120 min to 0, 100% reach 0, COB 0 from +3 h on, while across all meals the 75th percentile is still 14 g at +3 h (theory: that tail is meals stacked on earlier carbs).
+
+**3. Control-IQ automatic boluses.** 218 of 821 boluses in the window (27%). Leaving them out of IOB changes COB by a median of 0 g (IQR 0-0) at +1, 2 and 3 h; time to 0 stays 135 min, reach-0 share 97%, zombie share 10%. Question 4 is answered: no measurable effect on COB.
+
+**2. Moments 30-240 min after a meal, blood sugar above target, calculator correction <= 0:** 12,956 moments from 429 meals; oref0 COB > 0 at 67%.
+
+| | B adds nothing | B adds something |
+| --- | --- | --- |
+| Moments (meals) | 10,353 (418) | 2,603 (221) |
+| Calculator On board, U | median -5.0 (IQR -7.9 to -2.8) | -7.3 (-9.8 to -4.8) |
+| B adjusted On board, U | -2.7 (-4.2 to -1.8) | -0.9 (-2.2 to 0.0) |
+| B amount, U | 0 | 0.67 (0.30-1.44) |
+| BG change over 3 h, mg/dL | -19 (-56 to +20) | -27 (-72 to +18) |
+| Above target at +3 h | 79% | 78% |
+| Below 70 within 3 h | 12% | 12% |
+| He dosed again within 3 h | 62% | 63% |
+
+B adds something at 20% of moments. As a crude upper bound I subtracted B x ISF from what blood sugar did (ignoring that he dosed at ~63% of them): below 70 within 3 h would be 33% (37% when `minPredBG >= 54`, the Trio-style floor, which therefore filters almost nothing), above target at +3 h 60%.
+
+**Reading.** COB behaves plausibly on this pump's data: it decays in about 2 h, reaches 0, never hits `maxCOB`, and automatic boluses do not distort it. The weak spots are the zombie guard (10%) and meals stacked on earlier meals. The risk side: where B would add insulin, blood sugar already falls a median 27 mg/dL in 3 h and 12% of those moments reach <70 with no added dose; the calculator's On board is large there (median -7.3 U) and B gives back most of it. This is observational: it cannot show what an added dose would have done.
+
+**Verdict on B: go with changes.** (1) Cap the give-back well below the full COB/ratio (it returns ~6 U of -7.3 U at the median), tuned by a further replay, and show it as its own recap line, never prefilled. (2) The `minPredBG >= 54` floor is not enough; require a stronger low-glucose guard and test it against these moments. (3) Skip B when the zombie guard fired or COB was 0 at +0 h. (4) Stage 1 (D) stays first. No change needed for Control-IQ boluses.
