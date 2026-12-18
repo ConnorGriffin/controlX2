@@ -5,7 +5,7 @@ Harmonic `origin/main` 3c44beb5 (#118, which lets him type the dose, #117); path
 
 ## Summary
 
-**Recommendation: a bounded B is the target. Gate it on a replay of oref0's COB against recorded history, ship D while that runs, and never build C** (see Recommendation). B is the netting #116 asks for: count only the insulin on board beyond what the remaining carbs need, and take nothing beyond the calculator's own On board line. Until the replay shows oref0's COB holds up on this pump's data, the recap shows that COB, dated, and #117's typed amount stays the way to act on it. Connor revoked the rule against a second dose calculation on 2026-12-18, so the replay is the only gate.
+**Outcome: research only, documented, nothing to build.** On 2026-12-18 Connor decided not to build anything from this research and not to design how any dose would be worked out ("Please don't build anything, I'm not interested in even having a design that says how dosing would work, but I just want this research documented"). Two replays on his own recorded history found that oref0's carbs on board decays plausibly on Tandem data. A by-hand netting of insulin on board against carbs on board did not tell safer moments from riskier ones. oref0's own insulin required was mostly zero, and lows were less common at the moments it did ask for insulin. Control-IQ held back about 0.6 U of each of his no-carb corrections within 2 h. The options and stages below record what was weighed, not a plan.
 
 oref0, as vendored, already computes carbs on board (COB) on every Suggestion. Harmonic shows its SMB, `insulinReq`, `eventualBG` and `carbsReq`; COB is only written to the Suggestions log record (`HarmonicSuggestions.kt` L349, L407), and nothing in the Bolus panel or Pre-bolus reads it. Loop doses from a predicted-glucose curve that includes carb absorption, AndroidAPS adds `COB / carb ratio` as its own line, and Trio adds `(COB + entered carbs) / carb ratio` and subtracts IOB. All three clamp to a max bolus, and Loop and Trio refuse or zero the dose below a glucose floor. Harmonic's amount is the pump calculator's `Quote` (carbs + correction + on-board line, floored to a hundredth), with Pre-bolus's below-target part added and, since #117, his typed amount shown as an Adjusted line; none of it sees COB.
 
@@ -92,6 +92,8 @@ This is the situation in #116: at 183 mg/dL the amount was the below-target part
 
 ## Options for Harmonic
 
+These are the options the survey weighed, recorded as research. None is planned.
+
 **A. Do nothing; show COB beside the Quote.** Code: `Oref0Suggestion.cob`/`eventualBg` surfaced in the Bolus panel as read-only context. Data: the latest oref0 answer, which already exists. Checks needed: none for a number nobody doses from, but it must be dated (the Suggestion is up to one reading old) and hidden when oref0 returns an error or the history is stale (the Suggested boluses section's "None while" in `docs/design/harmonic-app.md`).
 
 **B. Add an oref0-derived adjustment to the Quote's on-board line.** Code: a new function beside `Quote.of` that reduces the calculator's on-board subtraction by the insulin oref0 attributes to remaining COB (`COB / carb ratio`, the shape AndroidAPS and Trio add), then `PreBoluses.line`/`dose` read the adjusted Quote. Data: `mealCOB`, carb ratio and the Quote. Checks the surveyed projects use that this would need: floor at zero, max bolus (pump's), max IOB (Trio), a glucose floor (Trio: current and `minPredBG` below 54 gives zero, and `Oref0Suggestion` does not carry `minPredBG` today; Loop: forecast below the suspend threshold), and a stale-data refusal (Trio's stale-loop check; Harmonic's Suggestion pauses). Also `maxCOB` (Trio, oref0). This is a second dose calculation beside the pump's; Connor revoked the rule against that on 2026-12-18, and a separate PR amends the lock and the `BolusQuotes` doc.
@@ -104,55 +106,24 @@ Common to B and C: a test against recorded history showing the adjusted amount n
 
 ## Open questions
 
-1. Which calculator is authoritative when they disagree? See Recommendation: B only takes back part of the calculator's own On board line, so the pump's answer with nothing off for insulin on board stays the ceiling. B and C let Harmonic send more than the pump's calculator would offer; D and A do not.
+1. Which calculator is authoritative when they disagree? Weighed in the first pass: B only takes back part of the calculator's own On board line, so the pump's answer with nothing off for insulin on board stays the ceiling. B and C let Harmonic send more than the pump's calculator would offer; D and A do not.
 2. Is `maxCOB` 120 g and `min_5m_carbimpact` 8 appropriate for Harmonic's carb-entry habits? The vendored defaults are oref0's; Harmonic sets neither.
 3. How good is oref0 COB on this pump's data? Not measured here. A replay of `Oref0History` over recorded days comparing `mealCOB` with logged carbs would answer it (the `harmonic-db-fetch` flow exists for that).
 4. Control-IQ's automatic boluses count as insulin in `bgi` but have no carb counterpart; the effect on inferred absorption is unmeasured.
 5. Does Loop-style netting need the full forecast for Harmonic, or is AndroidAPS/Trio-style `COB/ratio − IOB` enough? The forecast approach carries the basal-response mismatch in option C.
 6. What glucose floor and stale-data window should apply? The surveyed values (Trio 54 mg/dL, 15 min loop age) are theirs; Harmonic's Suggestions pauses ([docs/oref0.md](../oref0.md)) are the nearest existing local rule.
-7. The issue asks for a recommendation of one approach or "none is safe enough": see Recommendation.
+7. The issue asks for a recommendation of one approach or "none is safe enough": see Conclusion.
 
-## Recommendation
+## Conclusion
 
-**Stage 1, build now: option D, with A's dating and hiding rules. Stage 2, once the replay below holds up: a bounded B. Never C.** This is a software-design call about what the app computes. It is not dosing guidance.
+Connor ended this work at research on 2026-12-18, so nothing here is built or designed. The findings that hold:
 
-**Why.**
+- oref0's carbs on board, as Harmonic would feed it, decays plausibly on his Tandem data, and Control-IQ's automatic boluses barely change it (Replay).
+- Netting insulin on board against carbs on board by hand, at full strength, does not tell safer post-meal moments from riskier ones (Replay).
+- oref0's own insulin required does tell them apart, and asks for nothing at most of those moments (Replay 2).
+- Control-IQ responds to his manual corrections by holding back its own delivery, though by widely varying amounts (Replay 2).
 
-- B fixes what #116 shows, and its result is bounded by the calculator's answer. It only reduces the calculator's own On board subtraction, so it can never exceed the pump's dose with nothing taken off for insulin on board. Its whole risk is COB being too high: carbs counted as unabsorbed that were absorbed would give back insulin still working. Nobody has measured that on Tandem data. The known distortions are Control-IQ's automatic boluses in `bgi` and the 8 mg/dL/5 min absorption floor.
-- #117 already gives him the path #116 lacked. He can type any amount from 0.05 U, with or without carbs, and the Adjusted line records the difference. What he cannot see is why the calculator's correction came to nothing, or how much meal oref0 thinks is still on board. D shows that now, without waiting on the replay, and leaves the number to him.
-- C is ruled out on the code, not on taste. oref0's forecasts assume it sets the temp basal, but Control-IQ runs the basal here ([docs/oref0.md](../oref0.md)). C also depends most on COB quality, which nobody has measured.
-
-**What would change (stage 1).**
-
-- `harmonic-oref`: expose the Suggestion's time and its COB, and say whether it is live, to the Bolus panel. Reuse the Suggested boluses' pause rules ("None while") rather than writing a second staleness rule.
-- `harmonic-ui` (`NowPanels`, `NowPanelHost` recap): one context row, "Carbs on board", in grams with its age. Show it only when the Quote's `onBoard` is below zero and oref0's `cob` is above zero. It is not one of the lines that add up to the dose, so it must be visually apart from them. This needs a `/ui-craft` round and a lock before it is built. The design note's no-microcopy rule means a row, not a sentence.
-- `harmonic-bolus`: no change.
-
-**What it must not do (stage 1).**
-
-- It must not change `Quote`, `Quote.of`, `PreBoluses.dose`, `line` or `finishDose`, or the Adjusted arithmetic.
-- It must not prefill, nudge or limit the typed amount.
-- It must not print a unit figure derived from COB (for example `COB / carb ratio`) before the replay: that is B shipped without its gate.
-- It must not show a COB that is stale or errored, from a disconnected pump, or from an answer older than the reading the Quote used.
-
-**Stage 2 (B).** Code: `harmonic-bolus` gains the adjustment beside `Quote.of`, which `PreBoluses.dose`/`line` read; `harmonic-oref` exposes `minPredBG`; the recap gains its line. Only the calculator's own On board line could be reduced: `onBoard' ∈ [q.onBoard, 0]`. The dose could then never exceed the calculator's answer with insulin on board ignored. It would also need the surveyed projects' checks:
-
-- a floor at 0 and the pump's max bolus (all three);
-- `maxCOB` on the COB used (oref0, Trio);
-- `max_iob − IOB` (Trio);
-- no adjustment below a glucose floor on current BG and `minPredBG` (Trio 54 mg/dL; Loop's suspend threshold), which means exposing `minPredBG` in `Oref0Suggestion`;
-- no adjustment when the oref0 answer is stale (Trio's stale loop; Harmonic's pauses).
-
-The adjustment would be its own recap line, so the recap still adds up. Each use would be logged with the oref0 answer it used. The recap's "lines add up" rule holds with B as one more line.
-
-**Measure first: follow-up "Replay oref0 COB against recorded history (#116 follow-up)".** Take a `harmonic-db-fetch` snapshot and run `Oref0History` plus `advise.js` at every recorded bolus over at least 14 days. Report:
-
-1. `mealCOB` against logged carbs and time since the meal, including how often it sits at `maxCOB` or falls to 0 through the zombie guard;
-2. how often COB > 0 when the calculator's `onBoard` cancelled the correction, which is how often D's row would show;
-3. COB with Control-IQ's automatic boluses left out of `bgi`, to size open question 4;
-4. for stage 2 only, the distribution of B's would-be adjustment against the calculator's dose.
-
-Stage 1 does not depend on the replay; stage 2 does. This follow-up is not filed yet.
+The first pass staged a carbs-on-board row in the Bolus recap, then a bounded netting, and ruled out dosing from oref0's forecast because Control-IQ, not oref0, runs the basal. Those stages are superseded by this conclusion and are not a plan.
 
 ## Replay (#122)
 
@@ -181,7 +152,7 @@ B adds something at 20% of moments. As a crude upper bound I subtracted B x ISF 
 
 **Reading.** COB behaves plausibly on this pump's data: it decays in about 2 h, reaches 0, never hits `maxCOB`, and automatic boluses do not distort it. The weak spots are the zombie guard (10%) and meals stacked on earlier meals. The risk side: where B would add insulin, blood sugar already falls a median 27 mg/dL in 3 h and 12% of those moments reach <70 with no added dose; the calculator's On board is large there (median -7.3 U) and B gives back most of it. This is observational: it cannot show what an added dose would have done.
 
-**Verdict on B: go with changes.** (1) Cap the give-back well below the full COB/ratio (it returns ~6 U of -7.3 U at the median), tuned by a further replay, and show it as its own recap line, never prefilled. (2) The `minPredBG >= 54` floor is not enough; require a stronger low-glucose guard and test it against these moments. (3) Skip B when the zombie guard fired or COB was 0 at +0 h. (4) Stage 1 (D) stays first. No change needed for Control-IQ boluses.
+**Finding on B.** At full strength, by-hand B gives back most of the calculator's On board line (about 6 of 7.3 U at the median). Its moments sit at the 12% baseline for lows. The crude counterfactual puts a third of them below 70, and the `minPredBG >= 54` floor filters almost none of them. Control-IQ's automatic boluses did not change carbs on board.
 
 ## Replay 2: oref0's insulin required, and Control-IQ's response (#122)
 
@@ -226,4 +197,4 @@ Control-IQ held back in 71% of the corrections (87/122; 77% for <= 1 U). After a
 - The design doc's ban on Harmonic working out a dose of its own beside the pump's calculator was lifted at Connor's request ("Revoke this ban.", #121). Any such dose still needs its own locked design before it is built.
 - Since #117, the Bolus panel's amount is typed, so he can act on any of the information above without the app changing the calculator's number.
 - No design round has started. Connor paused it to compare the candidate recap line with Suggested boluses. Both read the same oref0 answer at each reading. Suggested boluses comes to him (a card on Now and a notification) with oref0's micro-bolus, which he can deliver with a tap. The candidate line would appear only in the Bolus panel, with oref0's insulin required as a reference he does not send. Replay 2 found both are non-zero at nearly the same moments (13% and 15%), so the line would mostly repeat Suggested boluses. What it would add is the full number rather than the slice, at the moment he boluses himself.
-- Open: whether that addition is worth a design round, or whether Suggested boluses already covers it.
+- Closed: Connor chose to stop at research. Nothing is built, and no dosing design is drawn ("Please don't build anything [...] I just want this research documented").
