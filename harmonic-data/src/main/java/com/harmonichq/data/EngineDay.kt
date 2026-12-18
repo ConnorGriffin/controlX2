@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.harmonichq.ui.day.DayAnswer
 import com.harmonichq.ui.day.DayLink
 import com.harmonichq.ui.day.DayState
 import com.harmonichq.ui.day.Prompt
@@ -20,23 +21,55 @@ import java.time.ZoneId
 import java.time.YearMonth
 
 /**
- * Day from the engine on the phone. Each answer opens on what the last computation saved, then
- * is computed again in the background; every answer stays on screen until its new one lands.
+ * What Day reads from the engine and writes to the store ([engine] on the phone; a fake in tests).
+ * [status], [day] and [navigator] answer as [Engine]'s do: `saved` reads what is kept at once,
+ * otherwise the engine computes in its turn.
+ */
+internal interface DayEngine {
+    suspend fun status(saved: Boolean): Engine.Answer
+    suspend fun day(iso: String, saved: Boolean): Engine.Answer
+    suspend fun navigator(month: String, saved: Boolean): Engine.Answer
+    /** [day] with the phone's own marks: which boluses were suggestions and pre-boluses. */
+    fun mark(day: DayAnswer): DayAnswer
+    suspend fun answer(prompt: Prompt, answer: PromptAnswer)
+}
+
+/** The phone's [DayEngine]: [Engine] over the store, and the phone's own records. */
+private class PhoneDayEngine(private val context: Context) : DayEngine {
+    private val engine = Engine(context)
+    override suspend fun status(saved: Boolean) = engine.status(saved)
+    override suspend fun day(iso: String, saved: Boolean) = engine.day(iso, saved)
+    override suspend fun navigator(month: String, saved: Boolean) = engine.navigator(month, saved)
+
+    override fun mark(day: DayAnswer): DayAnswer {
+        val zone = runCatching { ZoneId.of(HarmonicData.pumpZone()) }.getOrNull()
+        val suggested = runCatching { SuggestionRecord.mark(day, SuggestionRecord.delivered(context), zone!!) }.getOrDefault(day)
+        return runCatching { PreBolusRecord.mark(suggested, PreBolusRecord.read(context), zone!!) }.getOrDefault(suggested)
+    }
+
+    override suspend fun answer(prompt: Prompt, answer: PromptAnswer) {
+        HarmonicData.answerPrompt(context, prompt.detector, EngineJson.time(prompt.anchorT), answer.wire, (answer as? PromptAnswer.Carbs)?.grams)
+    }
+}
+
+/**
+ * Day from the engine on the phone. A day or month Day asks for shows what is kept for it at
+ * once, whatever the engine is computing, and is computed in its turn ([Turns]) only when what
+ * is kept is not for the store as it is now: the engine keeps a day and a month by the rows they
+ * read, so a new reading leaves older days and months current. Every answer stays on screen until
+ * its new one lands.
  *
- * Each ask reads the saved answers it lacks at once, then computes in its turn ([Turns]). The
- * frame (the first and latest days, the prompts) is computed at each ask. A day or a month
- * of the date picker is computed when Day asks for it, and again after each write to the store
- * while Harmonic is on screen if it is the one Day last opened or the picker last showed; any
- * other is computed again when Day next asks for it. [updating] says while the frame, the open day
- * or the picker's month is older than the store. One per process ([of]).
+ * The frame (the first and latest days, the prompts) is computed at each ask. The day Day last
+ * opened, or before it opens any the latest day, and the picker's month, or the latest day's, are
+ * computed when asked and again after each write to the store while Harmonic is on screen; any
+ * other is computed again when Day next asks for it. [updating] says while the frame, the open
+ * day or the picker's month is older than the store. One per process ([of]).
  */
 class EngineDay internal constructor(
-    private val context: Context,
+    private val engine: DayEngine,
     private val today: () -> LocalDate = LocalDate::now,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : DayLink {
-    private val engine = Engine(context)
-
     override var state by mutableStateOf(DayState(today = today()))
         private set
 
@@ -62,24 +95,26 @@ class EngineDay internal constructor(
             dayCurrent.clear()
             monthCurrent.clear()
         }
-        val day = opened?.takeIf { dayAt[it] != writes }
-        val wanted = (months + listOfNotNull(month)).filter { monthAt[it] != writes }
-        months.clear()
-        // Saved answers first, at once; then each computation in its turn.
+        val at = writes
         if (!framed) {
             framed = true
             showFrame(engine.status(saved = true))
         }
-        if (day != null && day !in state.days) showDay(day, engine.day(day.toString(), saved = true))
-        wanted.filter { it !in state.navigator }.forEach { showMonth(it, engine.navigator(it.toString(), saved = true)) }
-        showFrame(engine.status(saved = false))
+        // Before Day opens a day, the latest day and its month are worked out ahead of it.
+        val day = (opened ?: state.latest)?.takeIf { dayAt[it] != at }
+        val wanted = (months + listOfNotNull(month ?: state.latest?.let(YearMonth::from))).filter { monthAt[it] != at }
+        months.clear()
+        // What is kept first, at once; what is kept for the store as it is now is not computed again.
+        if (day != null && dayCurrent[day] != true) showDay(day, engine.day(day.toString(), saved = true))
+        wanted.filter { monthCurrent[it] != true }.forEach { showMonth(it, engine.navigator(it.toString(), saved = true)) }
         if (day != null) {
-            showDay(day, engine.day(day.toString(), saved = false))
-            dayAt[day] = writes
+            if (dayCurrent[day] != true) showDay(day, engine.day(day.toString(), saved = false))
+            dayAt[day] = at
         }
+        showFrame(engine.status(saved = false))
         wanted.forEach {
-            showMonth(it, engine.navigator(it.toString(), saved = false))
-            monthAt[it] = writes
+            if (monthCurrent[it] != true) showMonth(it, engine.navigator(it.toString(), saved = false))
+            monthAt[it] = at
         }
     }
 
@@ -89,11 +124,22 @@ class EngineDay internal constructor(
 
     override fun open(date: LocalDate) {
         opened = date
+        if (date !in state.days) scope.launch { kept(date) }
         if (dayAt[date] != writes) asks.ask()
+    }
+
+    /** Shows what is kept for [date] at once, unless an answer lands first. */
+    private suspend fun kept(date: LocalDate) {
+        val answer = runCatching { engine.day(date.toString(), saved = true) }.getOrNull() ?: return
+        if (date !in state.days) showDay(date, answer)
     }
 
     override fun month(month: YearMonth) {
         this.month = month
+        if (month !in state.navigator) scope.launch {
+            val answer = runCatching { engine.navigator(month.toString(), saved = true) }.getOrNull() ?: return@launch
+            if (month !in state.navigator) showMonth(month, answer)
+        }
         if (monthAt[month] != writes) {
             months += month
             asks.ask()
@@ -103,7 +149,7 @@ class EngineDay internal constructor(
     override fun answer(prompt: Prompt, answer: PromptAnswer) {
         scope.launch {
             try {
-                HarmonicData.answerPrompt(context, prompt.detector, EngineJson.time(prompt.anchorT), answer.wire, (answer as? PromptAnswer.Carbs)?.grams)
+                engine.answer(prompt, answer)
             } catch (e: Exception) {
                 Timber.e(e, "Harmonic engine: the prompt's answer was not recorded")
             }
@@ -122,10 +168,7 @@ class EngineDay internal constructor(
 
     private fun showDay(date: LocalDate, answer: Engine.Answer) {
         EngineJson.day(date, answer.json)?.let { served ->
-            val zone = runCatching { ZoneId.of(HarmonicData.pumpZone()) }.getOrNull()
-            val suggested = runCatching { SuggestionRecord.mark(served, SuggestionRecord.delivered(context), zone!!) }.getOrDefault(served)
-            val it = runCatching { PreBolusRecord.mark(suggested, PreBolusRecord.read(context), zone!!) }.getOrDefault(suggested)
-            state = state.copy(days = state.days + (date to it))
+            state = state.copy(days = state.days + (date to engine.mark(served)))
             dayCurrent[date] = answer.current
         }
     }
@@ -141,6 +184,6 @@ class EngineDay internal constructor(
         private var instance: EngineDay? = null
 
         /** The process's one Day: an activity created again gets the same answers. Call on the main thread. */
-        fun of(context: Context): EngineDay = instance ?: EngineDay(context.applicationContext).also { instance = it }
+        fun of(context: Context): EngineDay = instance ?: EngineDay(PhoneDayEngine(context.applicationContext)).also { instance = it }
     }
 }
