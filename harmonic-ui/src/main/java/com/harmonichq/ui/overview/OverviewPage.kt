@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -341,41 +342,54 @@ private fun BasalCard(slots: List<BasalSlot>) {
     }
 }
 
+/**
+ * Climb by meal size (website ADR 602): each size is its bounds over its meal count, then Climb and
+ * At 3 h as two dot-and-whisker lines on one shared axis, then their signed medians in one column.
+ * Where At 3 h was read from fewer than the size's meals, "n of N meals" follows beneath it.
+ */
 @Composable
 private fun MealSizeCard(meals: MealSize) {
     LowerCard("Climb by meal size", unit = "mg/dL") {
         if (meals.sizes.all { it.count == 0 }) return@LowerCard NoData()
-        MealSizeChart(meals, Modifier.padding(top = 6.dp).fillMaxWidth().height(98.dp))
-        Key("Median" to KeySwatch.Median, "Range" to KeySwatch.Box, "10–90%" to KeySwatch.Whisker)
-        HorizontalDivider(Modifier.padding(top = 10.dp), thickness = 1.dp, color = HarmonicColors.Rule)
-        Row(Modifier.padding(top = 8.dp)) {
-            Spacer(Modifier.weight(1f))
-            Cell("Climb", 62.dp, text(12))
-            Cell("Peak at", 70.dp, text(12))
-            Cell("At ${meals.horizonHours} h", 62.dp, text(12))
-        }
+        val axis = remember(meals) { MealAxis.of(meals) }
         meals.sizes.forEach { row ->
-            Row(Modifier.padding(top = 6.dp)) {
-                Column(Modifier.weight(1f)) {
+            Row(Modifier.padding(top = 8.dp)) {
+                Column(Modifier.width(MealLabelWidth)) {
                     Text(sizeName(row), style = text(16, HarmonicColors.Ink).copy(lineHeight = 19.sp))
                     Text(meals(row.count), style = text(12).copy(lineHeight = 14.sp))
                 }
-                Cell(signed(row.climb.median), 62.dp, text(16, HarmonicColors.Ink, FontWeight.SemiBold).copy(lineHeight = 19.sp))
-                Box(Modifier.width(70.dp), contentAlignment = Alignment.TopEnd) {
-                    Text(withUnit(whole(row.toPeakMedian), " min", 12.sp), style = text(16, HarmonicColors.Ink).copy(lineHeight = 19.sp))
-                }
-                Column(Modifier.width(62.dp), horizontalAlignment = Alignment.End) {
-                    Text(signed(row.at3hMedian), style = text(16, HarmonicColors.Ink).copy(lineHeight = 19.sp))
-                    Text(meals(row.at3hCount), style = text(12).copy(lineHeight = 14.sp))
+                MealSizePlot(row, axis, Modifier.weight(1f).height(MealLineHeight * 2))
+                Column(Modifier.width(MealValueWidth), horizontalAlignment = Alignment.End) {
+                    MealValue(signed(row.climb.median), FontWeight.SemiBold)
+                    MealValue(signed(row.at3h.median), FontWeight.Normal)
                 }
             }
+            if (row.at3hCount < row.count) {
+                Text(
+                    "${row.at3hCount} of ${meals(row.count)}", style = text(12).copy(lineHeight = 14.sp),
+                    textAlign = TextAlign.End, modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
+        Row(Modifier.padding(top = 4.dp)) {
+            Spacer(Modifier.width(MealLabelWidth))
+            MealSizeAxis(axis, Modifier.weight(1f).height(16.dp))
+            Spacer(Modifier.width(MealValueWidth))
+        }
+        Key("Climb" to KeySwatch.Climb, "At ${meals.horizonHours} h" to KeySwatch.At3h, "25–75%" to KeySwatch.Whisker)
     }
 }
 
+private val MealLabelWidth = 72.dp
+private val MealValueWidth = 52.dp
+/** One of a size's two lines: the plot's and its value's height. */
+private val MealLineHeight = 22.dp
+
 @Composable
-private fun Cell(value: String, width: Dp, style: TextStyle) =
-    Text(value, style = style, textAlign = TextAlign.End, modifier = Modifier.width(width))
+private fun MealValue(value: String, weight: FontWeight) =
+    Box(Modifier.height(MealLineHeight), contentAlignment = Alignment.CenterEnd) {
+        Text(value, style = text(16, HarmonicColors.Ink, weight))
+    }
 
 @Composable
 private fun InsulinSummaryCard(i: Insulin) {

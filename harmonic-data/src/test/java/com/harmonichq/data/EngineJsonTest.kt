@@ -6,7 +6,7 @@ import com.harmonichq.ui.day.CurvePoint
 import com.harmonichq.ui.day.TargetRange
 import com.harmonichq.ui.overview.BasalEstimate
 import com.harmonichq.ui.overview.BasalSlot
-import com.harmonichq.ui.overview.Climb
+import com.harmonichq.ui.overview.MealLine
 import com.harmonichq.ui.overview.MealSizeRow
 import com.harmonichq.ui.overview.Window
 import org.junit.Assert.assertEquals
@@ -53,13 +53,13 @@ class EngineJsonTest {
         assertEquals(BasalSlot(0, 0.6, BasalEstimate(0.6, 0.6, 0.6), false, null), basal[0])
         assertEquals(BasalSlot(6, 0.6, BasalEstimate(0.48, 0.48, 0.48), true, "lower"), basal[6])
 
-        // The engine serves no 10th or 90th percentile and no time to peak.
+        // Each size's two lines, Climb and At 3 h, each its median and middle half (ADR 602).
         assertEquals(3, thirty.mealSize.horizonHours)
         assertEquals(
-            MealSizeRow(40, 60, 31, Climb(7.0, null, 4.450000000000003, 9.549999999999997, null), null, 31, 6.400000000000006),
+            MealSizeRow(40, 60, 31, MealLine(7.0, 4.450000000000003, 9.549999999999997), 31, MealLine(6.400000000000006, 3.1999999999999953, 9.399999999999999)),
             thirty.mealSize.sizes[2],
         )
-        assertEquals(MealSizeRow(null, 25, 0, Climb(null, null, null, null, null), null, 0, null), thirty.mealSize.sizes[0])
+        assertEquals(MealSizeRow(null, 25, 0, MealLine(null, null, null), 0, MealLine(null, null, null)), thirty.mealSize.sizes[0])
 
         val i = thirty.insulin
         assertEquals(30, i.deliveryDays)

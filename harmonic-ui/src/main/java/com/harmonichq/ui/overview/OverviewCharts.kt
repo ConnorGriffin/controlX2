@@ -33,8 +33,6 @@ private val RowLabel = Label.copy(fontSize = 13.sp, color = HarmonicColors.Ink)
 private val Target = HarmonicColors.GlucoseInRange.copy(alpha = 0.6f)
 private val Blue = HarmonicColors.Primary
 
-/** The meal sizes' colours, lightest for the smallest, as the pictures draw them. */
-private val SizeColors = listOf(Color(0xFFC3D6EE), Color(0xFFA9C5EC), Color(0xFF91B6E9), Blue)
 
 private val Clock = listOf("12 AM", "6 AM", "12 PM", "6 PM", "12 AM")
 
@@ -176,50 +174,85 @@ internal fun BasalChart(slots: List<BasalSlot>, modifier: Modifier) {
 }
 
 /**
- * Climb by meal size: for each size, the climbs' 10th to 90th percentiles a whisker, the 25th to
- * 75th a bar (Range) and the median a tick, against a scale every 50 mg/dL.
+ * Climb by meal size's shared mg/dL axis: a tick every [step] from [first] to [last], covering 0 and
+ * every line's median and 25th and 75th percentile.
  */
-@Composable
-internal fun MealSizeChart(meals: MealSize, modifier: Modifier) {
-    val text = rememberTextMeasurer()
-    Canvas(modifier.semantics { contentDescription = "Climb by meal size" }) {
-        val dp = density
-        val left = 62 * dp
-        val right = size.width - 8 * dp
-        val climbs = meals.sizes.flatMap { listOfNotNull(it.climb.p10, it.climb.p90) }
-        val from = minOf(-10.0, (climbs.minOrNull() ?: 0.0) - 5)
-        val first = ceil(from / 50) * 50
-        val last = maxOf(150.0, ceil((climbs.maxOrNull() ?: 150.0) / 50) * 50)
-        val to = last + 5
-        fun x(v: Double) = (left + (right - left) * (v - from) / (to - from)).toFloat()
+internal class MealAxis(val first: Double, val last: Double, val step: Double) {
+    val ticks: List<Double> get() = (0..Math.round((last - first) / step).toInt()).map { first + it * step }
 
-        var tick = first
-        while (tick <= last) {
-            drawLine(HarmonicColors.Rule, Offset(x(tick), 0f), Offset(x(tick), 80 * dp), strokeWidth = 1 * dp)
-            val m = text.measure(signed(tick), Label)
-            drawText(m, topLeft = Offset(x(tick) - m.size.width / 2f, 94 * dp - m.firstBaseline))
-            tick += 50
-        }
-        meals.sizes.forEachIndexed { i, row ->
-            val y = (10 + 20 * i) * dp
-            val m = text.measure(sizeName(row), RowLabel)
-            drawText(m, topLeft = Offset(0f, y + 4 * dp - m.firstBaseline))
-            val c = row.climb
-            val color = SizeColors[i.coerceAtMost(SizeColors.size - 1)]
-            if (c.p10 != null && c.p90 != null) {
-                val w = 1.5f * dp
-                drawLine(color, Offset(x(c.p10), y), Offset(x(c.p90), y), strokeWidth = w)
-                drawLine(color, Offset(x(c.p10), y - 4 * dp), Offset(x(c.p10), y + 4 * dp), strokeWidth = w)
-                drawLine(color, Offset(x(c.p90), y - 4 * dp), Offset(x(c.p90), y + 4 * dp), strokeWidth = w)
-            }
-            if (c.p25 != null && c.p75 != null) {
-                drawLine(color, Offset(x(c.p25), y), Offset(x(c.p75), y), strokeWidth = 6 * dp, cap = StrokeCap.Round)
-            }
-            if (c.median != null) {
-                drawLine(HarmonicColors.Ink, Offset(x(c.median), y - 6 * dp), Offset(x(c.median), y + 6 * dp), strokeWidth = 2.4f * dp)
-            }
+    companion object {
+        fun of(meals: MealSize): MealAxis {
+            val lines = meals.sizes.flatMap { listOf(it.climb, it.at3h) }
+            val values = lines.flatMap { listOfNotNull(it.median, it.p25, it.p75) } + 0.0
+            val lo = values.min()
+            val hi = values.max()
+            // At most four steps, so the ticks stay readable on a phone; MealSizeAxis leaves out a label that would touch its neighbour.
+            val step = listOf(10.0, 20.0, 25.0, 50.0, 100.0, 200.0).first { ceil(hi / it) - floor(lo / it) <= 4 || it == 200.0 }
+            val first = floor(lo / step) * step
+            return MealAxis(first, maxOf(ceil(hi / step) * step, first + step), step)
         }
     }
+}
+
+/** The room either side of the plot, so a dot or a cap at an end never clips. */
+private const val MealPad = 4
+
+private fun DrawScope.mealX(axis: MealAxis, v: Double): Float {
+    val pad = MealPad * density
+    return (pad + (size.width - 2 * pad) * (v - axis.first) / (axis.last - axis.first)).toFloat()
+}
+
+/**
+ * One meal size's two lines over the axis's grid lines, a stronger one at 0: Climb in ink above At 3 h
+ * in blue. Each is its median as a dot on a thin whisker capped at its 25th and 75th percentiles;
+ * a line read from fewer than two meals is its dot alone. Every mark is a position, none a length.
+ */
+@Composable
+internal fun MealSizePlot(row: MealSizeRow, axis: MealAxis, modifier: Modifier) {
+    Canvas(modifier) {
+        val dp = density
+        for (t in axis.ticks) {
+            val x = mealX(axis, t)
+            drawLine(if (t == 0.0) HarmonicColors.Meta else HarmonicColors.Rule, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1 * dp)
+        }
+        listOf(Triple(row.climb, row.count, HarmonicColors.Ink), Triple(row.at3h, row.at3hCount, Blue)).forEachIndexed { i, (line, n, color) ->
+            val y = size.height * (1 + 2 * i) / 4
+            if (n >= 2 && line.p25 != null && line.p75 != null) {
+                whisker(color, mealX(axis, line.p25), mealX(axis, line.p75), y)
+            }
+            line.median?.let { drawCircle(color, 3.5f * dp, Offset(mealX(axis, it), y)) }
+        }
+    }
+}
+
+/** The shared axis beneath the sizes: its signed ticks, a label left out where it would touch the last one drawn. */
+@Composable
+internal fun MealSizeAxis(axis: MealAxis, modifier: Modifier) {
+    val text = rememberTextMeasurer()
+    Canvas(modifier.semantics { contentDescription = "Climb by meal size" }) {
+        var end = Float.NEGATIVE_INFINITY
+        axis.ticks.forEachIndexed { i, t ->
+            val m = text.measure(signed(t), Label)
+            val x = mealX(axis, t)
+            val left = when (i) {
+                0 -> x - MealPad * density
+                axis.ticks.lastIndex -> x - m.size.width + MealPad * density
+                else -> x - m.size.width / 2f
+            }
+            if (left < end + 6 * density) return@forEachIndexed
+            drawText(m, topLeft = Offset(left, 0f))
+            end = left + m.size.width
+        }
+    }
+}
+
+/** A thin line from [x1] to [x2] at [y], capped at both ends. */
+private fun DrawScope.whisker(color: Color, x1: Float, x2: Float, y: Float) {
+    val w = 1.5f * density
+    val cap = 3 * density
+    drawLine(color, Offset(x1, y), Offset(x2, y), strokeWidth = w)
+    drawLine(color, Offset(x1, y - cap), Offset(x1, y + cap), strokeWidth = w)
+    drawLine(color, Offset(x2, y - cap), Offset(x2, y + cap), strokeWidth = w)
 }
 
 private fun DrawScope.triangle(at: Offset, size: Size, up: Boolean, color: Color) {
@@ -245,7 +278,7 @@ internal fun Triangle(up: Boolean, color: Color, modifier: Modifier) {
 }
 
 /** What a key's entry is drawn with. */
-internal enum class KeySwatch { Current, Estimate, Range, Suggested, Median, Box, Whisker }
+internal enum class KeySwatch { Current, Estimate, Range, Suggested, Climb, At3h, Whisker }
 
 /** A key entry's 20 x 10 dp picture. */
 @Composable
@@ -261,14 +294,9 @@ internal fun KeySwatchIcon(swatch: KeySwatch) {
                 triangle(Offset(1 * dp, 1.5f * dp), Size(8 * dp, 7 * dp), up = true, Blue)
                 triangle(Offset(11 * dp, 1.5f * dp), Size(8 * dp, 7 * dp), up = false, Blue)
             }
-            KeySwatch.Median -> drawLine(HarmonicColors.Ink, Offset(10 * dp, 0f), Offset(10 * dp, size.height), 2.4f * dp)
-            KeySwatch.Box -> drawLine(Blue, Offset(3 * dp, mid), Offset(17 * dp, mid), 6 * dp, cap = StrokeCap.Round)
-            KeySwatch.Whisker -> {
-                val w = 1.5f * dp
-                drawLine(Blue, Offset(1 * dp, mid), Offset(19 * dp, mid), w)
-                drawLine(Blue, Offset(1 * dp, 1 * dp), Offset(1 * dp, 9 * dp), w)
-                drawLine(Blue, Offset(19 * dp, 1 * dp), Offset(19 * dp, 9 * dp), w)
-            }
+            KeySwatch.Climb -> drawCircle(HarmonicColors.Ink, 3.5f * dp, Offset(10 * dp, mid))
+            KeySwatch.At3h -> drawCircle(Blue, 3.5f * dp, Offset(10 * dp, mid))
+            KeySwatch.Whisker -> whisker(HarmonicColors.Meta, 2 * dp, 18 * dp, mid)
         }
     }
 }
