@@ -78,8 +78,10 @@ runs them while CommService runs.
   its clock and whether a bolus is running, waits up to 5 seconds, then asks oref0. The
   pump's last bolus, moved onto the phone's clock, is added when the store's history (synced
   every 5 minutes) does not have it yet, so oref0's insulin on board always counts it.
-- Nothing is suggested while Suggestions is off, Control-IQ's Sleep is on, the pump has
-  given no Sleep answer in 15 minutes, the pump is not connected, a bolus is requested and
+- While Control-IQ's Sleep is on, or the pump has given no Sleep answer in 15 minutes, a
+  suggestion shows on Now with no notification, so nothing reaches the watch; Carbs needed
+  still notifies. If Sleep ends during a suggestion, its notification comes then, alerting once.
+- Nothing is suggested while Suggestions is off, the pump is not connected, a bolus is requested and
   not yet delivered (on the phone, the watch or the pump itself), a bolus started while the
   pump was asked, the pump did not answer about its last bolus or whether one is running,
   its clock was not measured in the last hour, the store has no profile, or oref0 returns
