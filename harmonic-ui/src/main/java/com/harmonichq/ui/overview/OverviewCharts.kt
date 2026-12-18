@@ -186,7 +186,7 @@ internal class MealAxis(val first: Double, val last: Double, val step: Double) {
             val values = lines.flatMap { listOfNotNull(it.median, it.p25, it.p75) } + 0.0
             val lo = values.min()
             val hi = values.max()
-            // At most four steps, so every tick keeps its label on a phone.
+            // At most four steps, so the ticks stay readable on a phone; MealSizeAxis leaves out a label that would touch its neighbour.
             val step = listOf(10.0, 20.0, 25.0, 50.0, 100.0, 200.0).first { ceil(hi / it) - floor(lo / it) <= 4 || it == 200.0 }
             val first = floor(lo / step) * step
             return MealAxis(first, maxOf(ceil(hi / step) * step, first + step), step)
