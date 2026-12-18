@@ -121,7 +121,9 @@ runs them while CommService runs.
 - `UpstreamTestsTest` runs oref0's own tests of the pieces the advisor runs (determine-basal,
   IOB, temp basals, meal history, basal lookup: 92 tests) in the app's QuickJS runtime. Every
   test that passes under Node must pass, and no other. `upstream-passing.txt` came from
-  mocha 5.2.0 on Node 26 at v0.7.1; it was the same under three time zones. oref0's profile
+  mocha 5.2.0 on Node 26 at v0.7.1; it was the same under three time zones. The tests build
+  their history back from the time they run, and one IOB test fails at some times just after
+  midnight, so the harness (`mocha.js`) pins their clock to noon on a fixed day. oref0's profile
   test fails under Node at v0.7.1 (7 of 7), so it is not run.
 - `NodeAnswersTest` runs five made-up scenarios through the same loader and files under Node
   (`src/test/node/node-answers.js`) and in QuickJS, and requires equal answers.
