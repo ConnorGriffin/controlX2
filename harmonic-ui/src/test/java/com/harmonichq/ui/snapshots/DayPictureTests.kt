@@ -86,7 +86,7 @@ class DayPictureTests {
     @Test fun rises_question() = day(dayState(prompts = listOf(LOW_SAT, RISE_THU))) { rule.onNodeWithText("Rises").performClick() }
 
     /** `d7-views.png`, A. */
-    @Test fun picker_weeks() = day(dayState()) { rule.onNodeWithText("Sun 25 May").performClick() }
+    @Test fun picker_weeks() = day(dayState()) { rule.onNodeWithText("Sun, May 25").performClick() }
 
     private fun day(state: DayState, act: (FakeDay) -> Unit = {}) {
         val link = FakeDay(state)

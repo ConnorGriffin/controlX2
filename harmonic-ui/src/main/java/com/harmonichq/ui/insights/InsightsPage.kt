@@ -185,7 +185,7 @@ private fun SnoozeSwipe(onSnooze: () -> Unit, content: @Composable () -> Unit) {
     ) { Box(Modifier.background(HarmonicColors.Canvas)) { content() } }
 }
 
-/** "Snoozed until 31 Dec" with Undo, above the tab bar. */
+/** "Snoozed until Dec 31" with Undo, above the tab bar. */
 @Composable
 private fun SnoozedBar(until: LocalDate, onUndo: () -> Unit, modifier: Modifier = Modifier) {
     Row(

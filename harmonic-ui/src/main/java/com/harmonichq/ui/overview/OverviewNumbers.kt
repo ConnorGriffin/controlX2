@@ -66,14 +66,14 @@ internal data class Band(val name: String, val percent: Double?, val color: Colo
 
 internal data class Bands(val veryLow: Band, val low: Band, val inRange: Band, val high: Band, val veryHigh: Band)
 
-/** "11 to 25 May", or "27 Apr to 11 May" across months; null when the window holds no readings. */
+/** "May 11 to 25", or "Apr 27 to May 11" across months; null when the window holds no readings. */
 private fun span(start: LocalDateTime?, end: LocalDateTime?): String? {
     if (start == null || end == null) return null
-    val month = { d: LocalDateTime -> d.month.getDisplayName(java.time.format.TextStyle.SHORT, Locale.UK).take(3) }
+    val month = { d: LocalDateTime -> d.month.getDisplayName(java.time.format.TextStyle.SHORT, Locale.US) }
     return if (start.month == end.month && start.year == end.year) {
-        "${start.dayOfMonth} to ${end.dayOfMonth} ${month(end)}"
+        "${month(start)} ${start.dayOfMonth} to ${end.dayOfMonth}"
     } else {
-        "${start.dayOfMonth} ${month(start)} to ${end.dayOfMonth} ${month(end)}"
+        "${month(start)} ${start.dayOfMonth} to ${month(end)} ${end.dayOfMonth}"
     }
 }
 

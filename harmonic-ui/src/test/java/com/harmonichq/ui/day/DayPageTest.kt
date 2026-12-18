@@ -9,7 +9,11 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -40,23 +44,23 @@ class DayPageTest {
 
     @Test fun opensOnTheLatestDayWithReadings() {
         val link = open(dayState())
-        rule.onNodeWithText("Sun 25 May").assertExists()
+        rule.onNodeWithText("Sun, May 25").assertExists()
         assertEquals(listOf(SUNDAY), link.opened)
     }
 
     @Test fun keepsTheDayOnScreenUntilThePickedOneIsAnswered() {
         val link = open(dayState())
         link.later[SUNDAY.minusDays(1)] = saturday()
-        rule.onNodeWithText("Sun 25 May").performClick()
-        rule.onNodeWithContentDescription("Sat 24 May").performClick()
+        rule.onNodeWithText("Sun, May 25").performClick()
+        rule.onNodeWithContentDescription("Sat, May 24").performClick()
         rule.waitForIdle()
         assertEquals(SUNDAY.minusDays(1), link.opened.last())
-        rule.onNodeWithText("Sun 25 May").assertExists()
+        rule.onNodeWithText("Sun, May 25").assertExists()
         rule.onNodeWithText("62.4", substring = true).assertExists()
 
         link.answerLater(SUNDAY.minusDays(1))
         rule.waitForIdle()
-        rule.onNodeWithText("Sat 24 May").assertExists()
+        rule.onNodeWithText("Sat, May 24").assertExists()
         rule.onNodeWithText("49.3", substring = true).assertExists()
     }
 
@@ -73,7 +77,7 @@ class DayPageTest {
         rule.onNodeWithText("1 of 2").assertExists()
         rule.onNodeWithText("No").performClick()
         rule.onNodeWithText("2 of 2").assertExists()
-        rule.onNodeWithText("Wed 21 May, 3:10 AM").assertExists()
+        rule.onNodeWithText("Wed, May 21, 3:10 AM").assertExists()
 
         rule.onNodeWithText("Yes").performClick()
         rule.onNodeWithText("Next").assertIsNotEnabled()
@@ -127,6 +131,62 @@ class DayPageTest {
         open(dayState())
         rule.onNodeWithText("4.20").assertIsDisplayed()
         rule.onNodeWithText("Suggested").assertDoesNotExist()
+    }
+
+    private fun drag(from: Float, to: Float) = rule.onNodeWithTag(DAY_BODY).performTouchInput {
+        swipe(Offset(width * from, centerY), Offset(width * to, centerY), durationMillis = 400)
+    }
+
+    @Test fun aSwipeRightStepsToThePreviousDay() {
+        val link = open(dayState())
+        link.later[SUNDAY.minusDays(1)] = saturday()
+        drag(from = 0.2f, to = 0.9f)
+        rule.waitForIdle()
+        rule.onNodeWithText("Sat, May 24").assertExists()
+        assertEquals(SUNDAY.minusDays(1), link.opened.last())
+        link.answerLater(SUNDAY.minusDays(1))
+        rule.waitForIdle()
+        rule.onNodeWithText("49.30", substring = true).assertExists()
+    }
+
+    @Test fun aSwipeLeftStepsToTheNextDay() {
+        val link = open(dayState().let { it.copy(days = it.days + (SUNDAY.minusDays(1) to saturday())) })
+        rule.onNodeWithText("Sun, May 25").performClick()
+        rule.onNodeWithContentDescription("Sat, May 24").performClick()
+        rule.onNodeWithText("Sat, May 24").assertExists()
+        drag(from = 0.8f, to = 0.1f)
+        rule.waitForIdle()
+        rule.onNodeWithText("Sun, May 25").assertExists()
+    }
+
+    @Test fun theLatestDayResistsASwipeLeft() {
+        val link = open(dayState())
+        drag(from = 0.8f, to = 0.1f)
+        rule.waitForIdle()
+        rule.onNodeWithText("Sun, May 25").assertExists()
+        assertEquals(listOf(SUNDAY), link.opened)
+    }
+
+    @Test fun aShortSwipeEasesBackAndOpensNothing() {
+        val link = open(dayState())
+        drag(from = 0.4f, to = 0.6f)
+        rule.waitForIdle()
+        rule.onNodeWithText("Sun, May 25").assertExists()
+        assertEquals(listOf(SUNDAY), link.opened)
+    }
+
+    @Test fun aPressAtTheScreenEdgeIsTheSystems() {
+        open(dayState())
+        drag(from = 0.0f, to = 0.9f)
+        rule.waitForIdle()
+        rule.onNodeWithText("Sun, May 25").assertExists()
+    }
+
+    @Test fun aVerticalDragScrollsAndNeverSteps() {
+        open(dayState())
+        rule.onNodeWithTag(DAY_BODY).performTouchInput { swipe(Offset(width * 0.5f, height * 0.8f), Offset(width * 0.9f, height * 0.1f), durationMillis = 400) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Sun, May 25").assertExists()
     }
 
     @Test fun theGramsBoxIsNotAutofilled() {
