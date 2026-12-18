@@ -9,6 +9,8 @@ import com.harmonichq.bolus.Answer
 import com.harmonichq.bolus.BolusRequests
 import com.harmonichq.bolus.CurrentBolus
 import com.harmonichq.bolus.Outcome
+import com.harmonichq.bolus.PreBoluses
+import com.harmonichq.bolus.WaitingPreBolus
 import com.harmonichq.bolus.Quote
 import com.harmonichq.ui.pump.PumpLink
 import kotlinx.coroutines.CoroutineScope
@@ -142,11 +144,7 @@ internal class NowPanels(
      * the pre-bolus target, at the pump's correction factor, rounded down; none without a blood
      * sugar or a target.
      */
-    private fun belowTarget(q: Quote): Int? {
-        val bg = q.bloodSugar ?: return null
-        val to = target.toIntOrNull() ?: return null
-        return maxOf(0, (minOf(bg, q.target) - to) * 100 / q.correctionFactor)
-    }
+    private fun belowTarget(q: Quote): Int? = target.toIntOrNull()?.let { PreBoluses.belowTarget(q, it) }
 
     /**
      * Finish's Pre-bolus line, hundredths: Below target, only as far as [q]'s calculator left it,
@@ -154,14 +152,14 @@ internal class NowPanels(
      */
     private fun preBolusLine(q: Quote, p: PreBolus): Int {
         val pumpOnBoard = java.math.BigDecimal.valueOf(model.pump.onBoard ?: 0.0).movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).toInt()
-        return minOf(p.belowTarget, maxOf(0, pumpOnBoard + q.onBoard))
+        return PreBoluses.line(q, WaitingPreBolus(p.id, p.sentMs, p.hundredths, p.target, p.belowTarget), pumpOnBoard)
     }
 
     /** The dose [q] gives for what the panel works out; null when there is none to give. */
     private fun doseOf(q: Quote): Int? = when (kind) {
         Kind.Bolus -> q.hundredths
         Kind.PreBolus -> belowTarget(q)?.let { q.hundredths + it }
-        Kind.Finish -> maxOf(0, q.hundredths - preBolusLine(q, finishing!!))
+        Kind.Finish -> PreBoluses.finishDose(q, preBolusLine(q, finishing!!))
     }
 
     /** The dose on the first step, as the last quote gives it. */

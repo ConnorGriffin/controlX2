@@ -1,0 +1,174 @@
+package com.harmonichq.watch
+
+import com.harmonichq.bolus.BolusQuotes
+import com.harmonichq.bolus.BolusRequests
+import com.harmonichq.bolus.PreBolusBook
+import com.harmonichq.bolus.PreBoluses
+import com.harmonichq.bolus.Quote
+import com.harmonichq.bolus.WaitingPreBolus
+import com.harmonichq.glucose.FeedState
+import com.harmonichq.glucose.GlucoseFeed
+import com.harmonichq.glucose.GlucoseReading
+import com.harmonichq.glucose.Trend
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/**
+ * Pre-bolus from the watch (harmonichq/android#103, garmin `docs/system-spec.md`): the phone's
+ * messages through a fake transport, the real bolus layer over a fake pump, the real pre-bolus
+ * keeper over a book kept in memory, and a calculator that corrects at 1 U per 50 over 110.
+ * Every reading and dose is made up.
+ */
+@RunWith(RobolectricTestRunner::class)
+class WatchPreBolusTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val pump = FakePump()
+    private val sent = java.util.Collections.synchronizedList(mutableListOf<Map<String, Any>>())
+    private var nowMs = System.currentTimeMillis()
+    private val reading = GlucoseReading(nowMs - 3 * 60_000, 142, Trend.FLAT)
+    private val feed = object : GlucoseFeed {
+        override fun latest() = reading
+        override fun since(sinceMs: Long) = listOf(reading)
+        override val changes = MutableStateFlow<GlucoseReading?>(reading)
+        override val state = MutableStateFlow(FeedState.WORKING)
+    }
+
+    /** 1 U per 8 g, and 1 U per 50 mg/dL over 110: 142 is 0.64 U. */
+    private val quotes = BolusQuotes { carbs, bg ->
+        val correction = ((bg ?: 110) - 110) / 50.0
+        Quote.of(carbs, bg, total = carbs / 8.0 + correction, fromCarbs = carbs / 8.0, fromBloodSugar = correction, carbRatio = 8_000, target = 110, correctionFactor = 50)
+    }
+
+    /** The pre-bolus record, in memory, as the phone's file keeps it. */
+    private val book = object : PreBolusBook {
+        val lines = mutableListOf<String>()
+        var open: WaitingPreBolus? = null
+        override fun waiting(nowMs: Long) = open?.takeIf { nowMs - it.sentMs < 30 * 60_000L }
+        override fun started(id: String, t: Long, hundredths: Int, target: Int, belowTarget: Int) {
+            lines += "start $id $hundredths $target $belowTarget"
+            open = WaitingPreBolus(id, t, hundredths, target, belowTarget)
+        }
+        override fun finished(preBolusId: String, t: Long, hundredths: Int, carbs: Int, preBolusLine: Int) {
+            lines += "finish $preBolusId $hundredths $carbs $preBolusLine"
+            if (open?.id == preBolusId) open = null
+        }
+        var ended: WaitingPreBolus? = null
+        override fun ended(id: String, t: Long) {
+            lines += "end $id"
+            ended = open
+            open = null
+        }
+        override fun undone(id: String, t: Long) {
+            lines += "undo $id"
+            if (ended?.id == id) open = ended
+        }
+    }
+
+    private lateinit var requests: BolusRequests
+    private lateinit var preBoluses: PreBoluses
+    private lateinit var link: WatchLink
+
+    @Before fun setUp() {
+        requests = BolusRequests.open(tmp.newFolder(), pump)
+        pump.phone = requests
+        preBoluses = PreBoluses(book, target = { 80 }, clockMs = { nowMs })
+        link = WatchLink({ sent += it }, { requests }, quotes, feed, pump, preBoluses, clockMs = { nowMs })
+    }
+
+    private fun nowS() = nowMs / 1000
+    private fun request(type: String, id: String, vararg fields: Pair<String, Any>) =
+        hashMapOf<Any, Any>("v" to 2, "type" to type, "id" to id, "sentAt" to nowS().toInt()).apply { putAll(fields) }
+    private fun handle(m: Any?) = runBlocking { link.handle(m) }
+    private fun last(type: String) = synchronized(sent) { sent.last { it["type"] == type } }
+    @Suppress("UNCHECKED_CAST")
+    private fun preBolusInState() = last("state")["preBolus"] as Map<String, Any>?
+
+    /** 0.64 U to bring 142 to 110, and (110 − 80) at 1 U per 50, 0.60 U, below it: 1.24 U. */
+    private fun start() {
+        handle(request("bolus", "p1", "units" to 124, "carbs" to 0, "kind" to "preBolus", "target" to 80, "belowTarget" to 60))
+    }
+
+    @Test fun `a pre-bolus quote is the panel's dose, with the target and Below target`() {
+        handle(request("quote", "q1", "carbs" to 0, "kind" to "preBolus"))
+        assertEquals(
+            mapOf("v" to 2, "type" to "quote", "id" to "q1", "units" to 124, "carbs" to 0, "kind" to "preBolus", "target" to 80, "belowTarget" to 60),
+            last("quote"),
+        )
+    }
+
+    @Test fun `a pre-bolus the pump takes waits in the state, and the state goes out at once`() {
+        start()
+        assertEquals("sent", last("result")["outcome"])
+        assertEquals(1240L, pump.boluses.single().totalVolume)
+        assertEquals(listOf("start p1 124 80 60"), book.lines)
+        assertEquals(mapOf("id" to "p1", "sentAt" to nowS().toInt(), "units" to 124), preBolusInState())
+    }
+
+    @Test fun `a carbs quote while one waits is a Finish, the pre-bolus taken off`() {
+        start()
+        // 40 g is 5.00 U and 142 adds 0.64 U: 5.64 U, less the 0.60 U below target.
+        handle(request("quote", "q2", "carbs" to 40))
+        assertEquals(
+            mapOf("v" to 2, "type" to "quote", "id" to "q2", "units" to 504, "carbs" to 40, "kind" to "finish", "preBolusId" to "p1", "preBolus" to 60),
+            last("quote"),
+        )
+    }
+
+    @Test fun `the Finish the pump takes ends the pre-bolus`() {
+        start()
+        pump.finish()
+        handle(request("check", "c1", "bolusId" to "p1"))
+        handle(request("bolus", "f1", "units" to 504, "carbs" to 40, "kind" to "finish", "preBolusId" to "p1", "preBolus" to 60))
+        assertEquals("sent", last("result")["outcome"])
+        assertEquals("finish p1 504 40 60", book.lines.last())
+        assertNull(preBolusInState())
+    }
+
+    @Test fun `the X ends it and Undo brings it back, each with the state and no answer`() {
+        start()
+        val results = sent.count { it["type"] == "result" }
+        handle(request("endPreBolus", "e1", "preBolusId" to "p1"))
+        assertNull(preBolusInState())
+        handle(request("undoEndPreBolus", "u1", "preBolusId" to "p1"))
+        assertEquals("p1", preBolusInState()!!["id"])
+        assertEquals(results, sent.count { it["type"] == "result" })
+        assertEquals(listOf("start p1 124 80 60", "end p1", "undo p1"), book.lines)
+    }
+
+    @Test fun `a pre-bolus started on the phone is a change the watch is sent`() {
+        runBlocking { link.sendState() }
+        assertFalse(link.changed())
+        book.started("p9", nowMs, 124, 80, 60)
+        assertTrue(link.changed())
+        runBlocking { link.sendState() }
+        assertEquals("p9", preBolusInState()!!["id"])
+    }
+
+    @Test fun `thirty minutes after it was sent it is gone from the state`() {
+        start()
+        nowMs += 30 * 60_000L
+        assertTrue(link.changed())
+        runBlocking { link.sendState() }
+        assertNull(preBolusInState())
+    }
+
+    @Test fun `with no reading a pre-bolus has no quote`() {
+        val stale = object : GlucoseFeed by feed {
+            override fun latest() = reading.copy(timeMs = nowMs - 40 * 60_000)
+        }
+        link = WatchLink({ sent += it }, { requests }, quotes, stale, pump, preBoluses, clockMs = { nowMs })
+        handle(request("quote", "q1", "carbs" to 0, "kind" to "preBolus"))
+        assertTrue(sent.none { it["type"] == "quote" })
+    }
+}

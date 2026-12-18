@@ -2,6 +2,7 @@ package com.harmonichq.watch
 
 import com.harmonichq.bolus.BolusQuotes
 import com.harmonichq.bolus.BolusRequests
+import com.harmonichq.bolus.PreBoluses
 import com.harmonichq.glucose.GlucoseFeed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -43,13 +44,14 @@ class ConnectIqWatch(
     quotes: BolusQuotes,
     private val glucose: GlucoseFeed,
     private val pump: WatchPump,
+    preBoluses: PreBoluses? = null,
     context: CoroutineContext = Dispatchers.IO,
     private val clockMs: () -> Long = System::currentTimeMillis,
 ) {
     private val scope = CoroutineScope(
         context + SupervisorJob(context[Job]) + CoroutineExceptionHandler { _, e -> Timber.e(e, "ConnectIqWatch: failed") },
     )
-    private val link = WatchLink(::send, requests, quotes, glucose, pump, clockMs)
+    private val link = WatchLink(::send, requests, quotes, glucose, pump, preBoluses, clockMs)
 
     @Volatile private var ready = false
     @Volatile private var watches = 0

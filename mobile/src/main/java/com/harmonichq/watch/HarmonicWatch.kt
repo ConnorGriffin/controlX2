@@ -2,6 +2,7 @@ package com.harmonichq.watch
 
 import android.content.Context
 import com.harmonichq.clock.PumpClock
+import com.harmonichq.android.HarmonicPreBolus
 import com.harmonichq.android.pumpCommands
 import com.harmonichq.bolus.ControlX2PumpLink
 import com.harmonichq.bolus.ControlX2Quotes
@@ -48,7 +49,7 @@ object HarmonicWatch {
         pump.clock = { HarmonicData.pumpClock(app) }
         pump.sendPumpCommands = pumpCommands(app)
         val quotes = quotes ?: ControlX2Quotes(pump.ds, pump.sendPumpCommands).also { quotes = it }
-        watch = ConnectIqWatch(SdkGarminConnect(app), { HarmonicBolus.requests(app) }, quotes, Glucose.feed(app), pump)
+        watch = ConnectIqWatch(SdkGarminConnect(app), { HarmonicBolus.requests(app) }, quotes, Glucose.feed(app), pump, HarmonicPreBolus.of(app))
             .also { it.start() }
     } catch (e: Exception) {
         Timber.e(e, "HarmonicWatch: not started")

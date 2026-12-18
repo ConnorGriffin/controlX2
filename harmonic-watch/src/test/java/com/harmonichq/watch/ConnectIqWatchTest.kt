@@ -80,7 +80,7 @@ class ConnectIqWatchTest {
         val requests = BolusRequests.open(tmp.newFolder(), pump)
         pump.phone = requests
         val startMs = System.currentTimeMillis()
-        return ConnectIqWatch(garmin, { requests }, quotes, feed, pump, StandardTestDispatcher(testScheduler)) { startMs + testScheduler.currentTime }
+        return ConnectIqWatch(garmin, { requests }, quotes, feed, pump, context = StandardTestDispatcher(testScheduler)) { startMs + testScheduler.currentTime }
     }
 
     private fun request(type: String, id: String, vararg fields: Pair<String, Any>) =
