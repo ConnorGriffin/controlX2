@@ -4,11 +4,21 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -20,7 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -108,6 +120,9 @@ private const val PRE_BOLUS_TARGET = "pre-bolus-target"
  * row follows [tandemSource] the same way, its Suggested boluses row [suggestions], and its Pre-bolus target row [preBolusTarget]. All tell time by Now's clock. Its Glossary opens the glossary; Send a problem report calls
  * [onProblemReport]. [onTab] hears which tab is on screen (the Day chart counts as Day; a page of
  * no tab, such as Settings, is null).
+ *
+ * Opening a page slides it in from the right over the page it opens from, and Back slides it out
+ * the same way, following his finger on predictive back. Switching tabs fades one into the other.
  */
 @Composable
 fun HarmonicApp(
@@ -160,10 +175,18 @@ fun HarmonicApp(
                 if (tab != null && wide) NavRail(selected = tab, badges = shown, onSelect = onSelect)
                 Column(Modifier.weight(1f)) {
                     Box(Modifier.weight(1f)) {
-                        NavHost(navController, startDestination = Tab.Now.name) {
+                        val motion = MaterialTheme.motionScheme
+                        NavHost(
+                            navController,
+                            startDestination = Tab.Now.name,
+                            enterTransition = { enter(motion) },
+                            exitTransition = { exit(motion) },
+                            popEnterTransition = { enter(motion) },
+                            popExitTransition = { exit(motion) },
+                        ) {
                             val onSettings = { navController.navigate(SETTINGS) }
                             Tab.entries.forEach { t ->
-                                composable(t.name) {
+                                page(t.name) {
                                     when (t) {
                                         Tab.Now -> NowPage(now, pump, panels, onSettings, onPump = { navController.selectTab(Tab.Pump) })
                                         Tab.Day -> DayPage(day, dayScreen, onSettings, onChart = { navController.navigate(DAY_CHART) })
@@ -177,10 +200,10 @@ fun HarmonicApp(
                                     }
                                 }
                             }
-                            composable(BEFORE_YOU_PAIR) {
+                            page(BEFORE_YOU_PAIR) {
                                 BeforeYouPairPage(onBack = { navController.popBackStack() }, onNext = { navController.navigate(PAIR_PUMP) })
                             }
-                            composable(PAIR_PUMP) {
+                            page(PAIR_PUMP) {
                                 val pairing = pump.pairing
                                 val leave = { pump.leave(); navController.popBackStack() }
                                 BackHandler { leave() }
@@ -201,7 +224,7 @@ fun HarmonicApp(
                                     onTryAgain = pump::tryAgain,
                                 )
                             }
-                            composable(SETTINGS) {
+                            page(SETTINGS) {
                                 var status by remember { mutableStateOf(settings()) }
                                 LifecycleResumeEffect(Unit) {
                                     status = settings()
@@ -224,36 +247,36 @@ fun HarmonicApp(
                                 )
                             }
                             if (dexcom != null) {
-                                composable(DEXCOM) {
+                                page(DEXCOM) {
                                     KeepNowCurrent(now)
                                     DexcomPage(dexcom, Instant.ofEpochMilli(now.state.nowMs), onBack = { navController.popBackStack() })
                                 }
                             }
                             if (tandemSource != null) {
-                                composable(TANDEM_SOURCE) {
+                                page(TANDEM_SOURCE) {
                                     KeepNowCurrent(now)
                                     TandemSourcePage(tandemSource, Instant.ofEpochMilli(now.state.nowMs), onBack = { navController.popBackStack() })
                                 }
                             }
                             if (suggestions != null) {
-                                composable(SUGGESTED_BOLUSES) {
+                                page(SUGGESTED_BOLUSES) {
                                     SuggestedBolusesPage(suggestions, onBack = { navController.popBackStack() })
                                 }
                             }
                             if (preBolusTarget != null) {
-                                composable(PRE_BOLUS_TARGET) {
+                                page(PRE_BOLUS_TARGET) {
                                     PreBolusTargetPage(preBolusTarget, onBack = { navController.popBackStack() })
                                 }
                             }
-                            composable(DAY_CHART) {
+                            page(DAY_CHART) {
                                 DayChartPage(day, dayScreen, onClose = { navController.popBackStack() })
                             }
-                            composable(WATCHED) {
+                            page(WATCHED) {
                                 WatchedChangePage(insights, onBack = { navController.popBackStack() }, onEnd = insights::endTrial)
                             }
-                            composable(PREVIOUS) { PreviousPage(insights, onBack = { navController.popBackStack() }) }
-                            composable(SNOOZED) { SnoozedPage(insights, onBack = { navController.popBackStack() }) }
-                            composable(GLOSSARY) {
+                            page(PREVIOUS) { PreviousPage(insights, onBack = { navController.popBackStack() }) }
+                            page(SNOOZED) { SnoozedPage(insights, onBack = { navController.popBackStack() }) }
+                            page(GLOSSARY) {
                                 GlossaryPage(onBack = { navController.popBackStack() })
                             }
                         }
@@ -274,6 +297,51 @@ private fun NavHostController.selectTab(tab: Tab) = navigate(tab.name) {
     popUpTo(graph.findStartDestination().id) { saveState = true }
     launchSingleTop = true
     restoreState = true
+}
+
+/** A destination, drawn on the canvas so a page sliding over another hides it. */
+private fun NavGraphBuilder.page(route: String, content: @Composable () -> Unit) = composable(route) {
+    Box(Modifier.fillMaxSize().background(HarmonicColors.Canvas)) { content() }
+}
+
+/** Where a page sits: the tab it belongs to (null for one of no tab, such as Settings) and how deep it is. */
+private class Place(val tab: Tab?, val depth: Int)
+
+private fun place(route: String?): Place = Tab.entries.firstOrNull { it.name == route }?.let { Place(it, 0) } ?: when (route) {
+    WATCHED, PREVIOUS, SNOOZED -> Place(Tab.Insights, 1)
+    DAY_CHART -> Place(Tab.Day, 1)
+    BEFORE_YOU_PAIR -> Place(Tab.Pump, 1)
+    PAIR_PUMP -> Place(Tab.Pump, 2)
+    SETTINGS -> Place(null, 1)
+    else -> Place(null, 2) // Settings' own pages
+}
+
+private enum class Move { Sibling, Deeper, Back }
+
+/**
+ * Read from the two pages, not from push or pop: switching tabs pops to Now, and is still a switch.
+ * Two different tabs are siblings; otherwise the move drills in, or back out to a shallower page.
+ */
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.move(): Move {
+    val from = place(initialState.destination.route)
+    val to = place(targetState.destination.route)
+    return when {
+        from.tab != null && to.tab != null && from.tab != to.tab -> Move.Sibling
+        to.depth < from.depth -> Move.Back
+        else -> Move.Deeper
+    }
+}
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.enter(motion: MotionScheme): EnterTransition = when (move()) {
+    Move.Sibling -> fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.96f)
+    Move.Deeper -> slideInHorizontally(motion.defaultSpatialSpec()) { it }
+    Move.Back -> slideInHorizontally(motion.defaultSpatialSpec()) { -it / 4 }
+}
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.exit(motion: MotionScheme): ExitTransition = when (move()) {
+    Move.Sibling -> fadeOut(motion.fastEffectsSpec())
+    Move.Deeper -> slideOutHorizontally(motion.defaultSpatialSpec()) { -it / 4 }
+    Move.Back -> slideOutHorizontally(motion.defaultSpatialSpec()) { it }
 }
 
 /** A tab not built yet: its title and the gear, nothing else. */
