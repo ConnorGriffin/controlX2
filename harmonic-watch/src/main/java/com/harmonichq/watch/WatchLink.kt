@@ -168,6 +168,8 @@ class WatchLink(
         const val VERSION = 2
         /** The watch's id, in its `manifest.xml` in harmonichq/garmin. */
         const val APP_ID = "0e4c31d8-1388-4543-941f-87c46f1ca7c0"
+        /** The watch's activity data field's id, in `field/manifest.xml` in harmonichq/garmin. It reads the same state. */
+        const val FIELD_APP_ID = "3f38b6e1-0874-40e0-8c6f-10d774f515a0"
         const val DAY_MS = 24 * 60 * 60_000L
         /** A reading counts as no reading after 30 minutes (system spec, rule 7). */
         const val NO_READING_AFTER_MS = 30 * 60_000L
