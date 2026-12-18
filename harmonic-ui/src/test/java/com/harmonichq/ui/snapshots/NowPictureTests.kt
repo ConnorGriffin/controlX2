@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.harmonichq.bolus.Answer
@@ -100,6 +101,13 @@ class NowPictureTests {
     /** 130 at 1 U per 34 over 110 is 0.58 U, which the 0.80 U on board covers: On board takes off 0.58 U. */
     @Test fun bolus_recapOnBoardCovers() = now(high().copy(readings = day(130)), pumpHigh) {
         bolus()
+        rule.onNodeWithText("Next").performClick()
+    }
+    /** The design's bolus with 7.50 U typed over its 6.70 U: Adjusted adds 0.80 U. */
+    @Test fun bolus_recapAdjusted() = now(high(), pumpHigh) {
+        bolus()
+        field("Bolus").performTextClearance()
+        field("Bolus").performTextInput("7.5")
         rule.onNodeWithText("Next").performClick()
     }
     @Test fun bolus_oldBloodSugar() = now(high().copy(readings = day(212, lastAgoMin = 20)), pumpHigh) { bolus() }

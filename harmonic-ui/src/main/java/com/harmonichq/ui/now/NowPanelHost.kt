@@ -24,8 +24,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -113,7 +111,7 @@ internal fun BoxScope.NowPanelHost(panels: NowPanels, link: NowLink) {
 
 /**
  * Bolus, first step: the Pre-bolus switch, unless one is pending; Carbs and Blood sugar side by
- * side, or for a pre-bolus Blood sugar and Target; then the dose and Next.
+ * side, or for a pre-bolus Blood sugar and Target; then the dose, which he can type over, and Next.
  */
 @Composable
 private fun ColumnScope.Enter(panels: NowPanels, link: NowLink) {
@@ -154,18 +152,16 @@ private fun ColumnScope.Enter(panels: NowPanels, link: NowLink) {
         )
         if (pre) NumberBox("Target", panels.target, { panels.target = it }, null, HarmonicColors.Primary, Modifier.weight(1f).focusRequester(focus))
     }
-    Row(Modifier.padding(top = 14.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(start = 16.dp)) {
-            Text(panels.kind.word, style = HarmonicType.Secondary)
-            Text(units(panels.offered, 40.sp), style = hero(40.sp), maxLines = 1)
-        }
-        HarmonicButton("Next", onClick = panels::next, enabled = panels.offersNext, modifier = Modifier.width(154.dp))
+    Row(Modifier.padding(top = 12.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        NumberBox(panels.kind.word, panels.doseText, panels::typeDose, "U", HarmonicColors.Primary, Modifier.weight(1.2f), insulin = true)
+        HarmonicButton("Next", onClick = panels::next, enabled = panels.offersNext, modifier = Modifier.weight(1f).fillMaxHeight())
     }
 }
 
 /**
- * Bolus, second step: carbs plus correction minus on board, the dose with − and +, Deliver. A
- * pre-bolus has no carbs and adds Below target; a Finish takes off its Pre-bolus line.
+ * Bolus, second step: carbs plus correction minus on board, the dose, Deliver. A pre-bolus has no
+ * carbs and adds Below target; a Finish takes off its Pre-bolus line. A dose he typed adds
+ * Adjusted, so the lines still add up to it.
  */
 @Composable
 private fun ColumnScope.Recap(panels: NowPanels) {
@@ -183,13 +179,10 @@ private fun ColumnScope.Recap(panels: NowPanels) {
     panels.finishing?.takeIf { kind == Kind.Finish }?.let { p ->
         Line("Pre-bolus", "${NowModel.at12(p.sentMs, panels.model.state)}, below target", signed(-panels.recapPreBolusLine))
     }
+    if (panels.recapAdjusted != 0) Line("Adjusted", null, signed(panels.recapAdjusted))
     Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        // Pre-bolus and Finish are drawn a size smaller, so their longer words fit on one line.
-        val (size, gap) = if (kind == Kind.Bolus) 44.sp to 14.dp else 40.sp to 10.dp
         Text(kind.word, style = HarmonicType.Body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f), maxLines = 1, softWrap = false)
-        StepButton("−", panels::less, panels.offersLess)
-        Text(units(panels.dose, size), style = hero(size), modifier = Modifier.padding(horizontal = gap), maxLines = 1)
-        StepButton("+", panels::more, true)
+        Text(units(panels.dose, 44.sp), style = hero(44.sp), maxLines = 1)
     }
     HarmonicButton("Deliver", onClick = panels::deliver, modifier = Modifier.fillMaxWidth())
     Spacer(Modifier.height(16.dp))
@@ -333,21 +326,11 @@ private fun Line(name: String, how: String?, amount: String) {
     HorizontalDivider(thickness = 1.dp, color = HarmonicColors.Rule)
 }
 
-/** − or + on the recap: a 48 dp circle. */
-@Composable
-private fun StepButton(sign: String, onClick: () -> Unit, enabled: Boolean) {
-    IconButton(
-        onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp),
-        colors = IconButtonDefaults.iconButtonColors(containerColor = HarmonicColors.Rule, contentColor = HarmonicColors.Ink, disabledContainerColor = HarmonicColors.Rule, disabledContentColor = HarmonicColors.Meta),
-    ) {
-        Text(sign, style = HarmonicType.Body.copy(fontSize = 26.sp, color = Color.Unspecified), modifier = Modifier.padding(bottom = 2.dp))
-    }
-}
-
 /**
- * A field for a whole number: its label, the number large and its unit. [accent] rings it while
- * it has focus. When it is [empty], [empty]'s words stand in the number's place, in amber, until
- * he types; [after] follows the number.
+ * A field for a whole number, or with [insulin] for units in hundredths of a unit on the decimal
+ * keyboard: its label, the number large and its unit. [accent] rings it while it has focus. When
+ * it is [empty], [empty]'s words stand in the number's place, in amber, until he types; [after]
+ * follows the number.
  */
 @Composable
 private fun NumberBox(
@@ -359,6 +342,7 @@ private fun NumberBox(
     modifier: Modifier,
     empty: String? = null,
     after: (@Composable RowScope.() -> Unit)? = null,
+    insulin: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
     // A value filled in for him (a reading, the pre-bolus target) puts the caret after it, as in the design.
@@ -367,7 +351,7 @@ private fun NumberBox(
     BasicTextField(
         value = field,
         onValueChange = { t ->
-            val v = t.text.filter(Char::isDigit).take(3)
+            val v = if (insulin) hundredths(t.text) else t.text.filter(Char::isDigit).take(3)
             field = if (v == t.text) t else TextFieldValue(v, TextRange(v.length))
             onValue(v)
         },
@@ -375,7 +359,7 @@ private fun NumberBox(
         textStyle = hero(36.sp),
         cursorBrush = SolidColor(accent),
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+        keyboardOptions = KeyboardOptions(keyboardType = if (insulin) KeyboardType.Decimal else KeyboardType.NumberPassword, imeAction = ImeAction.Done),
         decorationBox = { field ->
             Column(
                 Modifier
@@ -400,6 +384,13 @@ private fun NumberBox(
             }
         },
     )
+}
+
+/** Units as typed, kept to two digits each side of the point; a comma is the point. */
+private fun hundredths(text: String): String {
+    val t = text.replace(',', '.').filter { it.isDigit() || it == '.' }
+    val whole = t.substringBefore('.').take(2)
+    return if ('.' in t) whole + "." + t.substringAfter('.').filter(Char::isDigit).take(2) else whole
 }
 
 /** An old reading's age beside the blood sugar it filled in. */
