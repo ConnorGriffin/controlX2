@@ -75,8 +75,9 @@ object UsbSettingsReplies {
     }
 
     /**
-     * 170 → 171: the active profile. Byte 0 is the active `idp` (slot 0 of [status]) and byte 1
-     * the active segment index.
+     * 170 → 171: the active profile. Bytes 0–1 are the active `idp` (slot 0 of [status]) as a u16:
+     * Tandem Source read profile 2 in its eleventh segment as 2 + 10 × 256 = 2562 when the segment
+     * index sat in byte 1 (#65). The active segment's index has no known place in the reply.
      *
      * Theory: bytes 2–15 are [activeSegment]'s basal (u32), ISF (u32), carb ratio (u32) and
      * target BG (u16). One real upload matched this, but the report has no field to confirm it.
@@ -89,8 +90,7 @@ object UsbSettingsReplies {
                 "($activeIdp/${status.activeSegmentIndex})"
         }
         val out = ByteArray(40)
-        out[0] = activeIdp.toByte()
-        out[1] = status.activeSegmentIndex.toByte()
+        out.putU16(0, activeIdp)
         out.putU32(2, activeSegment.profileBasalRate.toLong())
         out.putU32(6, activeSegment.profileISF.toLong())
         out.putU32(10, activeSegment.profileCarbRatio)
