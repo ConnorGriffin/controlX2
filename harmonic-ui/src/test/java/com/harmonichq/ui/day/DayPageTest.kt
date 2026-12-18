@@ -1,5 +1,6 @@
 package com.harmonichq.ui.day
 
+import com.harmonichq.ui.assertNoAutofillFields
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -111,6 +112,13 @@ class DayPageTest {
         open(dayState(day = sunday(preBolus = -1)))
         rule.onNodeWithText("Pre-bolus").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("18 min").assertDoesNotExist()
+    }
+
+    @Test fun theGramsBoxIsNotAutofilled() {
+        open(dayState(prompts = listOf(LOW_SAT)))
+        rule.onNodeWithText("Lows").performClick()
+        rule.onNodeWithText("Yes").performClick()
+        rule.assertNoAutofillFields()
     }
 
     @Test fun beforeAnyAnswerDayIsTheBareTab() {

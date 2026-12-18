@@ -1,5 +1,6 @@
 package com.harmonichq.ui.now
 
+import com.harmonichq.ui.assertNoAutofillFields
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -514,6 +515,13 @@ class NowPageTest {
         rule.onNodeWithText("Logged").assertIsDisplayed()
         rule.mainClock.advanceTimeBy(3_000)
         rule.onNodeWithText("Logged").assertDoesNotExist()
+    }
+
+    @Test
+    fun logCarbsIsNotAutofilled() {
+        open()
+        rule.onNodeWithText("Log carbs").performClick()
+        rule.assertNoAutofillFields()
     }
 
     @Test

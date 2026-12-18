@@ -70,6 +70,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.harmonichq.ui.components.noAutofill
 import com.harmonichq.ui.components.ButtonKind
 import com.harmonichq.ui.components.HarmonicButton
 import com.harmonichq.ui.components.HarmonicPanel
@@ -346,7 +347,7 @@ private fun Grams(value: String, onValue: (String) -> Unit, modifier: Modifier) 
     BasicTextField(
         value = value,
         onValueChange = { t -> onValue(t.filter(Char::isDigit).take(3)) },
-        modifier = modifier.focusRequester(focus).semantics { contentDescription = "Carbs, grams" },
+        modifier = modifier.focusRequester(focus).noAutofill().semantics { contentDescription = "Carbs, grams" },
         textStyle = HarmonicType.Title.copy(fontSize = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp),
         cursorBrush = SolidColor(HarmonicColors.Meal),
         singleLine = true,

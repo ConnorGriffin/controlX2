@@ -1,5 +1,6 @@
 package com.harmonichq.ui.pump
 
+import com.harmonichq.ui.assertNoAutofillFields
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHasNoClickAction
@@ -89,6 +90,12 @@ class PumpScreensTest {
         rule.onNodeWithContentDescription("Pump").performClick()
         rule.onNodeWithText("Connected").performClick()
         rule.onNodeWithText("Before you pair").assertExists()
+    }
+
+    @Test
+    fun thePairingCodeIsNotAutofilled() {
+        openPairPump(FakePump(Made.notConnected))
+        rule.assertNoAutofillFields()
     }
 
     @Test

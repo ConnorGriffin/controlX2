@@ -2,6 +2,7 @@ package com.harmonichq.ui.dexcom
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -9,6 +10,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.harmonichq.ui.notAutofilled
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.harmonichq.ui.now.FakeNow
@@ -73,6 +75,13 @@ class DexcomScreensTest {
         rule.setContent { HarmonicApp(pump = FakePump()) }
         rule.onNodeWithContentDescription("Settings").performClick()
         rule.onNodeWithText("Dexcom").assertDoesNotExist()
+    }
+
+    @Test
+    fun theSignInFieldsStayAutofillable() {
+        openDexcom(FakeDexcom())
+        rule.onNodeWithContentDescription("Username").assert(!notAutofilled)
+        rule.onNodeWithContentDescription("Password").assert(!notAutofilled)
     }
 
     @Test

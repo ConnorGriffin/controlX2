@@ -52,6 +52,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.harmonichq.ui.components.noAutofill
 import com.harmonichq.ui.components.BackTopBar
 import com.harmonichq.ui.components.HarmonicButton
 import com.harmonichq.ui.components.HarmonicCard
@@ -183,7 +184,7 @@ private fun CodeField(code: String, long: Boolean, onChange: (String) -> Unit) {
         } else {
             KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
         },
-        modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Code" },
+        modifier = Modifier.fillMaxWidth().focusRequester(focus).noAutofill().semantics { contentDescription = "Code" },
         decorationBox = {
             if (long) {
                 Box(
