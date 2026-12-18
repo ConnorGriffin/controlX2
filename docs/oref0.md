@@ -30,13 +30,15 @@ curves (IOB, zero temp, COB, UAM), insulinReq, IOB, COB and the BG it worked fro
 temp basal comes back as `informationalTempBasal`: the pump takes no temp basal from
 Harmonic, so it is shown for understanding only.
 
-`Oref0History.read(store, zone, from, to)` reads the engine's `harmonic.sqlite`, and
+`Oref0History.read(store, clock, from, to)` reads the engine's `harmonic.sqlite`, and
 `inputsAt(now, settings, dexcom)` gives oref0's inputs at any moment inside it.
 
 ## Where each input comes from
 
-All rows come from the engine's store. Its times are wall-clock times on the pump's clock;
-the reader turns them into instants with the pump's zone.
+All rows come from the engine's store. Its times are wall-clock times on the pump's clock,
+which drifts from real time (2.5 minutes behind the phone on 2026-12-17). The reader turns them
+into instants on the phone's clock through `PumpClock`: the pump's zone and how far its clock
+is behind, measured from the pump's own time at each reading.
 
 | oref0 input | Harmonic's data | Mapping |
 | --- | --- | --- |
@@ -70,19 +72,25 @@ The design is locked in `docs/design/harmonic-app.md` ("Suggested boluses").
 `Suggestions` (in `:harmonic-oref`) holds the rules; `HarmonicSuggestions` (in `:mobile`)
 runs them while CommService runs.
 
-- At each new Dexcom reading the phone asks the pump for Control-IQ's mode and its last
-  bolus, waits up to 5 seconds, then asks oref0. The pump's last bolus is added when the
-  store's history (synced every 5 minutes) does not have it yet.
+- At each new Dexcom reading the phone asks the pump for Control-IQ's mode, its last bolus,
+  its clock and whether a bolus is running, waits up to 5 seconds, then asks oref0. The
+  pump's last bolus, moved onto the phone's clock, is added when the store's history (synced
+  every 5 minutes) does not have it yet, so oref0's insulin on board always counts it.
 - Nothing is suggested while Suggestions is off, Control-IQ's Sleep is on, the pump has
-  given no Sleep answer in 15 minutes, the pump is not connected, a Harmonic bolus is
-  running or has no answer, the store has no profile, or oref0 returns an error (an old
-  reading is one).
+  given no Sleep answer in 15 minutes, the pump is not connected, a bolus is requested and
+  not yet delivered (on the phone, the watch or the pump itself), a bolus started while the
+  pump was asked, the pump did not answer about its last bolus or whether one is running,
+  its clock was not measured in the last hour, the store has no profile, or oref0 returns
+  an error (an old reading is one). Issue #85.
+- A bolus starting (the pump granting a bolus, starting one, or reporting one running)
+  withdraws the live suggestion at once, from Now and the notification; an answer oref0 is
+  working out at that moment is thrown away.
 - A suggestion starts at 0.05 U; back-to-back readings with one are one run, updated in
   place; it ends when oref0 suggests nothing. Dismiss hides the run until it ends. Deliver
   sends only the amount on screen, and ends the run.
 - The notification alerts when a run starts, updates silently, and goes when the run ends,
   is dismissed or is delivered. Its Deliver and Dismiss do what Now's do.
-- Every offer, delivery, dismissal and lapse is a line in
+- Every offer, delivery, dismissal, withdrawal and lapse is a line in
   `files/harmonic-suggestions/runs.jsonl` on the phone, with oref0's answer at that moment.
 - Heading to is oref0's eventual BG; Still needed is its insulinReq. Now's chart draws no
   forecast (see the lock's amendment of 2026-12-17).

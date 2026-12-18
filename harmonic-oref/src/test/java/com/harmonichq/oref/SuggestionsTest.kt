@@ -14,11 +14,19 @@ class SuggestionsTest {
     private var units = 0.3
     private var error: String? = null
     private var asked = 0
+    private var askedWith: Oref0Inputs? = null
+    private var whileAsking: () -> Unit = {}
     private var ids = 0
-    private val s = Suggestions(ask = { asked++; answer(units, error) }, newId = { "id${++ids}" })
+    private val s = Suggestions(ask = { asked++; askedWith = it; whileAsking(); answer(units, error) }, newId = { "id${++ids}" })
 
-    private fun moment(on: Boolean = true, sleep: Boolean = false, connected: Boolean = true, busy: Boolean = false, inputs: Oref0Inputs? = this.inputs) =
-        Moment(now, on, sleep, connected, busy, inputs)
+    private fun moment(
+        on: Boolean = true,
+        sleep: Boolean = false,
+        connected: Boolean = true,
+        busy: Boolean = false,
+        lastBolus: LastBolus = LastBolus.None,
+        inputs: Oref0Inputs? = this.inputs,
+    ) = Moment(now, on, sleep, connected, busy, lastBolus, inputs)
 
     private fun at(m: Moment = moment()) = runBlocking { s.at(m) }
 
@@ -80,6 +88,61 @@ class SuggestionsTest {
         assertNull("delivering ends the run", s.live)
     }
 
+
+    /** Issue #85, Connor's rule: from the moment a bolus is requested until it is delivered, oref0 is not asked. */
+    @Test fun aRequestedOrDeliveringBolusStopsOref0AndEndsTheLiveOne() {
+        at()
+        asked = 0
+        assertTrue(at(moment(busy = true)) is Change.Ended)
+        assertEquals(Change.Nothing, at(moment(busy = true)))
+        assertEquals(0, asked)
+    }
+
+    /** Without the pump's own word on its last bolus, a bolus it just delivered may not be counted: oref0 is not asked. */
+    @Test fun nothingIsAskedWithoutThePumpsLastBolus() {
+        at()
+        asked = 0
+        assertTrue(at(moment(lastBolus = LastBolus.Unknown)) is Change.Ended)
+        assertEquals(0, asked)
+    }
+
+    /** A bolus the pump has delivered but the store's history does not have yet is counted from the pump's own status. */
+    @Test fun aDeliveredBolusNotYetInHistoryIsCounted() {
+        val delivered = Bolus(now.minusSeconds(90), 0.3)
+        assertTrue(at(moment(lastBolus = LastBolus.Delivered(delivered))) is Change.Started)
+        assertEquals(listOf(delivered), askedWith!!.boluses)
+    }
+
+    @Test fun aBolusAlreadyInHistoryIsCountedOnce() {
+        val inHistory = Bolus(now.minusSeconds(600), 1.0)
+        val withIt = inputs.copy(boluses = listOf(inHistory))
+        at(moment(lastBolus = LastBolus.Delivered(Bolus(now.minusSeconds(580), 1.0)), inputs = withIt))
+        assertEquals(listOf(inHistory), askedWith!!.boluses)
+    }
+
+    /** Once the bolus is counted, suggestions resume. */
+    @Test fun suggestionsResumeOnceTheBolusIsCounted() {
+        at(moment(busy = true))
+        assertEquals(0, asked)
+        assertTrue(at(moment(lastBolus = LastBolus.Delivered(Bolus(now.minusSeconds(30), 0.3)))) is Change.Started)
+        assertEquals(1, asked)
+    }
+
+    /** A bolus starting, from the phone, the watch or the pump, withdraws the live suggestion at once. */
+    @Test fun aBolusStartingWithdrawsTheLiveOne() {
+        val live = (at() as Change.Started).live
+        assertEquals(Change.Ended(live), s.bolusStarted())
+        assertNull(s.live)
+        assertNull("a withdrawn suggestion cannot be delivered", s.take(live.id))
+        assertEquals(Change.Nothing, s.bolusStarted())
+    }
+
+    /** oref0's answer for a reading during which a bolus started is thrown away. */
+    @Test fun aBolusStartingWhileOref0WorksDropsItsAnswer() {
+        whileAsking = { s.bolusStarted() }
+        assertEquals(Change.Nothing, at())
+        assertNull(s.live)
+    }
 
     private fun answer(units: Double, error: String?) = Oref0Suggestion(
         smbUnits = units, reason = "", eventualBg = 172.0, predictions = Predictions(null, null, null, null),

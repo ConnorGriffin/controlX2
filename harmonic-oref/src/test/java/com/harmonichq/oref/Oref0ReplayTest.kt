@@ -46,7 +46,7 @@ class Oref0ReplayTest {
             LocalDateTime.parse(System.getProperty(name) ?: default).atZone(zone).toInstant()
         val from = bound("harmonic.orefReplayFrom", "2026-07-04T00:00")
         val to = bound("harmonic.orefReplayTo", LocalDateTime.now(zone).withSecond(0).withNano(0).toString())
-        val history = Oref0History.read(store, zone, from, to)
+        val history = Oref0History.read(store, PumpClock(zone), from, to)
         db.close()
 
         val settings = Oref0Settings(maxIob = MAX_IOB, maxBasal = MAX_BASAL)
