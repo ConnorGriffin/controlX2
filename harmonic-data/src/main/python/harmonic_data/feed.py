@@ -17,12 +17,12 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import cache
 
 from ciq_autotune.events import CarbEntry
 from ciq_autotune.settings import parse_pump_settings
-from ciq_autotune.store import Store, wall_clock_now
+from ciq_autotune.store import Store, format_t, parse_t, wall_clock_now
 from ciq_autotune.tandemsource_map import events_to_rows
 
 # Seconds from 1970 to the pump's 2008-01-01 epoch.
@@ -90,24 +90,60 @@ def pump_rows(records: list, tz: str) -> dict:
     return events_to_rows(pump_events(records))
 
 
+# Dexcom's readings are stored as this kind; the pump's are "EGV", as on the website.
+DEXCOM = "Dexcom"
+
+# The pump and Dexcom stamp one sensor reading on two clocks: on the S22 Dexcom's time is
+# about three minutes after the pump's (#57). A Dexcom reading less than this after the
+# pump's newest is taken as that same reading; the next one comes five minutes later.
+_SAME_READING = timedelta(minutes=4)
+
+
+def _pump_reach(store: Store):
+    """The time up to which the pump's own readings cover, or None with none stored."""
+    row = store.conn.execute(
+        "SELECT MAX(t) FROM cgm_readings WHERE type IS NOT ?", (DEXCOM,)).fetchone()
+    return parse_t(row[0]) + _SAME_READING if row[0] else None
+
+
+def _delete_dexcom(store: Store, where: str, args: tuple) -> int:
+    # The engine has no write that removes readings; this one goes through its own write
+    # transaction and revision, as its upserts do, so every saved answer is computed again.
+    with store._write_transaction():
+        n = store.conn.execute(f"DELETE FROM cgm_readings WHERE {where}", args).rowcount
+        if n:
+            store._advance_revision(recorded_data=True)
+    return n
+
+
 def record_pump_history(store_path: str, tz: str, records_json: str) -> str:
-    """Write pump history records into the store. Returns rows written per table, as JSON."""
+    """Write pump history records into the store. Returns rows written per table, as JSON.
+
+    The pump's readings replace Dexcom's wherever they reach: the store keeps one line
+    per sensor, the pump's, as Tandem Source and the website have it (#57)."""
     rows = pump_rows(json.loads(records_json), tz)
     with Store.open(store_path) as store:
         written = {table: getattr(store, upsert)(rows[table]) for table, upsert in _UPSERTS}
+        reach = _pump_reach(store)
+        if rows["cgm"] and reach:
+            _delete_dexcom(store, "type = ? AND t < ?", (DEXCOM, format_t(reach)))
     return json.dumps(written)
 
 
 def record_glucose(store_path: str, tz: str, readings_json: str) -> int:
-    """Write Dexcom readings ``[{"t": wall clock, "mgdl": ...}]``; returns how many.
+    """Write Dexcom readings ``[{"t": wall clock, "mgdl": ...}]`` past the pump's newest
+    reading; returns how many.
 
-    LOW and HIGH have no number (``mgdl`` null), which the engine reads as no
-    usable value, as it does for the pump's own.
+    They carry the line while the pump's history has not reached them, and give way to
+    the pump's when it does (``record_pump_history``). LOW and HIGH have no number
+    (``mgdl`` null), which the engine reads as no usable value, as it does for the pump's own.
     """
     use_zone(tz)
-    rows = [{"EventDateTime": r["t"], "Readings (CGM / BGM)": r["mgdl"], "Description": "EGV"}
-            for r in json.loads(readings_json)]
     with Store.open(store_path) as store:
+        reach = _pump_reach(store)
+        rows = [{"EventDateTime": r["t"], "Readings (CGM / BGM)": r["mgdl"], "Description": DEXCOM}
+                for r in json.loads(readings_json)
+                if reach is None or datetime.fromisoformat(r["t"]) >= reach]
         return store.upsert_cgm(rows)
 
 
@@ -125,6 +161,16 @@ def record_settings(store_path: str, tz: str, settings_json: str) -> int:
     with Store.open(store_path) as store:
         captured_at = wall_clock_now(after=store.latest_server_stamp())
         return store.upsert_settings_snapshot(captured_at.strftime("%Y-%m-%d %H:%M:%S"), settings)
+
+
+def forget_glucose(store_path: str, times_json: str) -> int:
+    """Remove readings stored at these wall-clock times (Dexcom's, written before #57 as
+    the pump's kind); returns how many."""
+    times = json.loads(times_json)
+    if not times:
+        return 0
+    with Store.open(store_path) as store:
+        return _delete_dexcom(store, f"t IN ({', '.join('?' * len(times))})", tuple(times))
 
 
 def log_carbs(store_path: str, tz: str, wall_time: str, grams: float, note: str | None = None) -> int:

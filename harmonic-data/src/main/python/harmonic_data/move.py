@@ -193,6 +193,21 @@ def move_history(store_path: str, export_path: str) -> Report:
     return report
 
 
+# The tables keyed by the pump's sequence number.
+_PUMP_TABLES = ("basal_events", "bolus_events", "iob_events", "pump_events")
+
+
+def newest_seq(export_path: str):
+    """The export's newest pump record (its sequence number), or None. Reads it unchanged."""
+    conn = sqlite3.connect(f"file:{export_path}?mode=ro", uri=True)
+    try:
+        have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        seqs = [conn.execute(f"SELECT MAX(seq_num) FROM {t}").fetchone()[0] for t in _PUMP_TABLES if t in have]
+    finally:
+        conn.close()
+    return max((s for s in seqs if s is not None), default=None)
+
+
 def compare_with_website(export_path: str, tz: str, records_json: str, work_dir: str) -> Report:
     """The phone's own pump history against the website's, for the days both hold.
 

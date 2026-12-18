@@ -58,6 +58,11 @@ class HistoryLogRepo(private val historyLogDao: HistoryLogDao) {
         return historyLogDao.getItemsForTypesSince(pumpSid, typeIds, minPumpTimeSec)
     }
 
+    /** Records of [typeIds] stored after [addedAfter], whatever their pump time. */
+    fun getItemsForTypesAddedAfter(pumpSid: Int, typeIds: List<Int>, addedAfter: LocalDateTime): Flow<List<HistoryLogItem>> {
+        return historyLogDao.getItemsForTypesAddedAfter(pumpSid, typeIds, addedAfter)
+    }
+
     @Suppress("RedundantSuspendModifier")
     @WorkerThread
     suspend fun insert(historyLogItem: HistoryLogItem) {

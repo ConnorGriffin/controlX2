@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
+import java.time.LocalDateTime
 
 data class HistoryLogTypeStats(
     val typeId: Int,
@@ -151,6 +152,15 @@ interface HistoryLogDao {
         ORDER BY seqId ASC
     """)
     fun getItemsForTypesSince(pumpSid: Int, typeIds: List<Int>, minPumpTimeSec: Long): Flow<List<HistoryLogItem>>
+
+    @Query("""
+        SELECT * FROM $HistoryLogTable
+        WHERE pumpSid = :pumpSid
+        AND typeId IN(:typeIds)
+        AND addedTime > :addedAfter
+        ORDER BY seqId ASC
+    """)
+    fun getItemsForTypesAddedAfter(pumpSid: Int, typeIds: List<Int>, addedAfter: LocalDateTime): Flow<List<HistoryLogItem>>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(historyLogItem: HistoryLogItem)
