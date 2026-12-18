@@ -67,19 +67,25 @@ fun CardRow(
 @Composable
 fun CardSwitchRow(name: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, divider: Boolean = false) {
     RowFrame(name, Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange), divider) {
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = HarmonicColors.OnPrimary,
-                checkedTrackColor = HarmonicColors.Primary,
-                checkedBorderColor = HarmonicColors.Primary,
-                uncheckedThumbColor = HarmonicColors.Meta,
-                uncheckedTrackColor = HarmonicColors.Rail,
-                uncheckedBorderColor = HarmonicColors.Rule,
-            ),
-        )
+        HarmonicSwitch(checked)
     }
+}
+
+/** Harmonic's switch, drawn only: the row around it takes the tap. */
+@Composable
+fun HarmonicSwitch(checked: Boolean) {
+    Switch(
+        checked = checked,
+        onCheckedChange = null,
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = HarmonicColors.OnPrimary,
+            checkedTrackColor = HarmonicColors.Primary,
+            checkedBorderColor = HarmonicColors.Primary,
+            uncheckedThumbColor = HarmonicColors.Meta,
+            uncheckedTrackColor = HarmonicColors.Rail,
+            uncheckedBorderColor = HarmonicColors.Rule,
+        ),
+    )
 }
 
 /** A row's divider, its 60 dp line and its name; [end] sits on the right. */

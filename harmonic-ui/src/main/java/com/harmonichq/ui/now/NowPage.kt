@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -85,16 +86,74 @@ internal fun NowPage(link: NowLink, pump: PumpLink, panels: NowPanels, onSetting
     var hours by rememberSaveable { mutableIntStateOf(3) }
     Column(Modifier.fillMaxSize()) {
         TopBar("Now", onSettings)
-        Column(Modifier.weight(1f).padding(horizontal = 20.dp)) {
-            Reading(model)
-            GlucoseChart(model, hours, Modifier.padding(top = 8.dp).fillMaxWidth().weight(1f))
-            HoursPicker(hours) { hours = it }
-            if (model.pump.connected) InsulinRow(model) else NotConnected(onPump)
-            model.state.suggestion?.let { SuggestionCard(it, model.deliverable, link, panels) }
+        Box(Modifier.weight(1f)) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+                Reading(model)
+                GlucoseChart(model, hours, Modifier.padding(top = 8.dp).fillMaxWidth().weight(1f))
+                HoursPicker(hours) { hours = it }
+                if (model.pump.connected) InsulinRow(model) else NotConnected(onPump)
+                val pre = model.state.preBolus
+                if (pre != null) PreBolusCard(pre, model, panels) else model.state.suggestion?.let { SuggestionCard(it, model.deliverable, link, panels) }
+            }
+            panels.ended?.let { Ended(it, panels, Modifier.align(Alignment.BottomCenter)) }
         }
         Actions(model, panels)
     }
 }
+
+/**
+ * The pending pre-bolus (#54), where the Suggested card sits and in its type: "Pre-bolus · 3.08 U ·
+ * 2:15 PM" over the minutes since it was sent, and X, which ends it.
+ */
+@Composable
+private fun PreBolusCard(p: PreBolus, model: NowModel, panels: NowPanels) {
+    Row(
+        Modifier
+            .padding(top = 12.dp)
+            .fillMaxWidth()
+            .height(72.dp)
+            .background(HarmonicColors.NavIndicator, RoundedCornerShape(16.dp))
+            .padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                "Pre-bolus · ${NowModel.hundredths(p.hundredths)} U · ${NowModel.at12(p.sentMs, model.state)}",
+                style = HarmonicType.Secondary.copy(fontSize = 13.sp, color = HarmonicColors.Primary),
+            )
+            Amount(model.preBolusMinutes.toString(), "min", 22, 15, Modifier.padding(top = 2.dp))
+        }
+        IconButton(onClick = { panels.endPreBolus(p) }, modifier = Modifier.size(48.dp)) {
+            Icon(HarmonicIcons.Close, contentDescription = "End pre-bolus", tint = HarmonicColors.Primary, modifier = Modifier.size(22.dp))
+        }
+    }
+}
+
+/** X left this bar above the buttons: "Pre-bolus ended" and Undo, for [NowPanels.UNDO_FOR_MS]. */
+@Composable
+private fun Ended(p: PreBolus, panels: NowPanels, modifier: Modifier) {
+    LaunchedEffect(p) {
+        delay(NowPanels.UNDO_FOR_MS)
+        panels.closeEnded(p)
+    }
+    Row(
+        modifier
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .fillMaxWidth()
+            .height(52.dp)
+            .background(EndedBar, RoundedCornerShape(12.dp))
+            .padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Pre-bolus ended", style = HarmonicType.Body.copy(fontSize = 15.sp), modifier = Modifier.weight(1f))
+        TextButton(onClick = panels::undoEnd, modifier = Modifier.height(48.dp)) {
+            Text("Undo", style = HarmonicType.Body.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = HarmonicColors.Primary))
+        }
+    }
+}
+
+/** The "Pre-bolus ended" bar, as `mockups/prebolus.py` draws it. */
+private val EndedBar = Color(0xFF3A3430)
 
 /** The number and its arrow, or two amber dashes; then its age, or "No reading". */
 @Composable
@@ -298,7 +357,7 @@ private fun Actions(model: NowModel, panels: NowPanels) {
         val wide = Modifier.weight(1f)
         when (model.offer) {
             Offer.Bolus, Offer.Sending -> HarmonicButton(
-                "Bolus", onClick = panels::openBolus, icon = HarmonicIcons.Drop,
+                if (s.preBolus != null) "Finish" else "Bolus", onClick = panels::openBolus, icon = HarmonicIcons.Drop,
                 enabled = model.offer == Offer.Bolus && model.pump.connected && s.bolusAllowed, modifier = wide,
             )
             Offer.CancelBolus, Offer.Canceling -> HarmonicButton(

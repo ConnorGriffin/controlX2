@@ -213,6 +213,7 @@ fun HarmonicApp(
                                     onTandemSource = { navController.navigate(TANDEM_SOURCE) },
                                     suggestions = suggestions?.settings,
                                     onSuggestions = { navController.navigate(SUGGESTED_BOLUSES) },
+                                    preBolusTarget = now.state.preBolusTarget,
                                     onGlossary = { navController.navigate(GLOSSARY) },
                                     onProblemReport = onProblemReport,
                                 )

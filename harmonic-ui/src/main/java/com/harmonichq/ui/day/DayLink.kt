@@ -88,8 +88,20 @@ data class Timeline(
 
 data class Cgm(val t: LocalDateTime, val bg: Double)
 
-/** A delivered bolus; [carbs] is null or 0 for a correction. [suggested]: he delivered it from a suggestion. */
-data class Bolus(val t: LocalDateTime, val insulin: Double, val carbs: Double?, val bg: Double?, val extended: Boolean, val suggested: Boolean = false)
+/**
+ * A delivered bolus; [carbs] is null or 0 for a correction. [suggested]: he delivered it from a
+ * suggestion. [preBolus]: it was a pre-bolus, [minutes] before its Finish, or null when no meal followed.
+ */
+data class Bolus(
+    val t: LocalDateTime,
+    val insulin: Double,
+    val carbs: Double?,
+    val bg: Double?,
+    val extended: Boolean,
+    val suggested: Boolean = false,
+    val preBolus: Boolean = false,
+    val minutes: Int? = null,
+)
 
 /** One basal row: what Control-IQ delivered ([basalRate], U/h) against the pump profile's rate. */
 data class Basal(

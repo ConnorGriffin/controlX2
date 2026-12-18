@@ -7,6 +7,8 @@ import com.harmonichq.ui.theme.HarmonicIcons
 internal object DayIcons {
     /** A correction: the drop, hollow. */
     val Correction = HarmonicIcons.line("M12 2.7l5.7 5.7a8 8 0 1 1-11.3 0z", width = 2f)
+    /** A pre-bolus: a clock, as `mockups/prebolus.py` draws it. */
+    val Clock = HarmonicIcons.line("M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0 -17 0M12 7.5V12l3 2", width = 2f)
     /** A site change: an infusion set, its round pad and the cannula below, as the website draws it. */
     val Site = HarmonicIcons.line("M5.5 9a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0 -13 0M10 9a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M12 15.5V22")
     /** Sleep. */

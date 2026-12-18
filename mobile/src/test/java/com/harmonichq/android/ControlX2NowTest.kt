@@ -6,10 +6,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.harmonichq.bolus.BolusRequests
 import com.harmonichq.bolus.Outcome
 import com.harmonichq.bolus.PumpLink
+import com.harmonichq.data.PreBolusRecord
 import com.harmonichq.glucose.FeedState
 import com.harmonichq.glucose.GlucoseFeed
 import com.harmonichq.glucose.GlucoseReading
 import com.harmonichq.glucose.Trend
+import com.harmonichq.ui.now.PreBolus
 import com.jwoglom.controlx2.Prefs
 import com.jwoglom.controlx2.db.historylog.HistoryLogItem
 import com.jwoglom.controlx2.shared.util.pumpTimeToLocalTz
@@ -126,6 +128,34 @@ class ControlX2NowTest {
         assertEquals("a pump that is not connected is never sent a bolus", Outcome.NOT_SENT, answer.outcome)
         assertEquals(45, answer.carbs)
         assertNull(now.state.bolus)
+    }
+
+    @Test
+    fun aPreBolusThePumpDidNotTakeIsNotPending() = runBlocking {
+        requests = BolusRequests.open(folder.newFolder(), Pump)
+
+        assertEquals(Outcome.NOT_SENT, now.preBolus(308, 80, 88).outcome)
+
+        assertNull(now.state.preBolus)
+        assertEquals(emptyList<PreBolusRecord.Line>(), PreBolusRecord.read(context))
+    }
+
+    @Test
+    fun aPendingPreBolusEndsWithXComesBackWithUndoAndLapsesAtThirtyMinutes() {
+        PreBolusRecord.start(context, "p1", clockMs - 5 * 60_000L, 308, 80, 88)
+        now.refresh()
+        assertEquals("p1", now.state.preBolus?.id)
+        assertEquals(PreBolus.DEFAULT_TARGET, now.state.preBolusTarget)
+
+        now.endPreBolus(now.state.preBolus!!)
+        assertNull(now.state.preBolus)
+        now.undoEndPreBolus(PreBolusRecord.pending(PreBolusRecord.read(context).take(1), clockMs)!!)
+        assertEquals("p1", now.state.preBolus?.id)
+
+        clockMs += 25 * 60_000L
+        now.refresh()
+        assertNull(now.state.preBolus)
+        assertEquals(PreBolusRecord.LAPSED, PreBolusRecord.read(context).last().kind)
     }
 
     private fun bolusLog(pumpTimeSec: Long, delivered: Int) = HistoryLogItem(

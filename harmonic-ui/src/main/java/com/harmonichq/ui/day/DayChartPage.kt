@@ -87,7 +87,7 @@ private fun Key(day: DayAnswer, events: List<DayEvent>) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (events.any { it is DayEvent.Meal }) Entry("Meal") { Glyph(HarmonicIcons.Drop, true) }
-        if (events.any { it is DayEvent.Correction }) Entry("Correction") { Glyph(DayIcons.Correction, false) }
+        if (events.any { it is DayEvent.Correction || it is DayEvent.PreBolus }) Entry("Correction") { Glyph(DayIcons.Correction, false) }
         if (events.any { it is DayEvent.Carbs }) Entry("Carbs") { Glyph(HarmonicIcons.Carbs, true) }
         if (counted) Entry("Pattern") { Glyph(DayIcons.Pattern, false) }
         Entry("Basal") {

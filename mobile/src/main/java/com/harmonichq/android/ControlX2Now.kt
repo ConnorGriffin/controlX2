@@ -12,10 +12,12 @@ import com.harmonichq.bolus.ControlX2Quotes
 import com.harmonichq.bolus.HarmonicBolus
 import com.harmonichq.bolus.Outcome
 import com.harmonichq.data.HarmonicData
+import com.harmonichq.data.PreBolusRecord
 import com.harmonichq.glucose.Glucose
 import com.harmonichq.glucose.GlucoseFeed
 import com.harmonichq.ui.now.NowLink
 import com.harmonichq.ui.now.NowState
+import com.harmonichq.ui.now.PreBolus
 import com.harmonichq.ui.now.Suggestion
 import com.jwoglom.controlx2.Prefs
 import com.jwoglom.controlx2.db.historylog.HistoryLogItem
@@ -38,7 +40,8 @@ import java.util.UUID
  * history ([boluses]), automatic ones included. Glucose is Dexcom Share's ([feed]); every
  * bolus, check and cancel goes through [BolusRequests]; carbs logged without a bolus go in
  * Harmonic's carb log ([carbLog], the engine's store on the phone); and quotes are
- * ControlX2's calculator's ([ControlX2Quotes]).
+ * ControlX2's calculator's ([ControlX2Quotes]). A pre-bolus and its Finish are kept in
+ * [PreBolusRecord] once the pump takes them; its target is [PreBolusTarget]'s.
  *
  * Build it on the main thread.
  */
@@ -72,11 +75,22 @@ class ControlX2Now(
             bolusAllowed = requests != null && Prefs(context).insulinDeliveryActions(),
             bolus = requests?.current(),
             suggestion = HarmonicSuggestions.shown,
+            preBolus = runCatching { PreBolusRecord.pending(context, clockMs()) }.getOrNull(),
+            preBolusTarget = PreBolusTarget.of(context).target,
         )
     }
 
     override suspend fun bolus(hundredths: Int, carbs: Int) = send(Outcome.NOT_SENT) { r, id, at -> r.bolus(id, at, hundredths, carbs) }
-    override suspend fun check(bolusId: String) = send(Outcome.NO_ANSWER) { r, id, at -> r.check(id, at, bolusId) }
+    override suspend fun check(bolusId: String) = send(Outcome.NO_ANSWER) { r, id, at -> r.check(id, at, bolusId) }.also { taken(bolusId, it) }
+
+    override suspend fun preBolus(hundredths: Int, target: Int, belowTarget: Int): Answer =
+        sendKept(hundredths, 0) { id, t -> PreBolusRecord.start(context, id, t, hundredths, target, belowTarget); HarmonicSuggestions.preBolusSent(context) }
+
+    override suspend fun finish(preBolus: PreBolus, hundredths: Int, carbs: Int, preBolusLine: Int): Answer =
+        sendKept(hundredths, carbs) { _, t -> PreBolusRecord.finish(context, preBolus, t, hundredths, carbs, preBolusLine) }
+
+    override fun endPreBolus(preBolus: PreBolus) = keep { PreBolusRecord.end(context, preBolus, clockMs()) }
+    override fun undoEndPreBolus(preBolus: PreBolus) = keep { PreBolusRecord.undo(context, preBolus, clockMs()) }
     override suspend fun cancel(bolusId: String) = send(Outcome.CANCEL_NO_ANSWER) { r, id, at -> r.cancel(id, at, bolusId) }
     /** Logs [grams] eaten now in Harmonic's carb log; nothing is logged for none. */
     override suspend fun logCarbs(grams: Int): Answer {
@@ -107,6 +121,30 @@ class ControlX2Now(
         val id = UUID.randomUUID().toString()
         val requests = requests() ?: return Answer(id, cannot)
         return withContext(Dispatchers.IO) { request(requests, id, clockMs() / 1000) }.also { refresh() }
+    }
+
+    /** A bolus whose start or Finish is written down once the pump takes it: now, or at a later check. */
+    private var awaiting: Pair<String, (String, Long) -> Unit>? = null
+
+    private suspend fun sendKept(hundredths: Int, carbs: Int, kept: (String, Long) -> Unit): Answer {
+        val answer = bolus(hundredths, carbs)
+        awaiting = answer.id to kept
+        taken(answer.id, answer)
+        return answer
+    }
+
+    /** Writes down what waited on [bolusId] when [answer] says the pump took it. */
+    private fun taken(bolusId: String, answer: Answer) {
+        val (id, kept) = awaiting?.takeIf { it.first == bolusId } ?: return
+        if (answer.outcome == Outcome.NOT_SENT) awaiting = null
+        if (answer.outcome != Outcome.SENT) return
+        awaiting = null
+        keep { kept(id, clockMs()) }
+    }
+
+    private fun keep(write: () -> Unit) {
+        runCatching(write).onFailure { Timber.e(it, "Harmonic: the pre-bolus was not recorded") }
+        refresh()
     }
 
     private fun bolusTimeMs(item: HistoryLogItem): Long? {

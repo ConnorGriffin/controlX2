@@ -22,6 +22,8 @@ data class Moment(
     /** The pump's own last bolus, asked at this reading, on the phone's clock. */
     val lastBolus: LastBolus,
     val inputs: Oref0Inputs?,
+    /** A pre-bolus is pending: sent, and not yet finished, ended or lapsed (#54). */
+    val preBolus: Boolean = false,
 )
 
 /** The pump's answer, at this reading, about its last bolus. */
@@ -62,7 +64,7 @@ sealed interface Change {
 /**
  * oref0's suggested boluses, one run at a time (docs/design/harmonic-app.md, "Suggested boluses").
  * At each reading [at] asks oref0, unless something stops a suggestion: Suggestions off,
- * Control-IQ's Sleep, the pump not connected, a bolus requested and not yet delivered, no answer from
+ * Control-IQ's Sleep, the pump not connected, a bolus requested and not yet delivered, a pre-bolus pending, no answer from
  * the pump about its last bolus, or nothing to work from. The pump's last bolus is always counted in
  * oref0's insulin on board, also before the store's history has it (issue #85). A bolus starting
  * ([bolusStarted]) withdraws the live suggestion at once. A suggestion starts when oref0 suggests 0.05 U or more; back-to-back readings with one are
@@ -84,7 +86,7 @@ class Suggestions(
 
     suspend fun at(moment: Moment): Change {
         val inputs = moment.inputs
-        val clear = moment.on && !moment.sleep && moment.pumpConnected && !moment.bolusBusy && moment.lastBolus != LastBolus.Unknown
+        val clear = moment.on && !moment.sleep && moment.pumpConnected && !moment.bolusBusy && !moment.preBolus && moment.lastBolus != LastBolus.Unknown
         val started = bolusStarts.get()
         val answer = if (clear && inputs != null) ask(inputs.counting(moment.lastBolus)) else null
         return synchronized(this) { if (bolusStarts.get() != started) Change.Nothing else settle(answer) }

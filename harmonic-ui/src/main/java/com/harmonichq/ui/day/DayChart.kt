@@ -127,6 +127,7 @@ internal fun DayChart(day: DayAnswer, range: TargetRange, modifier: Modifier = M
             val (mark, tint) = when (e) {
                 is DayEvent.Meal -> Mark.Meal to HarmonicColors.Meal
                 is DayEvent.Correction -> Mark.Correction to HarmonicColors.Ink
+                is DayEvent.PreBolus -> Mark.Correction to HarmonicColors.Ink
                 is DayEvent.Carbs -> Mark.Carbs to HarmonicColors.Meal
                 else -> continue
             }

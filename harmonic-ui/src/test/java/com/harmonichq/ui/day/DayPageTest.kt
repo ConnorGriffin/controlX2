@@ -1,12 +1,14 @@
 package com.harmonichq.ui.day
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.harmonichq.ui.components.Tab
@@ -97,6 +99,18 @@ class DayPageTest {
         rule.onNodeWithText("Pump profile").assertExists()
         rule.onNodeWithContentDescription("Close").performClick()
         rule.onNodeWithText("Insulin").assertExists()
+    }
+
+    @Test fun aPreBolusIsItsOwnRowWithTheMinutesToItsMeal() {
+        open(dayState(day = sunday(preBolus = 18)))
+        rule.onNodeWithText("Pre-bolus").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("18 min").assertIsDisplayed()
+    }
+
+    @Test fun aPreBolusWithNoMealShowsNoMinutes() {
+        open(dayState(day = sunday(preBolus = -1)))
+        rule.onNodeWithText("Pre-bolus").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("18 min").assertDoesNotExist()
     }
 
     @Test fun beforeAnyAnswerDayIsTheBareTab() {

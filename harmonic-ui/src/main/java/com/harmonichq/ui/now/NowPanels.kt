@@ -24,6 +24,9 @@ internal enum class Wait(val word: String) {
     Logging("Logging"),
 }
 
+/** What the Bolus panel works out: a bolus, a pre-bolus (#54), or the Finish of the one pending. */
+internal enum class Kind(val word: String) { Bolus("Bolus"), PreBolus("Pre-bolus"), Finish("Finish") }
+
 /** The panel up over Now, if any. */
 internal sealed interface Step {
     /** Bolus, first step: carbs and blood sugar, and the dose they give. */
@@ -58,6 +61,14 @@ internal class NowPanels(
         private set
 
     var carbs by mutableStateOf("")
+    /** The Pre-bolus switch. */
+    var preBolusOn by mutableStateOf(false)
+        private set
+    /** A pre-bolus's target, mg/dL, as typed; filled from Settings each time the switch turns on. */
+    var target by mutableStateOf("")
+    /** The pending pre-bolus this panel finishes, as it stood when the panel opened; null for any other bolus. */
+    var finishing by mutableStateOf<PreBolus?>(null)
+        private set
     /** Blood sugar he typed; null while the reading fills it in. */
     private var typed by mutableStateOf<String?>(null)
     /** The last quote worked out; while the next is worked out, it stays on show. */
@@ -70,6 +81,19 @@ internal class NowPanels(
         private set
     /** The dose on the recap, in hundredths: the quote's, stepped by − and +, never under the pump's smallest. */
     var dose by mutableIntStateOf(0)
+        private set
+    /** The recap's Below target (a pre-bolus) or Pre-bolus line (a Finish), hundredths, as they stood at Next. */
+    var recapBelowTarget by mutableIntStateOf(0)
+        private set
+    var recapTarget by mutableIntStateOf(0)
+        private set
+    var recapPreBolusLine by mutableIntStateOf(0)
+        private set
+    /** What the recap works out, as it stood at Next. */
+    var recapKind by mutableStateOf(Kind.Bolus)
+        private set
+    /** X on the pre-bolus card left this bar: "Pre-bolus ended", with Undo. */
+    var ended by mutableStateOf<PreBolus?>(null)
         private set
     var grams by mutableStateOf("")
 
@@ -94,8 +118,54 @@ internal class NowPanels(
         carbs = ""
         typed = null
         quote = null
+        preBolusOn = false
+        finishing = link.state.preBolus
         show(Step.Enter)
     }
+
+    /** What the panel works out now. */
+    val kind get() = when {
+        finishing != null -> Kind.Finish
+        preBolusOn -> Kind.PreBolus
+        else -> Kind.Bolus
+    }
+
+    /** The Pre-bolus switch: on fills Target from Settings. Not offered while one is pending. */
+    fun switchPreBolus(on: Boolean) {
+        if (finishing != null) return
+        preBolusOn = on
+        if (on) target = link.state.preBolusTarget.toString()
+    }
+
+    /**
+     * Below target, hundredths: from the lower of [q]'s blood sugar and the pump's target down to
+     * the pre-bolus target, at the pump's correction factor, rounded down; none without a blood
+     * sugar or a target.
+     */
+    private fun belowTarget(q: Quote): Int? {
+        val bg = q.bloodSugar ?: return null
+        val to = target.toIntOrNull() ?: return null
+        return maxOf(0, (minOf(bg, q.target) - to) * 100 / q.correctionFactor)
+    }
+
+    /**
+     * Finish's Pre-bolus line, hundredths: Below target, only as far as [q]'s calculator left it,
+     * the smaller of Below target and the pump's insulin on board less the calculator's On board.
+     */
+    private fun preBolusLine(q: Quote, p: PreBolus): Int {
+        val pumpOnBoard = java.math.BigDecimal.valueOf(model.pump.onBoard ?: 0.0).movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).toInt()
+        return minOf(p.belowTarget, maxOf(0, pumpOnBoard + q.onBoard))
+    }
+
+    /** The dose [q] gives for what the panel works out; null when there is none to give. */
+    private fun doseOf(q: Quote): Int? = when (kind) {
+        Kind.Bolus -> q.hundredths
+        Kind.PreBolus -> belowTarget(q)?.let { q.hundredths + it }
+        Kind.Finish -> maxOf(0, q.hundredths - preBolusLine(q, finishing!!))
+    }
+
+    /** The dose on the first step, as the last quote gives it. */
+    val offered get() = quote?.let(::doseOf)
 
     fun openLog() {
         grams = ""
@@ -107,7 +177,7 @@ internal class NowPanels(
     }
 
     /** The carbs and blood sugar the quote is asked for: the reading's, at 40 or 400 for Dexcom's bounds, until he types one. */
-    val asked get() = (carbs.toIntOrNull() ?: 0) to (typed?.toIntOrNull() ?: model.bloodSugar.takeIf { typed == null })
+    val asked get() = (if (kind == Kind.PreBolus) 0 else carbs.toIntOrNull() ?: 0) to (typed?.toIntOrNull() ?: model.bloodSugar.takeIf { typed == null })
 
     /** The quote, when it is for what is asked now. */
     val currentQuote get() = quote?.takeIf { (it.carbs to it.bloodSugar) == asked }
@@ -116,7 +186,7 @@ internal class NowPanels(
      * Whether Next can be tapped: as the last quote has it, so a digit typed does not darken
      * Next for the moment its quote takes. A dose under the pump's smallest has no Next.
      */
-    val offersNext get() = (quote?.hundredths ?: 0) >= BolusRequests.MIN_HUNDREDTHS
+    val offersNext get() = (offered ?: 0) >= BolusRequests.MIN_HUNDREDTHS
 
     /** A quote worked out for what was asked; a Next that waited for it goes on. */
     fun quoted(q: Quote?) {
@@ -128,10 +198,15 @@ internal class NowPanels(
         val q = currentQuote
         nextWaits = q == null && offersNext
         if (q == null) return
-        if (q.hundredths < BolusRequests.MIN_HUNDREDTHS) return
+        val d = doseOf(q) ?: return
+        if (d < BolusRequests.MIN_HUNDREDTHS) return
         recap = q
         recapBloodSugar = bloodSugar.takeIf { q.bloodSugar != null }
-        dose = q.hundredths
+        recapKind = kind
+        recapTarget = target.toIntOrNull() ?: 0
+        recapBelowTarget = belowTarget(q) ?: 0
+        recapPreBolusLine = finishing?.let { preBolusLine(q, it) } ?: 0
+        dose = d
         show(Step.Recap)
     }
 
@@ -151,7 +226,36 @@ internal class NowPanels(
     fun deliver() {
         if (step !== Step.Recap) return
         val q = recap ?: return
-        send(dose, q.carbs)
+        when (recapKind) {
+            Kind.Bolus -> send(dose, q.carbs)
+            Kind.PreBolus -> {
+                val (h, to, below) = Triple(dose, recapTarget, recapBelowTarget)
+                send(h, 0) { link.preBolus(h, to, below) }
+            }
+            Kind.Finish -> {
+                val (h, carbs, line) = Triple(dose, q.carbs, recapPreBolusLine)
+                val p = finishing!!
+                send(h, carbs) { link.finish(p, h, carbs, line) }
+            }
+        }
+    }
+
+    /** X on the pre-bolus card: ends it at once, and leaves the bar with Undo. */
+    fun endPreBolus(p: PreBolus) {
+        link.endPreBolus(p)
+        ended = p
+    }
+
+    /** Undo on the bar: the pre-bolus is pending again. */
+    fun undoEnd() {
+        val p = ended ?: return
+        ended = null
+        link.undoEndPreBolus(p)
+    }
+
+    /** The bar goes, unless Undo or another X has already replaced it. */
+    fun closeEnded(p: PreBolus) {
+        if (ended === p) ended = null
     }
 
     /**
@@ -197,7 +301,7 @@ internal class NowPanels(
         val done = step as? Step.Answered ?: return
         val id = bolusId
         when (done.answer.outcome) {
-            Outcome.NOT_SENT -> suggested?.let(::deliver) ?: send(done.hundredths, done.carbs)
+            Outcome.NOT_SENT -> suggested?.let(::deliver) ?: resend?.invoke()
             Outcome.NOT_LOGGED -> log()
             Outcome.CANCEL_NO_ANSWER, Outcome.CANCELING ->
                 if (id != null) run(Wait.Canceling, done.amount, done.hundredths, done.carbs) { link.cancel(id) }
@@ -212,11 +316,15 @@ internal class NowPanels(
         if (step === done) show(null)
     }
 
-    private fun send(hundredths: Int, carbs: Int) {
+    /** Try again on a bolus not sent: the same request again, still only while Bolus is offered. */
+    private var resend: (() -> Unit)? = null
+
+    private fun send(hundredths: Int, carbs: Int, request: suspend () -> Answer = { link.bolus(hundredths, carbs) }) {
         suggested = null
+        resend = { send(hundredths, carbs, request) }
         val now = model
         if (now.offer != Offer.Bolus || !now.pump.connected || !now.state.bolusAllowed) return close()
-        run(Wait.Sending, units(hundredths), hundredths, carbs) { link.bolus(hundredths, carbs).also { bolusId = it.id } }
+        run(Wait.Sending, units(hundredths), hundredths, carbs) { request().also { bolusId = it.id } }
     }
 
     private fun run(wait: Wait, amount: String, hundredths: Int, carbs: Int, request: suspend () -> Answer) {
@@ -239,6 +347,8 @@ internal class NowPanels(
         /** Results that close by themselves, after [CLOSE_AFTER_MS]; the others wait for him. */
         val CLOSES = setOf(Outcome.SENT, Outcome.CANCELED, Outcome.LOGGED)
         const val CLOSE_AFTER_MS = 2_500L
+        /** How long "Pre-bolus ended" offers Undo. */
+        const val UNDO_FOR_MS = 10_000L
 
         private var instance: NowPanels? = null
 

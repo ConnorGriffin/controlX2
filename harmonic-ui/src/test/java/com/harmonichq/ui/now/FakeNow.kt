@@ -49,6 +49,8 @@ class FakeNow(state: NowState) : NowLink {
     var answer: (kind: String, id: String) -> Answer = { _, id -> Answer(id, Outcome.SENT, running = true) }
     var hold: CompletableDeferred<Unit>? = null
     var refreshes = 0
+    /** The units on board the calculator counts; the design's 0.80 unless a test says otherwise. */
+    var onBoard = 0.8
     private var ids = 0
 
     override fun refresh() {
@@ -60,8 +62,8 @@ class FakeNow(state: NowState) : NowLink {
         val forCarbs = carbs / 10.0
         val forBloodSugar = bloodSugar?.let { (it - 110) / 34.0 } ?: 0.0
         // As the pump's calculator: a correction that what is on board covers is held back.
-        val held = forBloodSugar >= 0 && forBloodSugar < 0.8
-        val total = if (held) forCarbs else max(0.0, forCarbs + forBloodSugar - 0.8)
+        val held = forBloodSugar >= 0 && forBloodSugar < onBoard
+        val total = if (held) forCarbs else max(0.0, forCarbs + forBloodSugar - onBoard)
         return Quote.of(carbs, bloodSugar, total, forCarbs, forBloodSugar, 10_000, 110, 34)
     }
 
@@ -96,7 +98,39 @@ class FakeNow(state: NowState) : NowLink {
         sent += "dismiss ${suggestion.id}"
         state = state.copy(suggestion = null)
     }
+
+    override suspend fun preBolus(hundredths: Int, target: Int, belowTarget: Int): Answer {
+        val id = "b${++ids}"
+        return ask("pre-bolus $hundredths $target $belowTarget", id).also {
+            if (it.outcome == Outcome.SENT) {
+                state = state.copy(
+                    bolus = CurrentBolus(id, hundredths, 0, it.outcome, it.running),
+                    preBolus = PreBolus(id, state.nowMs, hundredths, target, belowTarget),
+                )
+            }
+        }
+    }
+
+    override suspend fun finish(preBolus: PreBolus, hundredths: Int, carbs: Int, preBolusLine: Int): Answer {
+        val id = "b${++ids}"
+        return ask("finish $hundredths $carbs $preBolusLine", id).also {
+            if (it.outcome == Outcome.SENT) state = state.copy(bolus = CurrentBolus(id, hundredths, carbs, it.outcome, it.running), preBolus = null)
+        }
+    }
+
+    override fun endPreBolus(preBolus: PreBolus) {
+        sent += "end ${preBolus.id}"
+        state = state.copy(preBolus = null)
+    }
+
+    override fun undoEndPreBolus(preBolus: PreBolus) {
+        sent += "undo ${preBolus.id}"
+        state = state.copy(preBolus = preBolus)
+    }
 }
+
+/** The design's pre-bolus: 3.08 U at 2:15, down to 80, 0.88 U of it below the pump's target. */
+fun pending(sentMinAgo: Int = 15) = PreBolus("p1", NOW_MS - sentMinAgo * 60_000L, 308, 80, 88)
 
 /** The design's suggestion: 0.30 U, heading to 172 with 0.62 U still needed. */
 fun suggested(hundredths: Int = 30) = Suggestion("s1", hundredths, headingTo = 172, stillNeeded = 62)

@@ -1,0 +1,208 @@
+package com.harmonichq.ui.now
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.harmonichq.ui.pump.FakePump
+import com.harmonichq.ui.pump.PumpStatus
+import com.harmonichq.ui.shell.HarmonicApp
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/**
+ * Pre-bolus to target (#54), through Now and its Bolus panel, on the fake pump's calculator: target
+ * 110, 1 U per 34, 0.80 U on board.
+ */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [35], qualifiers = "w360dp-h780dp-night-xhdpi")
+class PreBolusTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private fun open(state: NowState, pumpStatus: PumpStatus = connected(onBoard = 0.80)): FakeNow {
+        val link = FakeNow(state)
+        rule.setContent { HarmonicApp(pump = FakePump(pumpStatus), now = link) }
+        return link
+    }
+
+    private fun field(label: String) = rule.onNode(hasSetTextAction() and hasText(label, substring = true))
+
+    private fun settle() {
+        rule.mainClock.advanceTimeBy(300)
+        rule.waitForIdle()
+    }
+
+    // --- Start ---
+
+    @Test
+    fun startDosesTheCorrectionDownToTheTargetAndSendsIt() {
+        val link = open(inRange().copy(readings = day(212)))
+        rule.onNodeWithText("Bolus").performClick()
+        rule.onNode(isToggleable()).performClick()
+        field("Target").assertExists()
+        field("Carbs").assertDoesNotExist()
+        rule.onNodeWithText("80").assertIsDisplayed()
+        settle()
+        assertEquals(0 to 212, link.quotes.last())
+        // 3.00 for 212 over 110, 0.88 for 110 down to 80, less 0.80 on board.
+        rule.onNodeWithText("3.08 U").assertIsDisplayed()
+        rule.onNodeWithText("Next").performClick()
+        rule.onNodeWithText("212, target 110, 1 U per 34").assertIsDisplayed()
+        rule.onNodeWithText("+ 3.00 U").assertIsDisplayed()
+        rule.onNodeWithText("Below target").assertIsDisplayed()
+        rule.onNodeWithText("110 to 80, 1 U per 34").assertIsDisplayed()
+        rule.onNodeWithText("+ 0.88 U").assertIsDisplayed()
+        rule.onNodeWithText("− 0.80 U").assertIsDisplayed()
+        rule.onNodeWithText("Deliver").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("pre-bolus 308 80 88 b1"), link.sent)
+    }
+
+    @Test
+    fun aTypedTargetLastsForThatPreBolusOnly() {
+        open(inRange().copy(readings = day(212)))
+        rule.onNodeWithText("Bolus").performClick()
+        rule.onNode(isToggleable()).performClick()
+        field("Target").performTextClearance()
+        field("Target").performTextInput("90")
+        settle()
+        // 110 down to 90 is 0.58: 2.20 + 0.58.
+        rule.onNodeWithText("2.78 U").assertIsDisplayed()
+        rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+        rule.onNodeWithText("Bolus").performClick()
+        rule.onNode(isToggleable()).performClick()
+        rule.onNodeWithText("80").assertIsDisplayed()
+    }
+
+    @Test
+    fun aPreBolusUnderThePumpsSmallestOffersNoNext() {
+        // 100 is under the pump's target: nothing to correct, and 100 down to 99 is 0.02 U.
+        open(inRange().copy(readings = day(100)))
+        rule.onNodeWithText("Bolus").performClick()
+        rule.onNode(isToggleable()).performClick()
+        field("Target").performTextClearance()
+        field("Target").performTextInput("99")
+        settle()
+        rule.onNodeWithText("0.02 U").assertIsDisplayed()
+        rule.onNodeWithText("Next").assertIsNotEnabled()
+    }
+
+    // --- Pending ---
+
+    @Test
+    fun aPendingPreBolusShowsItsCardAndBolusReadsFinish() {
+        open(inRange().copy(preBolus = pending()))
+        rule.onNodeWithText("Pre-bolus · 3.08 U · 2:15 PM").assertIsDisplayed()
+        rule.onNodeWithText("15 min").assertIsDisplayed()
+        rule.onNodeWithText("Bolus").assertDoesNotExist()
+        rule.onNodeWithText("Finish").performClick()
+        // The switch is not offered while one is pending.
+        rule.onNode(isToggleable()).assertDoesNotExist()
+        field("Carbs").assertExists()
+    }
+
+    @Test
+    fun xEndsItWithABarWhoseUndoBringsItBack() {
+        val link = open(inRange().copy(preBolus = pending()))
+        rule.onNodeWithContentDescription("End pre-bolus").performClick()
+        rule.onNodeWithText("Pre-bolus ended").assertIsDisplayed()
+        rule.onNodeWithText("Bolus").assertIsDisplayed()
+        rule.onNodeWithText("Undo").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("end p1", "undo p1"), link.sent)
+        rule.onNodeWithText("Finish").assertIsDisplayed()
+        rule.onNodeWithText("Pre-bolus ended").assertDoesNotExist()
+    }
+
+    // --- Finish ---
+
+    /**
+     * A normal reading: the calculator takes off only the 0.29 its correction needs of the pump's
+     * 0.80 on board, so of the 0.88 below target, the 0.51 it did not count comes off.
+     */
+    @Test
+    fun finishAtANormalReadingTakesOffWhatTheCalculatorLeft() {
+        val link = open(inRange().copy(readings = day(120), preBolus = pending()))
+        rule.onNodeWithText("Finish").performClick()
+        field("Carbs").performTextInput("45")
+        settle()
+        rule.onNodeWithText("3.99 U").assertIsDisplayed()
+        rule.onNodeWithText("Next").performClick()
+        rule.onNodeWithText("4.50 U").assertIsDisplayed()
+        rule.onNodeWithText("+ 0.29 U").assertIsDisplayed()
+        rule.onNodeWithText("− 0.29 U").assertIsDisplayed()
+        rule.onNodeWithText("2:15 PM, below target").assertIsDisplayed()
+        rule.onNodeWithText("− 0.51 U").assertIsDisplayed()
+        rule.onNodeWithText("3.99 U").assertIsDisplayed()
+        rule.onNodeWithText("Deliver").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("finish 399 45 51 b1"), link.sent)
+    }
+
+    /** A high reading: the calculator already took off all 0.80 on board, so nothing more comes off. */
+    @Test
+    fun finishAtAHighReadingTakesOffNothingMore() {
+        val link = open(inRange().copy(readings = day(250), preBolus = pending()))
+        rule.onNodeWithText("Finish").performClick()
+        field("Carbs").performTextInput("45")
+        settle()
+        rule.onNodeWithText("Next").performClick()
+        rule.onNodeWithText("+ 4.11 U").assertIsDisplayed()
+        rule.onNodeWithText("− 0.80 U").assertIsDisplayed()
+        rule.onNodeWithText("2:15 PM, below target").assertIsDisplayed()
+        rule.onNodeWithText("0.00 U").assertIsDisplayed()
+        rule.onNodeWithText("7.81 U").assertIsDisplayed()
+        rule.onNodeWithText("Deliver").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("finish 781 45 0 b1"), link.sent)
+    }
+
+    /** More on board than the calculator counted: the whole Below target comes off, as in the design. */
+    @Test
+    fun finishTakesOffNoMoreThanBelowTarget() {
+        open(inRange().copy(readings = day(142), preBolus = pending()), connected(onBoard = 3.40))
+        rule.onNodeWithText("Finish").performClick()
+        field("Carbs").performTextInput("45")
+        settle()
+        rule.onNodeWithText("Next").performClick()
+        rule.onNodeWithText("− 0.88 U").assertIsDisplayed()
+    }
+
+    // --- Settings ---
+
+    @Test
+    fun settingsReadsThePreBolusTargetAndStartIsFilledFromIt() {
+        open(inRange().copy(readings = day(212), preBolusTarget = 90))
+        rule.onNodeWithContentDescription("Settings").performClick()
+        rule.onNodeWithText("Pre-bolus target").assertIsDisplayed()
+        rule.onNodeWithText("90 mg/dL").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("Bolus").performClick()
+        rule.onNode(isToggleable()).performClick()
+        field("Target").assert(hasText("90"))
+    }
+
+    @Test
+    fun typingGoesAfterTheFilledTarget() {
+        open(inRange().copy(readings = day(212)))
+        rule.onNodeWithText("Bolus").performClick()
+        rule.onNode(isToggleable()).performClick()
+        field("Target").performTextInput("5")
+        field("Target").assert(hasText("805"))
+    }
+}
