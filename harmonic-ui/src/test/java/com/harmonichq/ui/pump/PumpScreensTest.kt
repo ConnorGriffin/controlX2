@@ -3,7 +3,7 @@ package com.harmonichq.ui.pump
 import com.harmonichq.ui.assertNoAutofillFields
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -251,7 +251,8 @@ class PumpScreensTest {
     fun aStoppedServiceShowsItsState() {
         open(FakePump(), settings = { SettingsStatus(watch = ServiceState.Stopped("Not connected")) })
         rule.onNodeWithContentDescription("Settings").performClick()
-        rule.onNodeWithText("Watch").assertHasNoClickAction()
+        // A row with a chevron, as s1-settings.png draws Watch alongside Dexcom and Tandem Source.
+        rule.onNodeWithText("Watch").assertHasClickAction()
         rule.onNodeWithText("Not connected").assertExists()
     }
 

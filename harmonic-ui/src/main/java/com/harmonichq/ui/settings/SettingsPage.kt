@@ -30,7 +30,8 @@ data class SettingsStatus(
 
 /**
  * Settings, opened from the gear over any tab. Dexcom, Watch and Tandem Source with their state,
- * amber when one stops; Glossary; Send a problem report. Dexcom's row, shown when [dexcom] is not null, opens the Dexcom page;
+ * amber when one stops; Glossary; Send a problem report. Watch's row, shown when [SettingsStatus.watch]
+ * is not null, opens [onWatch]. Dexcom's row, shown when [dexcom] is not null, opens the Dexcom page;
  * Tandem Source's, shown when [tandemSource] is not null, opens the Tandem Source page; Suggested
  * boluses', shown when [suggestions] is not null, reads On or Off and opens its page; under it,
  * Pre-bolus target, shown when [preBolusTarget] is not null, reads it in mg/dL and opens its page.
@@ -39,6 +40,7 @@ data class SettingsStatus(
 fun SettingsPage(
     status: SettingsStatus,
     onBack: () -> Unit,
+    onWatch: () -> Unit = {},
     dexcom: ServiceState? = null,
     onDexcom: () -> Unit = {},
     tandemSource: ServiceState? = null,
@@ -55,7 +57,7 @@ fun SettingsPage(
         Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val services = listOfNotNull(
                 dexcom?.let { Triple("Dexcom", it, onDexcom) },
-                status.watch?.let { Triple("Watch", it, null) },
+                status.watch?.let { Triple("Watch", it, onWatch) },
                 tandemSource?.let { Triple("Tandem Source", it, onTandemSource) },
                 suggestions?.let { Triple("Suggested boluses", ServiceState.Working(if (it.on) "On" else "Off"), onSuggestions) },
                 preBolusTarget?.let { Triple("Pre-bolus target", ServiceState.Working("$it mg/dL"), onPreBolusTarget) },
@@ -74,7 +76,7 @@ fun SettingsPage(
 }
 
 @Composable
-private fun Service(name: String, state: ServiceState, onClick: (() -> Unit)?, divider: Boolean) = when (state) {
+private fun Service(name: String, state: ServiceState, onClick: () -> Unit, divider: Boolean) = when (state) {
     is ServiceState.Working -> CardRow(name, onClick = onClick, value = state.text, divider = divider)
     is ServiceState.Stopped -> CardRow(name, onClick = onClick, value = state.text, valueColor = HarmonicColors.Amber, divider = divider)
 }
