@@ -83,7 +83,9 @@ internal class Engine(context: Context) {
  * their read), Day's frame, the day open on Day (8 s) and its picker, the 14- and 30-day basal
  * analyses, Insights, then the 90-day basal analysis (up to 16 s, far longer on a memory-tight
  * phone). That last one runs only while Overview is open, so it never holds up another tab's
- * piece: its turn is skipped when Overview has closed by then.
+ * piece: its turn is skipped when Overview has closed by then. A long piece ([handOver]) also
+ * gives the engine to a piece that goes first at each boundary inside it, so Insights' read never
+ * holds up the open tab or the Overview's light pieces.
  *
  * Each piece logs when it starts, how long it waited and how long it took; never its values.
  */
@@ -104,7 +106,7 @@ internal object Turns {
     private class Waiting(val piece: Piece, val order: Long, val since: Long, val go: CompletableDeferred<Boolean>)
 
     private val waiting = mutableListOf<Waiting>()
-    private var busy = false
+    private var running: Waiting? = null
     private var asked = 0L
 
     /** The tab on screen: its pieces go first. Null while no tab of the engine's is open. */
@@ -124,7 +126,7 @@ internal object Turns {
         val go = CompletableDeferred<Boolean>()
         synchronized(this) {
             waiting.add(Waiting(piece, asked++, since, go))
-            if (!busy) next()
+            if (running == null) next()
         }
         if (!go.await()) return null
         val start = System.currentTimeMillis()
@@ -138,19 +140,44 @@ internal object Turns {
         }
     }
 
+    /**
+     * Called by the running [piece] at a boundary inside it: when a waiting piece goes before it,
+     * the engine computes that one first and [piece] goes on in its turn. For a piece that runs
+     * whatever tab is open.
+     */
+    suspend fun handOver(piece: Piece) {
+        val again = CompletableDeferred<Boolean>()
+        val to = synchronized(this) {
+            val self = running ?: return
+            val order = order()
+            val first = waiting.minWithOrNull(order) ?: return
+            if (order.compare(first, self) > 0) return
+            waiting.add(Waiting(piece, self.order, self.since, again))
+            next()
+            running?.piece
+        }
+        Timber.i("Harmonic engine: %s handed the engine to %s", piece.name, to?.name)
+        again.await()
+    }
+
+    /** The open tab's pieces first, then by turn, then by when they were asked. */
+    private fun order(): Comparator<Waiting> {
+        val tab = open
+        return compareBy({ it.piece.tab != tab }, { it.piece.turn }, { it.order })
+    }
+
     /** Starts the next piece, skipping those whose tab has closed; none waiting leaves the engine idle. */
     private fun next() {
-        busy = false
+        running = null
         while (waiting.isNotEmpty()) {
-            val tab = open
-            val first = waiting.minWith(compareBy<Waiting>({ it.piece.tab != tab }, { it.piece.turn }, { it.order }))
+            val first = waiting.minWith(order())
             waiting.remove(first)
-            if (first.piece.onlyWhileOpen && first.piece.tab != tab) {
+            if (first.piece.onlyWhileOpen && first.piece.tab != open) {
                 Timber.i("Harmonic engine: %s skipped; %s is closed", first.piece.name, first.piece.tab.name)
                 first.go.complete(false)
                 continue
             }
-            busy = true
+            running = first
             first.go.complete(true)
             return
         }

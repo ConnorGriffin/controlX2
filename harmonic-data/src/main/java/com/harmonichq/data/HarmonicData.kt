@@ -10,6 +10,7 @@ import com.jwoglom.controlx2.db.historylog.HistoryLogItem
 import com.jwoglom.controlx2.db.historylog.HistoryLogRepo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -138,10 +139,20 @@ object HarmonicData {
 
     /**
      * Everything Insights draws, as the server's routes serve it (`harmonic_data/server.py`).
-     * It runs on the writer: the server reconciles follow-up state before it reads.
+     * Opening the read reconciles follow-up state and starts the server, which write, so that
+     * runs on the writer; its reads run off it, so a write waits for the reconcile alone.
+     * [between] runs after the opening and between its reads.
      */
-    internal suspend fun insights(context: Context): String = withContext(writer) {
-        server(context).callAttr("read", storeFile(context).path).toString()
+    internal suspend fun insights(context: Context, between: suspend () -> Unit): String {
+        val read = withContext(writer) { server(context).callAttr("Read", storeFile(context).path) }
+        try {
+            while (true) {
+                between()
+                withContext(Dispatchers.IO) { read.callAttr("step") }?.let { return it.toString() }
+            }
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { read.callAttr("close") }
+        }
     }
 
     /** One of Insights' writes ([write]: snooze, restore, done, end_trial) through the server's own route. */

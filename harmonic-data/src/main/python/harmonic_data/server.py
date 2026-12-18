@@ -11,8 +11,9 @@ FastAPI) on its store and calls those route functions directly.
 Queue and Changes do (``frontend/ui/app/live.js``: ``composeQueue``, ``landQueue``,
 ``changesRead``), keeping only the fields the screen prints.
 
-Every function here writes, at least the follow-up reconcile, so the app calls them
-on the store's one writer.
+Every write here, and the follow-up reconcile and server start that open a ``Read``,
+write to the store, so the app calls them on the store's one writer. A ``Read``'s
+parts only read, so they run off it.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import json
 import logging
 import os
 import uuid
+from contextlib import ExitStack
 
 from fastapi import BackgroundTasks, HTTPException, Request
 
@@ -141,13 +143,15 @@ def _case(subject: str, case: dict) -> dict:
     return out
 
 
-def _cases(routes, subjects: list) -> dict:
-    """Each subject's case file by its key; a subject with no inspectable member has none."""
+def _cases(routes, subjects: list):
+    """Each subject's case file by its key; a subject with no inspectable member has
+    none. A part of :func:`_parts` per file: ``None`` after each, then the files."""
     if not subjects:
         return {}
     preparation = _call(routes[("GET", "/api/diagnose/finding-case-file-preparation")], Request())
     files = {}
     for subject in subjects:
+        yield None
         kind, key = subject.split(":", 1)
         finding = f"finding:{key}" if kind == "habit" else subject
         answer = routes[("GET", "/api/diagnose/finding-case-file")](Request({
@@ -184,28 +188,63 @@ def _comparison(c: dict) -> dict:
             "before": arm("before"), "after": arm("after")}
 
 
+class Read:
+    """One read of everything Insights draws, a part at a time.
+
+    Opening it runs the follow-up reconcile the server runs after each sync and carb
+    write, so the pump history and carbs the phone wrote since are counted. The
+    server's start runs it over a recorded frontier (engine ADR 667), so this runs it
+    only when none is recorded yet. Both write, so the app opens a ``Read`` on the
+    store's writer. Its parts only read: the app runs them off the writer, and hands
+    the engine to a piece that goes first between them.
+
+    Its parts share one read of the whole glucose and basal history
+    (``shared_reads``) until ``close``: the reconcile, the guidance, the Trials and the
+    case files each read it again, and on the phone that read is most of what
+    Insights costs."""
+
+    def __init__(self, store_path: str):
+        self._open = ExitStack()
+        self._open.enter_context(one_read())
+        try:
+            with Store.open(store_path) as store:
+                if store.follow_up_frontier() is None:
+                    reconcile_ingested_follow_up(store)
+            self._parts = _parts(_routes(store_path))
+        except BaseException:
+            self.close()
+            raise
+
+    def step(self):
+        """Reads the next part: None while parts remain, then everything Insights
+        draws, as JSON."""
+        return next(self._parts)
+
+    def close(self) -> None:
+        self._open.close()
+
+
 def read(store_path: str) -> str:
-    """Everything Insights draws, as JSON. The follow-up reconcile the server runs
-    after each sync and carb write runs first, once, so the pump history and carbs
-    the phone wrote since are counted. The server's start runs it over a recorded
-    frontier (engine ADR 667), so this runs it only when none is recorded yet.
-
-    Its reads share one read of the whole glucose and basal history
-    (``shared_reads``): the reconcile, the guidance, the Trials and the case files
-    each read it again, and on the phone that read is most of what Insights costs."""
-    with one_read():
-        return _read(store_path)
+    """Everything Insights draws, as JSON, in one call (the JVM tests' answers)."""
+    insights = Read(store_path)
+    try:
+        while (answers := insights.step()) is None:
+            pass
+        return answers
+    finally:
+        insights.close()
 
 
-def _read(store_path: str) -> str:
-    with Store.open(store_path) as store:
-        if store.follow_up_frontier() is None:
-            reconcile_ingested_follow_up(store)
-    routes = _routes(store_path)
+def _parts(routes):
+    """Insights' reads, one part per route; ``None`` between parts, then the JSON."""
     guided = _call(routes[("GET", "/api/guidance")])
+    yield None
     found = _call(routes[("GET", "/api/diagnose/findings")])
+    yield None
     analysis = _call(routes[("GET", "/api/analyze")], window=30, ignore_changes=False, pool=True)
+    yield None
     roster = _call(routes[("GET", "/api/verify/trials")], selected=None, kind="trial", assessment="original")
+    yield None
 
     habits = [c["subject"] for c in guided["candidates"] if c["kind"] == "habit" and c["admitted"]]
     ranked = [c["subject"] for c in guided["candidates"]
@@ -221,6 +260,7 @@ def _read(store_path: str) -> str:
     if admission.get("active_kind") == "trial":
         selected = _call(routes[("GET", "/api/verify/trials")], selected=admission["active_id"],
                          kind="trial", assessment="retained")["selected"]
+        yield None
         reassessment = (selected.get("reassessment") or {}).get("comparison") or {}
         # As the website does: a comparison is drawn only when the engine has one. An
         # unavailable one (no comparison context, data not yet arrived, ...) serves no
@@ -228,7 +268,8 @@ def _read(store_path: str) -> str:
         if (reassessment.get("availability") or {}).get("state") == "available":
             comparison = _comparison(reassessment)
 
-    return json.dumps({
+    cases = yield from _cases(routes, ranked + habits)
+    yield json.dumps({
         "analysis_generation": guided["analysis_generation"],
         "input_revision": roster["input_revision"],
         "guidance": {"candidates": [_candidate(c) for c in guided["candidates"] if not c.get("absent")]},
@@ -238,7 +279,7 @@ def _read(store_path: str) -> str:
                                           for p in found["outcome_patterns"]]},
         "analyze": {"basal": [_slot(b) for b in analysis["basal"] if b.get("asserts_move")],
                     "ic_blocks": [_block(b) for b in analysis["ic_blocks"] if b.get("asserts_move")]},
-        "cases": _cases(routes, ranked + habits),
+        "cases": cases,
         "changes": {
             "active_id": admission.get("active_id"), "active_kind": admission.get("active_kind"),
             "can_finish_trial": bool(admission.get("can_finish_trial")),

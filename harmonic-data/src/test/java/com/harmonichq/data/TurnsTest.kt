@@ -38,6 +38,47 @@ class TurnsTest {
         assertEquals(listOf("overview", "insights", "day", "basal 14"), ran)
     }
 
+    private suspend fun insightsInThreeParts(ran: MutableList<String>, part: CompletableDeferred<Unit>) =
+        Turns.take(Turns.INSIGHTS) {
+            ran += "insights part 1"; part.await()
+            Turns.handOver(Turns.INSIGHTS)
+            ran += "insights part 2"
+            Turns.handOver(Turns.INSIGHTS)
+            ran += "insights part 3"
+        }
+
+    @Test
+    fun insightsHandsTheEngineToThePiecesThatGoFirstBetweenItsParts() = runTest {
+        val ran = mutableListOf<String>()
+        val part = CompletableDeferred<Unit>()
+        Turns.open = Tab.Overview
+        // At start Insights asks first and takes the idle engine; Overview's pieces ask next.
+        val insights = launch { insightsInThreeParts(ran, part) }
+        runCurrent()
+        launch { Turns.take(Turns.OVERVIEW) { ran += "overview" } }
+        launch { Turns.take(Turns.basal(90)) { ran += "basal 90" } }
+        runCurrent()
+        part.complete(Unit)
+        insights.join()
+        // The open tab's pieces run at Insights' first boundary, then Insights goes on.
+        assertEquals(listOf("insights part 1", "overview", "basal 90", "insights part 2", "insights part 3"), ran)
+    }
+
+    @Test
+    fun insightsKeepsTheEngineWhileItIsTheOpenTab() = runTest {
+        val ran = mutableListOf<String>()
+        val part = CompletableDeferred<Unit>()
+        Turns.open = Tab.Insights
+        val insights = launch { insightsInThreeParts(ran, part) }
+        runCurrent()
+        launch { Turns.take(Turns.OVERVIEW) { ran += "overview" } }
+        runCurrent()
+        part.complete(Unit)
+        insights.join()
+        runCurrent()
+        assertEquals(listOf("insights part 1", "insights part 2", "insights part 3", "overview"), ran)
+    }
+
     @Test
     fun theNinetyDayAnalysisRunsOnlyWhileOverviewIsOpen() = runTest {
         val ran = mutableListOf<String>()
