@@ -15,7 +15,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** The phone finishing its start brings Harmonic's service back, once the app has been set up. */
+/** The phone finishing its start, or Harmonic being updated, brings its service back, once the app has been set up. */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35])
 class StartOnBootTest {
@@ -35,6 +35,25 @@ class StartOnBootTest {
     @Test fun `the receiver is in the manifest for the phone starting`() {
         val receivers = app.packageManager.queryBroadcastReceivers(Intent(Intent.ACTION_BOOT_COMPLETED).setPackage(app.packageName), 0)
         assertEquals(listOf(StartOnBoot::class.java.name), receivers.map { it.activityInfo.name })
+    }
+
+    @Test fun `the receiver is in the manifest for Harmonic being updated`() {
+        val receivers = app.packageManager.queryBroadcastReceivers(Intent(Intent.ACTION_MY_PACKAGE_REPLACED).setPackage(app.packageName), 0)
+        assertEquals(listOf(StartOnBoot::class.java.name), receivers.map { it.activityInfo.name })
+    }
+
+    @Test fun `a set-up app starts its service again when it is updated`() {
+        prefs.setTosAccepted(true)
+        prefs.setServiceEnabled(true)
+        boot(Intent.ACTION_MY_PACKAGE_REPLACED)
+        assertEquals(CommService::class.java.name, startedService()?.component?.className)
+    }
+
+    @Test fun `a service turned off stays off after an update`() {
+        prefs.setTosAccepted(true)
+        prefs.setServiceEnabled(false)
+        boot(Intent.ACTION_MY_PACKAGE_REPLACED)
+        assertNull(startedService())
     }
 
     @Test fun `a set-up app starts its service when the phone starts`() {
