@@ -138,6 +138,78 @@ class PumpHistory(Folder):
                           (datetime(2026, 12, 1, 12, 31), 12.5, "manual", "apple")])
 
 
+def settings_details(active_idp, isf_at_0830):
+    """The pump's settings as the phone reads them, in Tandem Source's shape: two made-up
+    profiles, one sleep schedule."""
+    def segment(start, basal_mu, isf, ratio_milli, target=110):
+        return {"startTime": start, "basalRate": basal_mu, "isf": isf, "carbRatio": ratio_milli,
+                "targetBg": target}
+    every_day = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    return json.dumps({
+        "profiles": {"activeIdp": active_idp, "profile": [
+            {"idp": 2, "name": "Weekday", "insulinDuration": 300, "carbEntry": 1, "maxBolus": 15000,
+             "timeDependentSegments": [segment(0, 600, 50, 9000), segment(510, 1300, isf_at_0830, 6000),
+                                       segment(600, 900, 50, 9000)]},
+            {"idp": 4, "name": "Sick", "insulinDuration": 240, "carbEntry": 1, "maxBolus": 10000,
+             "timeDependentSegments": [segment(0, 800, 40, 7000)]}]},
+        "controlIqSettings": {
+            "sleepSchedule0": {"enabled": True, "activeDays": every_day, "startTime": 1380, "endTime": 420},
+            "sleepSchedule1": {"enabled": False, "activeDays": [], "startTime": 0, "endTime": 0}}})
+
+
+class PumpSettings(Folder):
+    def test_a_capture_of_the_pumps_settings_is_stored_as_the_website_stored_it(self):
+        store = self.path("phone.sqlite")
+        self.assertEqual(feed.record_settings(store, TZ, settings_details(2, 45)), 2)
+        with Store.open_readonly(store) as s:
+            snapshot = s.latest_settings_snapshot()
+        active = snapshot.settings.active()
+        self.assertEqual((active.idp, active.name, active.dia_min, active.max_bolus), (2, "Weekday", 300, 15.0))
+        self.assertEqual(active.schedule("isf"), [(0, 50.0), (510, 45.0), (600, 50.0)])
+        self.assertEqual(active.schedule("carb_ratio"), [(0, 9.0), (510, 6.0), (600, 9.0)])
+        self.assertEqual(active.schedule("basal_rate"), [(0, 0.6), (510, 1.3), (600, 0.9)])
+        self.assertEqual([(w.start_min, w.end_min) for w in snapshot.settings.sleep_schedules],
+                         [(1380, 420)])
+
+    def test_each_capture_is_stamped_after_the_last(self):
+        store = self.path("phone.sqlite")
+        feed.record_settings(store, TZ, settings_details(2, 45))
+        feed.record_settings(store, TZ, settings_details(2, 45))
+        stamps = [r[0] for r in rows(store, "SELECT DISTINCT captured_at FROM profile_settings ORDER BY captured_at")]
+        self.assertEqual(len(stamps), 2)
+        self.assertLess(stamps[0], stamps[1])
+
+    def test_a_correction_factor_changed_on_the_pump_is_watched_on_insights(self):
+        store = self.path("phone.sqlite")
+        feed.record_settings(store, TZ, settings_details(2, 45))
+        feed.record_settings(store, TZ, settings_details(2, 40))
+        trials = json.loads(server.read(store))["changes"]["trials"]
+        self.assertEqual([(t["parameter"], t["before"], t["after"]) for t in trials][:1], [("isf", 45.0, 40.0)])
+
+
+class EveryTableTheWebsiteFilled(Folder):
+    """Every table the website's fetch from Tandem Source wrote, the phone writes from the pump."""
+
+    def test_the_phone_writes_every_table_the_websites_fetch_wrote(self):
+        from ciq_autotune.sync import _EVENT_TABLES
+        website_fetch = set(_EVENT_TABLES) | {"profile_settings"}
+        store = self.path("phone.sqlite")
+        feed.record_pump_history(store, TZ, json.dumps([
+            basal(701, "2026-12-01 08:00:00", 850),
+            event("LidCgmDataG7", 702, "2026-12-01 08:06:10", glucoseValueStatusRaw=0,
+                  currentGlucoseDisplayValue=142, egvTimeStamp=pump_time("2026-12-01 08:04:58")),
+            event("LidBgReadingTaken", 703, "2026-12-01 08:07:00", bg=142, iob=1.25, isf=50, targetBg=110),
+            event("LidBolusRequestedMsg1", 704, "2026-12-01 08:07:30", bolusId=78, carbAmount=30,
+                  bg=142, iob=1.25, carbRatioRaw=9000),
+            event("LidBolusCompleted", 705, "2026-12-01 08:09:00", bolusId=78, completionStatusRaw=3,
+                  insulinDelivered=3.0, insulinRequested=3.0),
+            event("LidAaUserModeChange", 706, "2026-12-01 09:00:00", currentUserModeRaw=2, exerciseTime=60),
+        ]))
+        feed.record_settings(store, TZ, settings_details(2, 45))
+        empty = sorted(t for t in website_fetch if rows(store, f"SELECT count(*) FROM {t}") == [(0,)])
+        self.assertEqual(empty, [])
+
+
 class MoveHistory(Folder):
     def test_move_copies_every_table_and_checks_it(self):
         export = self.synthetic_export()

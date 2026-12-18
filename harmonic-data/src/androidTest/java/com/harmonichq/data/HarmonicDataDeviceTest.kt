@@ -44,7 +44,7 @@ class HarmonicDataDeviceTest {
         val start = 596_966_400L
         (0 until 12).forEach { repo.insert(basal(5_000L + it, start + 300L * it, 800 + it)) }
 
-        HarmonicData.start(context, repo) { PUMP }
+        HarmonicData.start(context, repo, readSettings = { error("no pump in this test") }) { PUMP }
         val deadline = System.currentTimeMillis() + 60_000
         while (System.currentTimeMillis() < deadline &&
             !context.getSharedPreferences("harmonic-data", Context.MODE_PRIVATE).contains("pumpSyncedThroughSec")) {

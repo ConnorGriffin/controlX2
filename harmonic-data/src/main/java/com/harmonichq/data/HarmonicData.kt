@@ -29,7 +29,7 @@ import java.io.File
 import java.time.ZoneId
 
 /**
- * Harmonic's data on the phone: pump history, Dexcom readings and logged carbs, in
+ * Harmonic's data on the phone: pump history and settings, Dexcom readings and logged carbs, in
  * the engine's own SQLite store ([storeFile]), written by the engine's own code.
  *
  * The screens that compute with the engine read [storeFile] ([EngineDay], [EngineOverview], [EngineInsights]).
@@ -91,9 +91,10 @@ object HarmonicData {
 
     /**
      * Keep the store up to date with the pump's history (from ControlX2's history
-     * log) and Dexcom's readings, every five minutes while the service runs.
+     * log), its settings ([readSettings], read from the pump in Tandem Source's shape) and
+     * Dexcom's readings, every five minutes while the service runs.
      */
-    fun start(context: Context, historyLogRepo: HistoryLogRepo, pumpSid: () -> Int?) {
+    fun start(context: Context, historyLogRepo: HistoryLogRepo, readSettings: suspend () -> String, pumpSid: () -> Int?) {
         val app = context.applicationContext
         syncing?.cancel()
         syncing = scope.launch {
@@ -102,6 +103,7 @@ object HarmonicData {
                     pumpSid()?.let { sid ->
                         prefs(app).edit().putInt("pumpSid", sid).apply()
                         syncPumpHistory(app, historyLogRepo, sid)
+                        captureSettings(app, historyLogRepo, sid, readSettings)
                     }
                     syncGlucose(app)
                 } catch (e: Exception) {
@@ -191,6 +193,28 @@ object HarmonicData {
             start = end
         }
         prefs.edit().putLong("pumpSyncedThroughSec", maxOf(through, last)).apply()
+    }
+
+    /** Record the pump's settings hourly and on a change, as the website's fetch did. */
+    private suspend fun captureSettings(context: Context, repo: HistoryLogRepo, pumpSid: Int, readSettings: suspend () -> String) {
+        val prefs = prefs(context)
+        val last = SettingsCapture.Mark(
+            prefs.getLong("settingsCapturedAtMs", 0),
+            prefs.getLong("settingsChangeSeq", -1).takeIf { it >= 0 },
+        )
+        val capture = SettingsCapture(
+            newestChange = { repo.getLatestForTypesBefore(pumpSid, SettingsCapture.CHANGE_TYPE_IDS, Long.MAX_VALUE).first()?.seqId },
+            read = readSettings,
+            write = { details ->
+                val rows = feed(context).callAttr("record_settings", storeFile(context).path, pumpZone(), details)
+                Timber.i("HarmonicData: pump settings, %s profiles", rows)
+                wrote()
+            },
+        )
+        val next = capture.pass(System.currentTimeMillis(), last)
+        if (next != last) {
+            prefs.edit().putLong("settingsCapturedAtMs", next.atMs).putLong("settingsChangeSeq", next.changeSeq ?: -1).apply()
+        }
     }
 
     private fun syncGlucose(context: Context) {
