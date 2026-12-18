@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.harmonichq.ui.pump.FakePump
 import com.harmonichq.ui.pump.PumpStatus
+import com.harmonichq.ui.settings.FakePreBolusTarget
 import com.harmonichq.ui.shell.HarmonicApp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -186,15 +187,37 @@ class PreBolusTest {
     // --- Settings ---
 
     @Test
-    fun settingsReadsThePreBolusTargetAndStartIsFilledFromIt() {
+    fun startIsFilledFromTheSettingsTarget() {
         open(inRange().copy(readings = day(212), preBolusTarget = 90))
-        rule.onNodeWithContentDescription("Settings").performClick()
-        rule.onNodeWithText("Pre-bolus target").assertIsDisplayed()
-        rule.onNodeWithText("90 mg/dL").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Back").performClick()
         rule.onNodeWithText("Bolus").performClick()
         rule.onNode(isToggleable()).performClick()
         field("Target").assert(hasText("90"))
+    }
+
+    @Test
+    fun settingsTargetRowOpensItsPageWhichKeepsOnly70To180() {
+        val target = FakePreBolusTarget()
+        rule.setContent { HarmonicApp(pump = FakePump(connected()), now = FakeNow(inRange()), preBolusTarget = target) }
+        rule.onNodeWithContentDescription("Settings").performClick()
+        rule.onNodeWithText("80 mg/dL").assertIsDisplayed()
+        rule.onNodeWithText("Pre-bolus target").performClick()
+        val box = rule.onNodeWithContentDescription("Pre-bolus target")
+        box.performTextClearance()
+        box.performTextInput("200")
+        assertEquals(80, target.target)
+        box.performTextClearance()
+        box.performTextInput("90")
+        assertEquals(90, target.target)
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("90 mg/dL").assertIsDisplayed()
+    }
+
+    @Test
+    fun xOnOneWhoseThirtyMinutesAreUpOffersNoUndo() {
+        open(inRange().copy(preBolus = pending(sentMinAgo = 30)))
+        rule.onNodeWithContentDescription("End pre-bolus").performClick()
+        rule.onNodeWithText("Pre-bolus ended").assertIsDisplayed()
+        rule.onNodeWithText("Undo").assertDoesNotExist()
     }
 
     @Test

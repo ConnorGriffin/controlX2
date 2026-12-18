@@ -58,6 +58,8 @@ import com.harmonichq.ui.pump.PumpLink
 import com.harmonichq.ui.pump.PumpPage
 import com.harmonichq.ui.settings.GlossaryPage
 import com.harmonichq.ui.settings.SettingsPage
+import com.harmonichq.ui.settings.PreBolusTargetLink
+import com.harmonichq.ui.settings.PreBolusTargetPage
 import com.harmonichq.ui.settings.SuggestedBolusesPage
 import com.harmonichq.ui.settings.SuggestionsLink
 import com.harmonichq.ui.settings.SettingsStatus
@@ -79,6 +81,7 @@ private const val PREVIOUS = "insights-previous"
 private const val SNOOZED = "insights-snoozed"
 private const val TANDEM_SOURCE = "tandem-source"
 private const val SUGGESTED_BOLUSES = "suggested-boluses"
+private const val PRE_BOLUS_TARGET = "pre-bolus-target"
 
 /**
  * Harmonic's phone app: five tabs with Now first, and Settings behind the gear.
@@ -102,7 +105,7 @@ private const val SUGGESTED_BOLUSES = "suggested-boluses"
  *
  * Settings reads [settings] when it opens and each time the app comes back to it. Its Dexcom row
  * follows [dexcom] and opens the Dexcom page; with no [dexcom] the row is hidden. Its Tandem Source
- * row follows [tandemSource] the same way, and its Suggested boluses row [suggestions]. All tell time by Now's clock. Its Glossary opens the glossary; Send a problem report calls
+ * row follows [tandemSource] the same way, its Suggested boluses row [suggestions], and its Pre-bolus target row [preBolusTarget]. All tell time by Now's clock. Its Glossary opens the glossary; Send a problem report calls
  * [onProblemReport]. [onTab] hears which tab is on screen (the Day chart counts as Day; a page of
  * no tab, such as Settings, is null).
  */
@@ -118,6 +121,7 @@ fun HarmonicApp(
     dexcom: DexcomLink? = null,
     tandemSource: TandemSourceLink? = null,
     suggestions: SuggestionsLink? = null,
+    preBolusTarget: PreBolusTargetLink? = null,
     settings: () -> SettingsStatus = { SettingsStatus() },
     onProblemReport: () -> Unit = {},
     onTab: (Tab?) -> Unit = {},
@@ -213,7 +217,8 @@ fun HarmonicApp(
                                     onTandemSource = { navController.navigate(TANDEM_SOURCE) },
                                     suggestions = suggestions?.settings,
                                     onSuggestions = { navController.navigate(SUGGESTED_BOLUSES) },
-                                    preBolusTarget = now.state.preBolusTarget,
+                                    preBolusTarget = preBolusTarget?.target,
+                                    onPreBolusTarget = { navController.navigate(PRE_BOLUS_TARGET) },
                                     onGlossary = { navController.navigate(GLOSSARY) },
                                     onProblemReport = onProblemReport,
                                 )
@@ -233,6 +238,11 @@ fun HarmonicApp(
                             if (suggestions != null) {
                                 composable(SUGGESTED_BOLUSES) {
                                     SuggestedBolusesPage(suggestions, onBack = { navController.popBackStack() })
+                                }
+                            }
+                            if (preBolusTarget != null) {
+                                composable(PRE_BOLUS_TARGET) {
+                                    PreBolusTargetPage(preBolusTarget, onBack = { navController.popBackStack() })
                                 }
                             }
                             composable(DAY_CHART) {

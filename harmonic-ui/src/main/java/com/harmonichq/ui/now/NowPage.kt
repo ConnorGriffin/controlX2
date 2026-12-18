@@ -146,8 +146,11 @@ private fun Ended(p: PreBolus, panels: NowPanels, modifier: Modifier) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("Pre-bolus ended", style = HarmonicType.Body.copy(fontSize = 15.sp), modifier = Modifier.weight(1f))
-        TextButton(onClick = panels::undoEnd, modifier = Modifier.height(48.dp)) {
-            Text("Undo", style = HarmonicType.Body.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = HarmonicColors.Primary))
+        // Undo brings back the same pre-bolus, its 30 minutes still counted from when it was sent: none once they are up.
+        if (panels.model.state.nowMs - p.sentMs < PreBolus.LAPSES_AFTER_MS) {
+            TextButton(onClick = panels::undoEnd, modifier = Modifier.height(48.dp)) {
+                Text("Undo", style = HarmonicType.Body.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = HarmonicColors.Primary))
+            }
         }
     }
 }
