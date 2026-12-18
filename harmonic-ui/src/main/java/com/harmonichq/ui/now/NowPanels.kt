@@ -79,6 +79,9 @@ internal class NowPanels(
     /** The bolus this panel sent or names: what Check again and Cancel bolus ask about. */
     private var bolusId: String? = null
 
+    /** The suggestion the last Deliver was for: Try again delivers it again, still only while current. */
+    private var suggested: Suggestion? = null
+
     /** Now as it stands. */
     val model get() = NowModel(link.state, pump.status)
 
@@ -151,6 +154,26 @@ internal class NowPanels(
         send(dose, q.carbs)
     }
 
+    /**
+     * Deliver on a suggestion, sent only while Bolus is offered. When a new reading changed or
+     * ended the suggestion, nothing is sent and the panel closes to Now, which shows the new one.
+     */
+    fun deliver(suggestion: Suggestion) {
+        if (!model.deliverable) return close()
+        suggested = suggestion
+        val amount = units(suggestion.hundredths)
+        val working = Step.Working(Wait.Sending, amount)
+        show(working)
+        scope.launch {
+            val answer = link.deliver(suggestion)
+            if (step !== working) return@launch
+            if (answer == null) show(null) else {
+                bolusId = answer.id
+                show(Step.Answered(answer, amount, suggestion.hundredths, 0))
+            }
+        }
+    }
+
     fun log() {
         val g = grams.toIntOrNull() ?: return
         if (g <= 0) return
@@ -174,7 +197,7 @@ internal class NowPanels(
         val done = step as? Step.Answered ?: return
         val id = bolusId
         when (done.answer.outcome) {
-            Outcome.NOT_SENT -> send(done.hundredths, done.carbs)
+            Outcome.NOT_SENT -> suggested?.let(::deliver) ?: send(done.hundredths, done.carbs)
             Outcome.NOT_LOGGED -> log()
             Outcome.CANCEL_NO_ANSWER, Outcome.CANCELING ->
                 if (id != null) run(Wait.Canceling, done.amount, done.hundredths, done.carbs) { link.cancel(id) }
@@ -190,6 +213,7 @@ internal class NowPanels(
     }
 
     private fun send(hundredths: Int, carbs: Int) {
+        suggested = null
         val now = model
         if (now.offer != Offer.Bolus || !now.pump.connected || !now.state.bolusAllowed) return close()
         run(Wait.Sending, units(hundredths), hundredths, carbs) { link.bolus(hundredths, carbs).also { bolusId = it.id } }

@@ -16,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.YearMonth
 
 /**
@@ -120,7 +121,8 @@ class EngineDay internal constructor(
     }
 
     private fun showDay(date: LocalDate, answer: Engine.Answer) {
-        EngineJson.day(date, answer.json)?.let {
+        EngineJson.day(date, answer.json)?.let { served ->
+            val it = runCatching { SuggestionRecord.mark(served, SuggestionRecord.delivered(context), ZoneId.of(HarmonicData.pumpZone())) }.getOrDefault(served)
             state = state.copy(days = state.days + (date to it))
             dayCurrent[date] = answer.current
         }

@@ -16,6 +16,7 @@ import com.harmonichq.glucose.Glucose
 import com.harmonichq.glucose.GlucoseFeed
 import com.harmonichq.ui.now.NowLink
 import com.harmonichq.ui.now.NowState
+import com.harmonichq.ui.now.Suggestion
 import com.jwoglom.controlx2.Prefs
 import com.jwoglom.controlx2.db.historylog.HistoryLogItem
 import com.jwoglom.controlx2.DataStore
@@ -51,7 +52,7 @@ class ControlX2Now(
     private val requests: () -> BolusRequests? = { HarmonicBolus.requests(context) },
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val carbLog: suspend (timeMs: Long, grams: Int) -> Unit = { timeMs, grams -> HarmonicData.logCarbs(context, timeMs, grams.toDouble()) },
-    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : NowLink, BolusQuotes by quotes {
     override var state by mutableStateOf(NowState(nowMs = clockMs()))
         private set
@@ -72,6 +73,7 @@ class ControlX2Now(
             nowMs = clockMs(),
             bolusAllowed = requests != null && Prefs(context).insulinDeliveryActions(),
             bolus = requests?.current(),
+            suggestion = HarmonicSuggestions.shown,
         )
     }
 
@@ -89,6 +91,14 @@ class ControlX2Now(
             Timber.e(e, "Harmonic: the carbs were not logged")
             Answer(id, Outcome.NOT_LOGGED)
         }
+    }
+
+    /** Deliver on Now's card: [HarmonicSuggestions] sends it only while it is still the live amount. */
+    override suspend fun deliver(suggestion: Suggestion): Answer? =
+        HarmonicSuggestions.deliver(context, suggestion, from = "phone").also { refresh() }
+
+    override fun dismiss(suggestion: Suggestion) {
+        scope.launch { HarmonicSuggestions.dismiss(context, suggestion.id); refresh() }
     }
 
     /**

@@ -18,7 +18,12 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -85,6 +90,7 @@ internal fun NowPage(link: NowLink, pump: PumpLink, panels: NowPanels, onSetting
             GlucoseChart(model, hours, Modifier.padding(top = 8.dp).fillMaxWidth().weight(1f))
             HoursPicker(hours) { hours = it }
             if (model.pump.connected) InsulinRow(model) else NotConnected(onPump)
+            model.state.suggestion?.let { SuggestionCard(it, model.deliverable, link, panels) }
         }
         Actions(model, panels)
     }
@@ -187,6 +193,73 @@ private fun InsulinRow(model: NowModel) {
             }
         }
     }
+}
+
+/**
+ * oref0's suggested bolus, under the insulin row while one is live: "Suggested" over its units,
+ * Dismiss (an X) and Deliver, tinted so Bolus stays the screen's one filled button; under them
+ * Heading to and Still needed. Deliver goes dark where Bolus would.
+ */
+@Composable
+private fun SuggestionCard(s: Suggestion, deliverable: Boolean, link: NowLink, panels: NowPanels) {
+    Column(
+        Modifier
+            .padding(top = 12.dp)
+            .fillMaxWidth()
+            .background(HarmonicColors.Surface, RoundedCornerShape(16.dp))
+            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Suggested", style = HarmonicType.Secondary.copy(fontSize = 13.sp))
+                Amount(NowModel.hundredths(s.hundredths), "U", 22, 15, Modifier.padding(top = 2.dp))
+            }
+            IconButton(onClick = { link.dismiss(s) }, modifier = Modifier.size(48.dp)) {
+                Icon(HarmonicIcons.Close, contentDescription = "Dismiss", tint = HarmonicColors.Meta, modifier = Modifier.size(22.dp))
+            }
+            Button(
+                onClick = { panels.deliver(s) },
+                enabled = deliverable,
+                modifier = Modifier.height(48.dp),
+                shape = RoundedCornerShape(24.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ButtonKind.Tinted.container,
+                    contentColor = ButtonKind.Tinted.content,
+                    disabledContainerColor = HarmonicColors.Rail,
+                    disabledContentColor = HarmonicColors.Meta,
+                ),
+                contentPadding = PaddingValues(horizontal = 20.dp),
+            ) { Text("Deliver", style = HarmonicType.Button, maxLines = 1) }
+        }
+        HorizontalDivider(Modifier.padding(top = 10.dp, end = 8.dp), thickness = 1.dp, color = HarmonicColors.Rule)
+        Row(Modifier.padding(top = 10.dp)) {
+            Figure("Heading to", s.headingTo?.toString(), "mg/dL", Modifier.weight(1f))
+            Figure("Still needed", s.stillNeeded?.let(NowModel::hundredths), "U", Modifier.weight(1f))
+        }
+    }
+}
+
+/** One of the card's figures: its label over its value; nothing when oref0 gave none. */
+@Composable
+private fun Figure(label: String, value: String?, unit: String, modifier: Modifier) {
+    Column(modifier) {
+        Text(label, style = HarmonicType.Label)
+        if (value != null) Amount(value, unit, 17, 13, Modifier.padding(top = 2.dp))
+    }
+}
+
+/** A number with its unit after it, smaller and grey. */
+@Composable
+private fun Amount(value: String, unit: String, size: Int, unitSize: Int, modifier: Modifier = Modifier) {
+    Text(
+        buildAnnotatedString {
+            append(value)
+            withStyle(SpanStyle(fontSize = unitSize.sp, fontWeight = FontWeight.Normal, color = HarmonicColors.Meta)) { append(" $unit") }
+        },
+        style = HarmonicType.Body.copy(fontSize = size.sp, fontWeight = FontWeight.SemiBold),
+        modifier = modifier,
+        maxLines = 1,
+    )
 }
 
 /** In the insulin row's place while the pump is not connected; a tap opens the Pump tab to connect it. */

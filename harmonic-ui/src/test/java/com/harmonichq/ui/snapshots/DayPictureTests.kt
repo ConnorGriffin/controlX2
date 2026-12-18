@@ -43,6 +43,8 @@ class DayPictureTests {
     /** `d1-day.png`, right: one low to answer. */
     @Test fun day_lows() = day(dayState())
     /** Today, at 2:30 PM: the line stops at the last reading and the rest of the chart is empty. */
+    /** A delivered suggestion at 10:20 AM, named "Suggested" in the list, as in sg4-final. */
+    @Test fun day_suggested() = day(dayState(day = sunday(suggested = true))) { rule.onNodeWithText("Suggested").performScrollTo() }
     @Test fun day_today() = day(dayState(day = sunday(until = LocalTime.of(14, 27))))
     /** w1-working.png, right: the day shown is older than the store, "Updating" beside the gear. */
     @Test fun day_updating() = day(dayState(day = sunday(until = LocalTime.of(14, 27)))) { it.updating = true }

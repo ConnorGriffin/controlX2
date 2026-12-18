@@ -264,6 +264,7 @@ class CommService : Service(), CommServiceCallbacks {
         ControlX2PumpLink.attach(applicationContext, ::isPumpReadyForHistoryFetch, ::sendPumpCommMessages, ::sendPumpCommBolusMessage) { pumpCommHandler?.getPumpSid() }
         HarmonicBolus.requests(applicationContext)
         com.harmonichq.watch.HarmonicWatch.start(applicationContext, historyLogRepo) // Harmonic (#8): the watch's messages
+        com.harmonichq.android.HarmonicSuggestions.start(applicationContext) // Harmonic (#53): suggested boluses
         com.harmonichq.data.HarmonicData.start(applicationContext, historyLogRepo, readSettings = { tandemSourceUpload?.readSettings() ?: error("pump reads not ready") }) { pumpCommHandler?.getPumpSid() ?: Prefs(applicationContext).currentPumpSid().takeIf { it >= 0 } } // Harmonic (#11, #58): the engine's store, the pump's settings included
 
         // Initialize and start HTTP Debug API service
@@ -529,6 +530,7 @@ class CommService : Service(), CommServiceCallbacks {
         tandemSourceUpload?.onPumpMessage(message)
         HarmonicBolus.onPumpMessage(applicationContext, message) // Harmonic (#7)
         com.harmonichq.watch.HarmonicWatch.onPumpMessage(message) // Harmonic (#8)
+        com.harmonichq.android.HarmonicSuggestions.onPumpMessage(message) // Harmonic (#53)
     }
 
     override fun isHarmonicReply(message: com.jwoglom.pumpx2.pump.messages.Message) = HarmonicBolus.isMarkedReply(message) // Harmonic (#7)
@@ -860,6 +862,7 @@ class CommService : Service(), CommServiceCallbacks {
         TandemSourceUploadRuntime.current = null
         tandemSourceUpload?.close()
         com.harmonichq.watch.HarmonicWatch.stop() // Harmonic (#8)
+        com.harmonichq.android.HarmonicSuggestions.stop() // Harmonic (#53)
         com.harmonichq.data.HarmonicData.stop() // Harmonic (#11)
         ControlX2PumpLink.detach() // Harmonic (#7)
         Toast.makeText(this, "ControlX2 service destroyed", Toast.LENGTH_SHORT).show()

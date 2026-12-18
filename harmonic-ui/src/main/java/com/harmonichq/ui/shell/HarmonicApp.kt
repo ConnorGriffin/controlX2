@@ -58,6 +58,8 @@ import com.harmonichq.ui.pump.PumpLink
 import com.harmonichq.ui.pump.PumpPage
 import com.harmonichq.ui.settings.GlossaryPage
 import com.harmonichq.ui.settings.SettingsPage
+import com.harmonichq.ui.settings.SuggestedBolusesPage
+import com.harmonichq.ui.settings.SuggestionsLink
 import com.harmonichq.ui.settings.SettingsStatus
 import com.harmonichq.ui.tandemsource.TandemSourceLink
 import com.harmonichq.ui.tandemsource.TandemSourcePage
@@ -76,6 +78,7 @@ private const val WATCHED = "watched-change"
 private const val PREVIOUS = "insights-previous"
 private const val SNOOZED = "insights-snoozed"
 private const val TANDEM_SOURCE = "tandem-source"
+private const val SUGGESTED_BOLUSES = "suggested-boluses"
 
 /**
  * Harmonic's phone app: five tabs with Now first, and Settings behind the gear.
@@ -99,7 +102,7 @@ private const val TANDEM_SOURCE = "tandem-source"
  *
  * Settings reads [settings] when it opens and each time the app comes back to it. Its Dexcom row
  * follows [dexcom] and opens the Dexcom page; with no [dexcom] the row is hidden. Its Tandem Source
- * row follows [tandemSource] the same way. All tell time by Now's clock. Its Glossary opens the glossary; Send a problem report calls
+ * row follows [tandemSource] the same way, and its Suggested boluses row [suggestions]. All tell time by Now's clock. Its Glossary opens the glossary; Send a problem report calls
  * [onProblemReport]. [onTab] hears which tab is on screen (the Day chart counts as Day; a page of
  * no tab, such as Settings, is null).
  */
@@ -114,6 +117,7 @@ fun HarmonicApp(
     insights: InsightsLink = InsightsLink.None,
     dexcom: DexcomLink? = null,
     tandemSource: TandemSourceLink? = null,
+    suggestions: SuggestionsLink? = null,
     settings: () -> SettingsStatus = { SettingsStatus() },
     onProblemReport: () -> Unit = {},
     onTab: (Tab?) -> Unit = {},
@@ -207,6 +211,8 @@ fun HarmonicApp(
                                     onDexcom = { navController.navigate(DEXCOM) },
                                     tandemSource = tandemSource?.account?.tandemSourceState(Instant.ofEpochMilli(now.state.nowMs)),
                                     onTandemSource = { navController.navigate(TANDEM_SOURCE) },
+                                    suggestions = suggestions?.settings,
+                                    onSuggestions = { navController.navigate(SUGGESTED_BOLUSES) },
                                     onGlossary = { navController.navigate(GLOSSARY) },
                                     onProblemReport = onProblemReport,
                                 )
@@ -221,6 +227,11 @@ fun HarmonicApp(
                                 composable(TANDEM_SOURCE) {
                                     KeepNowCurrent(now)
                                     TandemSourcePage(tandemSource, Instant.ofEpochMilli(now.state.nowMs), onBack = { navController.popBackStack() })
+                                }
+                            }
+                            if (suggestions != null) {
+                                composable(SUGGESTED_BOLUSES) {
+                                    SuggestedBolusesPage(suggestions, onBack = { navController.popBackStack() })
                                 }
                             }
                             composable(DAY_CHART) {

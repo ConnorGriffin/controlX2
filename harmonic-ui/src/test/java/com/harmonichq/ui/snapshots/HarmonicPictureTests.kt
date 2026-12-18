@@ -48,6 +48,10 @@ import com.harmonichq.ui.pump.PumpStatus
 import com.harmonichq.ui.settings.GlossaryPage
 import com.harmonichq.ui.settings.ServiceState
 import com.harmonichq.ui.settings.SettingsStatus
+import com.harmonichq.ui.settings.SuggestedBolusesPage
+import com.harmonichq.ui.settings.SuggestionSettings
+import com.harmonichq.ui.settings.SuggestionsLink
+import com.harmonichq.ui.settings.FakeSuggestions
 import com.harmonichq.ui.shell.HarmonicApp
 import com.harmonichq.ui.tandemsource.FakeTandemSource
 import com.harmonichq.ui.tandemsource.TandemSourceAccount
@@ -241,13 +245,20 @@ class HarmonicPictureTests {
         save()
     }
 
-    private fun settings(status: SettingsStatus, dexcom: DexcomAccount, tandemSource: TandemSourceAccount? = null) {
+    /** Settings with its Suggested boluses row, as in sg4-final. */
+    @Test fun settings_suggestedBoluses() = settings(SettingsStatus(ServiceState.Working("Connected")), FakeDexcom.signedIn(), FakeTandemSource.synced(), FakeSuggestions(SuggestionSettings(on = true)))
+    @Test fun settings_suggestedBolusesOn() = page { SuggestedBolusesPage(FakeSuggestions(SuggestionSettings(on = true)), onBack = {}) }
+    /** Off, as it starts: Max on board and Largest dimmed. */
+    @Test fun settings_suggestedBolusesOff() = page { SuggestedBolusesPage(FakeSuggestions(SuggestionSettings()), onBack = {}) }
+
+    private fun settings(status: SettingsStatus, dexcom: DexcomAccount, tandemSource: TandemSourceAccount? = null, suggestions: SuggestionsLink? = null) {
         rule.setContent {
             HarmonicApp(
                 pump = FakePump(Made.connected),
                 now = FakeNow(NowState(nowMs = java.time.Instant.now().toEpochMilli())),
                 dexcom = FakeDexcom(dexcom),
                 tandemSource = tandemSource?.let { FakeTandemSource(it) },
+                suggestions = suggestions,
                 settings = { status },
             )
         }

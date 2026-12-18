@@ -83,7 +83,23 @@ class FakeNow(state: NowState) : NowLink {
     override suspend fun check(bolusId: String) = ask("check", bolusId)
     override suspend fun cancel(bolusId: String) = ask("cancel", bolusId)
     override suspend fun logCarbs(grams: Int) = ask("log $grams", "c${++ids}")
+
+    /** A new reading came before Deliver: the suggestion is [changedTo], and nothing is sent. */
+    var changedTo: Suggestion? = null
+
+    override suspend fun deliver(suggestion: Suggestion): Answer? {
+        changedTo?.let { state = state.copy(suggestion = it); return null }
+        return bolus(suggestion.hundredths, 0).also { if (it.outcome == Outcome.SENT) state = state.copy(suggestion = null) }
+    }
+
+    override fun dismiss(suggestion: Suggestion) {
+        sent += "dismiss ${suggestion.id}"
+        state = state.copy(suggestion = null)
+    }
 }
+
+/** The design's suggestion: 0.30 U, heading to 172 with 0.62 U still needed. */
+fun suggested(hundredths: Int = 30) = Suggestion("s1", hundredths, headingTo = 172, stillNeeded = 62)
 
 /** The design's Now: 142 and rising, with Bolus allowed. */
 fun inRange() = NowState(
