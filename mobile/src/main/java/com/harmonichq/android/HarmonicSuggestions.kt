@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import com.harmonichq.data.PreBolusRecord
 import com.harmonichq.data.SuggestionRecord
 import com.harmonichq.bolus.Answer
 import com.harmonichq.bolus.HarmonicBolus
@@ -200,6 +201,7 @@ object HarmonicSuggestions {
                 else -> last.first!!.let { LastBolus.Delivered(Bolus(clock.instant(it.pumpTimeSec), it.units)) }
             },
             inputs = if (settings.on && clock != null) withContext(Dispatchers.IO) { inputs(app, now, settings, clock) } else null,
+            preBolus = withContext(Dispatchers.IO) { runCatching { PreBolusRecord.pending(app, now.toEpochMilli()) }.getOrNull() } != null,
         )
         val change = lock.withLock { withContext(Dispatchers.Default) { suggestions.at(moment) } }
         when (change) {
@@ -322,6 +324,14 @@ object HarmonicSuggestions {
         })
     }.onFailure { Timber.e(it, "HarmonicSuggestions: not recorded") }
 
+    /** A pre-bolus was sent (#54): a live suggestion ends now, and none is offered while it is pending. */
+    fun preBolusSent(context: Context) = end(context.applicationContext)
+
+    /** Ends a live suggestion now, as a reading that suggests nothing would. */
+    private fun end(app: Context) {
+        scope?.launch { lock.withLock { suggestions.at(Moment(Instant.now(), false, false, false, false, LastBolus.Unknown, null)) }.also { if (it is Change.Ended) { record(app, "lapsed", it.live); show(app, null) } } }
+    }
+
     /** The notification's Deliver and Dismiss. */
     class Actions : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -363,7 +373,7 @@ object HarmonicSuggestions {
         override fun turn(on: Boolean) {
             prefs.edit().putBoolean("on", on).apply()
             settings = settings.copy(on = on)
-            if (!on) scope?.launch { lock.withLock { suggestions.at(Moment(Instant.now(), false, false, false, false, LastBolus.Unknown, null)) }.also { if (it is Change.Ended) { record(app, "lapsed", it.live); show(app, null) } } }
+            if (!on) end(app)
         }
 
         companion object {

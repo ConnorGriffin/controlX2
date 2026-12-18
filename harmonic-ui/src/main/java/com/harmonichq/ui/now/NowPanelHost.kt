@@ -36,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -56,6 +58,9 @@ import com.harmonichq.bolus.Outcome
 import com.harmonichq.ui.components.ButtonKind
 import com.harmonichq.ui.components.HarmonicButton
 import com.harmonichq.ui.components.HarmonicPanel
+import com.harmonichq.ui.components.HarmonicSwitch
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import com.harmonichq.ui.theme.HarmonicColors
 import com.harmonichq.ui.theme.HarmonicIcons
 import com.harmonichq.ui.theme.HarmonicType
@@ -86,7 +91,8 @@ internal fun BoxScope.NowPanelHost(panels: NowPanels, link: NowLink) {
     HarmonicPanel(
         visible = step != null,
         title = when (shown) {
-            Step.Enter, Step.Recap -> "Bolus"
+            Step.Enter -> panels.kind.word
+            Step.Recap -> panels.recapKind.word
             Step.Log -> "Log carbs"
             else -> null
         },
@@ -104,7 +110,10 @@ internal fun BoxScope.NowPanelHost(panels: NowPanels, link: NowLink) {
     }
 }
 
-/** Bolus, first step: Carbs and Blood sugar side by side, then the dose and Next. */
+/**
+ * Bolus, first step: the Pre-bolus switch, unless one is pending; Carbs and Blood sugar side by
+ * side, or for a pre-bolus Blood sugar and Target; then the dose and Next.
+ */
 @Composable
 private fun ColumnScope.Enter(panels: NowPanels, link: NowLink) {
     val (carbs, bloodSugar) = panels.asked
@@ -115,11 +124,26 @@ private fun ColumnScope.Enter(panels: NowPanels, link: NowLink) {
     // The reading as it stands now: its age moves on, and at 30 minutes it is no reading.
     val reading = panels.model
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    val pre = panels.kind == Kind.PreBolus
+    // Carbs takes the keys, or Target once the switch is on.
+    LaunchedEffect(pre) { focus.requestFocus() }
     // An old reading's age goes beside it, and its box widens to hold both, as in the design.
     val old = !panels.bloodSugarTyped && reading.level == Level.Old
-    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        NumberBox("Carbs", panels.carbs, { panels.carbs = it }, "g", HarmonicColors.Primary, Modifier.weight(1f).focusRequester(focus))
+    if (panels.finishing == null) {
+        Row(
+            Modifier
+                .padding(top = 4.dp)
+                .fillMaxWidth()
+                .height(48.dp)
+                .toggleable(value = pre, role = Role.Switch, onValueChange = panels::switchPreBolus),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(Kind.PreBolus.word, style = HarmonicType.Body, modifier = Modifier.weight(1f))
+            HarmonicSwitch(pre)
+        }
+    }
+    Row(Modifier.padding(top = if (panels.finishing == null) 6.dp else 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!pre) NumberBox("Carbs", panels.carbs, { panels.carbs = it }, "g", HarmonicColors.Primary, Modifier.weight(1f).focusRequester(focus))
         NumberBox(
             "Blood sugar", panels.bloodSugar, panels::typeBloodSugar, null, HarmonicColors.Primary, Modifier.weight(if (old) 1.25f else 1f),
             empty = if (reading.bloodSugar == null) "No reading" else null,
@@ -127,29 +151,43 @@ private fun ColumnScope.Enter(panels: NowPanels, link: NowLink) {
                 { Age(NowModel.ago(reading.state.nowMs - reading.latest!!.timeMs) + " ago") }
             } else null,
         )
+        if (pre) NumberBox("Target", panels.target, { panels.target = it }, null, HarmonicColors.Primary, Modifier.weight(1f).focusRequester(focus))
     }
     Row(Modifier.padding(top = 14.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(start = 16.dp)) {
-            Text("Bolus", style = HarmonicType.Secondary)
-            Text(units(panels.quote?.hundredths, 40.sp), style = hero(40.sp), maxLines = 1)
+            Text(panels.kind.word, style = HarmonicType.Secondary)
+            Text(units(panels.offered, 40.sp), style = hero(40.sp), maxLines = 1)
         }
         HarmonicButton("Next", onClick = panels::next, enabled = panels.offersNext, modifier = Modifier.width(154.dp))
     }
 }
 
-/** Bolus, second step: carbs plus correction minus on board, the dose with − and +, Deliver. */
+/**
+ * Bolus, second step: carbs plus correction minus on board, the dose with − and +, Deliver. A
+ * pre-bolus has no carbs and adds Below target; a Finish takes off its Pre-bolus line.
+ */
 @Composable
 private fun ColumnScope.Recap(panels: NowPanels) {
     val q = panels.recap ?: return
-    Line("Carbs", "${q.carbs} g, 1 U per ${grams(q.carbRatio)} g", signed(q.forCarbs, plus = false))
-    if (q.bloodSugar != null) {
+    val kind = panels.recapKind
+    if (kind != Kind.PreBolus) Line("Carbs", "${q.carbs} g, 1 U per ${grams(q.carbRatio)} g", signed(q.forCarbs, plus = false))
+    val bg = q.bloodSugar
+    if (bg != null) {
         Line("Blood sugar", "${panels.recapBloodSugar}, target ${q.target}, 1 U per ${q.correctionFactor}", signed(q.forBloodSugar))
+        if (kind == Kind.PreBolus) {
+            Line("Below target", "${minOf(bg, q.target)} to ${panels.recapTarget}, 1 U per ${q.correctionFactor}", signed(panels.recapBelowTarget))
+        }
         Line("On board", null, signed(q.onBoard))
     }
+    panels.finishing?.takeIf { kind == Kind.Finish }?.let { p ->
+        Line("Pre-bolus", "${NowModel.at12(p.sentMs, panels.model.state)}, below target", signed(-panels.recapPreBolusLine))
+    }
     Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Bolus", style = HarmonicType.Body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
+        // Pre-bolus and Finish are drawn a size smaller, so their longer words fit on one line.
+        val (size, gap) = if (kind == Kind.Bolus) 44.sp to 14.dp else 40.sp to 10.dp
+        Text(kind.word, style = HarmonicType.Body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f), maxLines = 1, softWrap = false)
         StepButton("−", panels::less, panels.offersLess)
-        Text(units(panels.dose, 44.sp), style = hero(44.sp), modifier = Modifier.padding(horizontal = 14.dp))
+        Text(units(panels.dose, size), style = hero(size), modifier = Modifier.padding(horizontal = gap), maxLines = 1)
         StepButton("+", panels::more, true)
     }
     HarmonicButton("Deliver", onClick = panels::deliver, modifier = Modifier.fillMaxWidth())
@@ -322,9 +360,16 @@ private fun NumberBox(
     after: (@Composable RowScope.() -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
+    // A value filled in for him (a reading, the pre-bolus target) puts the caret after it, as in the design.
+    var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    if (field.text != value) field = TextFieldValue(value, TextRange(value.length))
     BasicTextField(
-        value = value,
-        onValueChange = { t -> onValue(t.filter(Char::isDigit).take(3)) },
+        value = field,
+        onValueChange = { t ->
+            val v = t.text.filter(Char::isDigit).take(3)
+            field = if (v == t.text) t else TextFieldValue(v, TextRange(v.length))
+            onValue(v)
+        },
         modifier = modifier.onFocusChanged { focused = it.isFocused },
         textStyle = hero(36.sp),
         cursorBrush = SolidColor(accent),

@@ -32,7 +32,8 @@ data class SettingsStatus(
  * Settings, opened from the gear over any tab. Dexcom, Watch and Tandem Source with their state,
  * amber when one stops; Glossary; Send a problem report. Dexcom's row, shown when [dexcom] is not null, opens the Dexcom page;
  * Tandem Source's, shown when [tandemSource] is not null, opens the Tandem Source page; Suggested
- * boluses', shown when [suggestions] is not null, reads On or Off and opens its page.
+ * boluses', shown when [suggestions] is not null, reads On or Off and opens its page; under it,
+ * Pre-bolus target, shown when [preBolusTarget] is not null, reads it in mg/dL and opens its page.
  */
 @Composable
 fun SettingsPage(
@@ -44,6 +45,8 @@ fun SettingsPage(
     onTandemSource: () -> Unit = {},
     suggestions: SuggestionSettings? = null,
     onSuggestions: () -> Unit = {},
+    preBolusTarget: Int? = null,
+    onPreBolusTarget: () -> Unit = {},
     onGlossary: () -> Unit,
     onProblemReport: () -> Unit,
 ) {
@@ -55,6 +58,7 @@ fun SettingsPage(
                 status.watch?.let { Triple("Watch", it, null) },
                 tandemSource?.let { Triple("Tandem Source", it, onTandemSource) },
                 suggestions?.let { Triple("Suggested boluses", ServiceState.Working(if (it.on) "On" else "Off"), onSuggestions) },
+                preBolusTarget?.let { Triple("Pre-bolus target", ServiceState.Working("$it mg/dL"), onPreBolusTarget) },
             )
             if (services.isNotEmpty()) {
                 HarmonicCard {

@@ -3,7 +3,9 @@ package com.harmonichq.ui.now
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -119,6 +121,20 @@ internal fun GlucoseChart(model: NowModel, hours: Int, modifier: Modifier = Modi
         // The pump's boluses.
         for (t in state.bolusTimesMs) {
             if (t in start..end) drawCircle(HarmonicColors.Primary, 5 * dp, Offset(x(t), y1 + 10 * dp))
+        }
+
+        // The pending pre-bolus: a dotted line where it was given, under its name.
+        state.preBolus?.sentMs?.takeIf { it in start..end }?.let { t ->
+            val x = x(t)
+            drawLine(
+                HarmonicColors.Primary, Offset(x, 8 * dp), Offset(x, y1), strokeWidth = 2 * dp,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(3 * dp, 4 * dp)),
+            )
+            val m = text.measure("Pre-bolus", label.copy(color = HarmonicColors.Primary))
+            val pill = Size(maxOf(70 * dp, m.size.width + 16 * dp), 20 * dp)
+            val left = (x - pill.width).coerceAtLeast(0f)
+            drawRoundRect(HarmonicColors.NavIndicator, Offset(left, 0f), pill, CornerRadius(10 * dp))
+            drawText(m, topLeft = Offset(left + (pill.width - m.size.width) / 2, (pill.height - m.size.height) / 2))
         }
 
         // Four times, the last at now.

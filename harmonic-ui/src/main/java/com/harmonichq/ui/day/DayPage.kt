@@ -285,6 +285,7 @@ internal fun EventRow(e: DayEvent) {
     val insulin = when (e) {
         is DayEvent.Meal -> e.insulin
         is DayEvent.Correction -> e.insulin
+        is DayEvent.PreBolus -> e.insulin
         else -> null
     }
     Column {
@@ -293,6 +294,7 @@ internal fun EventRow(e: DayEvent) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
             Text(e.name, style = HarmonicType.Body.copy(fontSize = 15.sp), modifier = Modifier.padding(start = 10.dp).weight(1f), maxLines = 1)
             if (grams != null) Text("${DayText.whole(grams)} g", style = HarmonicType.Secondary, modifier = Modifier.padding(end = 16.dp))
+            if (e is DayEvent.PreBolus && e.minutes != null) Text("${e.minutes} min", style = HarmonicType.Secondary, modifier = Modifier.padding(end = 16.dp))
             if (insulin != null) Text(units(DayText.fixed(insulin, 2), 15), style = HarmonicType.Body.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold))
         }
         HorizontalDivider(thickness = 1.dp, color = HarmonicColors.Rule)
@@ -302,6 +304,7 @@ internal fun EventRow(e: DayEvent) {
 internal fun glyph(e: DayEvent): Pair<ImageVector, Color> = when (e) {
     is DayEvent.Meal -> HarmonicIcons.Drop to HarmonicColors.Meal
     is DayEvent.Correction -> DayIcons.Correction to if (e.suggested) HarmonicColors.Primary else HarmonicColors.Ink
+    is DayEvent.PreBolus -> DayIcons.Clock to HarmonicColors.Primary
     is DayEvent.Carbs -> HarmonicIcons.Carbs to HarmonicColors.Meal
     is DayEvent.Site -> DayIcons.Site to HarmonicColors.Ink
     is DayEvent.Pattern -> DayIcons.Pattern to HarmonicColors.Ink

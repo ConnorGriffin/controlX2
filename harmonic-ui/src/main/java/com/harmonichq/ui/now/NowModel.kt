@@ -73,6 +73,9 @@ internal class NowModel(val state: NowState, val pump: PumpStatus) {
     /** Deliver on a suggestion can be tapped only where Bolus could: offered, the pump connected, delivery on. */
     val deliverable: Boolean = offer == Offer.Bolus && pump.connected && state.bolusAllowed
 
+    /** Whole minutes since the pending pre-bolus was sent. */
+    val preBolusMinutes: Long = state.preBolus?.let { maxOf(0L, (state.nowMs - it.sentMs) / 60_000) } ?: 0
+
     /** The middle cell: the bolus in progress, or the last bolus while it still counts. */
     val bolusCell: Cell? = when (offer) {
         Offer.CancelBolus -> Cell("Bolus sent", hundredths(state.bolus!!.hundredths), "U")
@@ -129,6 +132,11 @@ internal class NowModel(val state: NowState, val pump: PumpStatus) {
         val clock: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm")
 
         fun at(ms: Long, state: NowState): String = clock.format(Instant.ofEpochMilli(ms).atZone(state.zone))
+
+        /** "2:15 PM", as the pre-bolus card and the Finish recap give its time. */
+        private val clock12: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US)
+
+        fun at12(ms: Long, state: NowState): String = clock12.format(Instant.ofEpochMilli(ms).atZone(state.zone))
     }
 }
 

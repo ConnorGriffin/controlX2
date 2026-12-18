@@ -51,7 +51,9 @@ import com.harmonichq.ui.settings.SettingsStatus
 import com.harmonichq.ui.settings.SuggestedBolusesPage
 import com.harmonichq.ui.settings.SuggestionSettings
 import com.harmonichq.ui.settings.SuggestionsLink
+import com.harmonichq.ui.settings.FakePreBolusTarget
 import com.harmonichq.ui.settings.FakeSuggestions
+import com.harmonichq.ui.settings.PreBolusTargetPage
 import com.harmonichq.ui.shell.HarmonicApp
 import com.harmonichq.ui.tandemsource.FakeTandemSource
 import com.harmonichq.ui.tandemsource.TandemSourceAccount
@@ -247,6 +249,8 @@ class HarmonicPictureTests {
 
     /** Settings with its Suggested boluses row, as in sg4-final. */
     @Test fun settings_suggestedBoluses() = settings(SettingsStatus(ServiceState.Working("Connected")), FakeDexcom.signedIn(), FakeTandemSource.synced(), FakeSuggestions(SuggestionSettings(on = true)))
+    /** Settings → Pre-bolus target: its one row, 80 mg/dL as it starts. */
+    @Test fun settings_preBolusTarget() = page { PreBolusTargetPage(FakePreBolusTarget(), onBack = {}) }
     @Test fun settings_suggestedBolusesOn() = page { SuggestedBolusesPage(FakeSuggestions(SuggestionSettings(on = true)), onBack = {}) }
     /** Off, as it starts: Max on board and Largest dimmed. */
     @Test fun settings_suggestedBolusesOff() = page { SuggestedBolusesPage(FakeSuggestions(SuggestionSettings()), onBack = {}) }
@@ -259,6 +263,7 @@ class HarmonicPictureTests {
                 dexcom = FakeDexcom(dexcom),
                 tandemSource = tandemSource?.let { FakeTandemSource(it) },
                 suggestions = suggestions,
+                preBolusTarget = FakePreBolusTarget(),
                 settings = { status },
             )
         }

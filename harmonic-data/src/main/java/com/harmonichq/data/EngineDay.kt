@@ -122,7 +122,9 @@ class EngineDay internal constructor(
 
     private fun showDay(date: LocalDate, answer: Engine.Answer) {
         EngineJson.day(date, answer.json)?.let { served ->
-            val it = runCatching { SuggestionRecord.mark(served, SuggestionRecord.delivered(context), ZoneId.of(HarmonicData.pumpZone())) }.getOrDefault(served)
+            val zone = runCatching { ZoneId.of(HarmonicData.pumpZone()) }.getOrNull()
+            val suggested = runCatching { SuggestionRecord.mark(served, SuggestionRecord.delivered(context), zone!!) }.getOrDefault(served)
+            val it = runCatching { PreBolusRecord.mark(suggested, PreBolusRecord.read(context), zone!!) }.getOrDefault(suggested)
             state = state.copy(days = state.days + (date to it))
             dayCurrent[date] = answer.current
         }

@@ -26,7 +26,8 @@ class SuggestionsTest {
         busy: Boolean = false,
         lastBolus: LastBolus = LastBolus.None,
         inputs: Oref0Inputs? = this.inputs,
-    ) = Moment(now, on, sleep, connected, busy, lastBolus, inputs)
+        preBolus: Boolean = false,
+    ) = Moment(now, on, sleep, connected, busy, lastBolus, inputs, preBolus)
 
     private fun at(m: Moment = moment()) = runBlocking { s.at(m) }
 
@@ -51,6 +52,15 @@ class SuggestionsTest {
         at()
         error = "BG data is too old"
         assertTrue(at() is Change.Ended)
+    }
+
+    /** #54: none while a pre-bolus is pending, and a live one ends at the reading after it was sent. */
+    @Test fun aPendingPreBolusPausesSuggestions() {
+        at()
+        assertTrue(at(moment(preBolus = true)) is Change.Ended)
+        val before = asked
+        assertEquals(Change.Nothing, at(moment(preBolus = true)))
+        assertEquals(before, asked)
     }
 
     @Test fun nothingIsAskedWhileSomethingStopsASuggestion() {

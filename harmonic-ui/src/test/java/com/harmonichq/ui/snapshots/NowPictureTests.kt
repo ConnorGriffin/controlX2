@@ -3,6 +3,8 @@ package com.harmonichq.ui.snapshots
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -20,6 +22,8 @@ import com.harmonichq.ui.now.NowState
 import com.harmonichq.ui.now.connected
 import com.harmonichq.ui.now.day
 import com.harmonichq.ui.now.inRange
+import com.harmonichq.ui.now.pending
+import com.harmonichq.ui.pump.LastBolus
 import com.harmonichq.ui.now.suggested
 import com.harmonichq.ui.pump.FakePump
 import com.harmonichq.ui.pump.PumpStatus
@@ -120,6 +124,33 @@ class NowPictureTests {
     @Test fun result_logging() = log(null)
     @Test fun result_logged() = log(Outcome.LOGGED)
     @Test fun result_notLogged() = log(Outcome.NOT_LOGGED)
+
+    // Pre-bolus (#54), as in pb7-final: 212 down to 80, then pending 15 minutes with 3.40 U on board.
+    @Test fun prebolus_start() = now(high(), pumpHigh) { preBolus() }
+    @Test fun prebolus_startRecap() = now(high(), pumpHigh) {
+        preBolus()
+        rule.onNodeWithText("Next").performClick()
+    }
+    @Test fun prebolus_pending() = now(pendingNow(), pumpPending)
+    @Test fun prebolus_ended() = now(pendingNow(), pumpPending) { rule.onNodeWithContentDescription("End pre-bolus").performClick() }
+    @Test fun prebolus_finishRecap() = now(pendingNow(), pumpPending) { link ->
+        link.onBoard = 3.40
+        rule.onNodeWithText("Finish").performClick()
+        field("Carbs").performTextInput("45")
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithText("Next").performClick()
+    }
+
+    /** 142 at the meal, the pre-bolus sent 15 minutes ago and Now's chart marking it. */
+    private fun pendingNow() = inRange().copy(preBolus = pending(), bolusTimesMs = listOf(NOW_MS - 15 * 60_000L, NOW_MS - 150 * 60_000L, NOW_MS - 7 * 3_600_000L))
+    /** The pre-bolus's 3.08 U given 15 minutes ago: 3.40 U on board. */
+    private val pumpPending = connected(onBoard = 3.40).copy(lastBolus = LastBolus(3_080, NOW_MS - 15 * 60_000L))
+
+    private fun preBolus() {
+        rule.onNodeWithText("Bolus").performClick()
+        rule.onNode(isToggleable()).performClick()
+        rule.mainClock.advanceTimeBy(300)
+    }
 
     private fun dexcomLow() = inRange().copy(readings = day(62).dropLast(1) + GlucoseReading(NOW_MS - 3 * 60_000L, null, null, Bound.BELOW))
 
