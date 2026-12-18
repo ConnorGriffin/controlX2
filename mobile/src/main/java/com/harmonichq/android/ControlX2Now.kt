@@ -11,8 +11,8 @@ import com.harmonichq.bolus.BolusRequests
 import com.harmonichq.bolus.ControlX2Quotes
 import com.harmonichq.bolus.HarmonicBolus
 import com.harmonichq.bolus.Outcome
+import com.harmonichq.bolus.PreBoluses
 import com.harmonichq.data.HarmonicData
-import com.harmonichq.data.PreBolusRecord
 import com.harmonichq.glucose.Glucose
 import com.harmonichq.glucose.GlucoseFeed
 import com.harmonichq.ui.now.NowLink
@@ -41,8 +41,8 @@ import java.util.UUID
  * history ([boluses]), automatic ones included. Glucose is Dexcom Share's ([feed]); every
  * bolus, check and cancel goes through [BolusRequests]; carbs logged without a bolus go in
  * Harmonic's carb log ([carbLog], the engine's store on the phone); and quotes are
- * ControlX2's calculator's ([ControlX2Quotes]). A pre-bolus and its Finish are kept in
- * [PreBolusRecord] once the pump takes them; its target is [PreBolusTarget]'s.
+ * ControlX2's calculator's ([ControlX2Quotes]). A pre-bolus and its Finish are kept by
+ * [preBoluses], the one the watch shares ([HarmonicPreBolus]), once the pump takes them.
  *
  * Build it on the main thread.
  */
@@ -53,6 +53,7 @@ class ControlX2Now(
     private val feed: GlucoseFeed = Glucose.feed(context),
     private val requests: () -> BolusRequests? = { HarmonicBolus.requests(context) },
     private val clockMs: () -> Long = System::currentTimeMillis,
+    private val preBoluses: PreBoluses = HarmonicPreBolus.make(context, clockMs),
     private val carbLog: suspend (timeMs: Long, grams: Int) -> Unit = { timeMs, grams -> HarmonicData.logCarbs(context, timeMs, grams.toDouble()) },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : NowLink, BolusQuotes by quotes {
@@ -77,22 +78,22 @@ class ControlX2Now(
             bolus = requests?.current(),
             suggestion = HarmonicSuggestions.shown,
             carbsNeeded = HarmonicSuggestions.shownCarbs,
-            preBolus = runCatching { PreBolusRecord.pending(context, clockMs()) }.getOrNull(),
+            preBolus = runCatching { preBoluses.waiting() }.getOrNull()?.let { PreBolus(it.id, it.sentMs, it.hundredths, it.target, it.belowTarget) },
             preBolusTarget = PreBolusTarget.of(context).target,
         )
     }
 
     override suspend fun bolus(hundredths: Int, carbs: Int) = send(Outcome.NOT_SENT) { r, id, at -> r.bolus(id, at, hundredths, carbs) }
-    override suspend fun check(bolusId: String) = send(Outcome.NO_ANSWER) { r, id, at -> r.check(id, at, bolusId) }.also { taken(bolusId, it) }
+    override suspend fun check(bolusId: String) = send(Outcome.NO_ANSWER) { r, id, at -> r.check(id, at, bolusId) }.also { keep { preBoluses.answered(bolusId, it) } }
 
     override suspend fun preBolus(hundredths: Int, target: Int, belowTarget: Int): Answer =
-        sendKept(hundredths, 0) { id, t -> PreBolusRecord.start(context, id, t, hundredths, target, belowTarget); HarmonicSuggestions.preBolusSent(context) }
+        sendKept(hundredths, 0, PreBoluses.Sending.Start(hundredths, target, belowTarget))
 
     override suspend fun finish(preBolus: PreBolus, hundredths: Int, carbs: Int, preBolusLine: Int): Answer =
-        sendKept(hundredths, carbs) { _, t -> PreBolusRecord.finish(context, preBolus, t, hundredths, carbs, preBolusLine) }
+        sendKept(hundredths, carbs, PreBoluses.Sending.Finish(hundredths, preBolus.id, carbs, preBolusLine))
 
-    override fun endPreBolus(preBolus: PreBolus) = keep { PreBolusRecord.end(context, preBolus, clockMs()) }
-    override fun undoEndPreBolus(preBolus: PreBolus) = keep { PreBolusRecord.undo(context, preBolus, clockMs()) }
+    override fun endPreBolus(preBolus: PreBolus) = keep { preBoluses.end(preBolus.id) }
+    override fun undoEndPreBolus(preBolus: PreBolus) = keep { preBoluses.undo(preBolus.id) }
     override suspend fun cancel(bolusId: String) = send(Outcome.CANCEL_NO_ANSWER) { r, id, at -> r.cancel(id, at, bolusId) }
     /** Logs [grams] eaten now in Harmonic's carb log; nothing is logged for none. */
     override suspend fun logCarbs(grams: Int): Answer {
@@ -129,24 +130,10 @@ class ControlX2Now(
         return withContext(Dispatchers.IO) { request(requests, id, clockMs() / 1000) }.also { refresh() }
     }
 
-    /** A bolus whose start or Finish is written down once the pump takes it: now, or at a later check. */
-    private var awaiting: Pair<String, (String, Long) -> Unit>? = null
-
-    private suspend fun sendKept(hundredths: Int, carbs: Int, kept: (String, Long) -> Unit): Answer {
-        val answer = bolus(hundredths, carbs)
-        awaiting = answer.id to kept
-        taken(answer.id, answer)
-        return answer
-    }
-
-    /** Writes down what waited on [bolusId] when [answer] says the pump took it. */
-    private fun taken(bolusId: String, answer: Answer) {
-        val (id, kept) = awaiting?.takeIf { it.first == bolusId } ?: return
-        if (answer.outcome == Outcome.NOT_SENT) awaiting = null
-        if (answer.outcome != Outcome.SENT) return
-        awaiting = null
-        keep { kept(id, clockMs()) }
-    }
+    /** A pre-bolus or Finish: written down once the pump takes it, now or at a later check. */
+    private suspend fun sendKept(hundredths: Int, carbs: Int, what: PreBoluses.Sending): Answer =
+        send(Outcome.NOT_SENT) { r, id, at -> preBoluses.sending(id, what); r.bolus(id, at, hundredths, carbs) }
+            .also { keep { preBoluses.answered(it.id, it) } }
 
     private fun keep(write: () -> Unit) {
         runCatching(write).onFailure { Timber.e(it, "Harmonic: the pre-bolus was not recorded") }
@@ -168,7 +155,7 @@ class ControlX2Now(
         /** The process's one Now, with quotes from ControlX2's calculator over [ds] and ControlX2's message bus. */
         fun of(context: Context, ds: DataStore, boluses: LiveData<List<HistoryLogItem>>) = of {
             val app = context.applicationContext
-            ControlX2Now(app, boluses, ControlX2Quotes(ds, pumpCommands(app)))
+            ControlX2Now(app, boluses, ControlX2Quotes(ds, pumpCommands(app)), preBoluses = HarmonicPreBolus.of(app))
         }
 
         const val DAY_MS = 24 * 60 * 60_000L

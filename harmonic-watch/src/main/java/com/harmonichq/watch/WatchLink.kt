@@ -4,6 +4,7 @@ import com.harmonichq.bolus.Answer
 import com.harmonichq.bolus.BolusQuotes
 import com.harmonichq.bolus.BolusRequests
 import com.harmonichq.bolus.Outcome
+import com.harmonichq.bolus.PreBoluses
 import com.harmonichq.bolus.Quote
 import com.harmonichq.glucose.Bound
 import com.harmonichq.glucose.GlucoseFeed
@@ -45,6 +46,9 @@ data class PastBolus(val time: Long, val milliunits: Long)
  * [quotes]'s, so there is no second copy of the dose math. Glucose is
  * Dexcom Share's ([glucose]) and the rest of the state the pump's ([pump]).
  * Units in `quote`, `bolus` and `state.bolus` are hundredths of a unit.
+ *
+ * Pre-bolus (#103) is [preBoluses]'s, the Bolus panel's own: its numbers, and what the pump took,
+ * written down whichever side sent it. A carbs quote while one waits is its Finish.
  */
 class WatchLink(
     private val send: (Map<String, Any>) -> Unit,
@@ -52,6 +56,7 @@ class WatchLink(
     private val quotes: BolusQuotes,
     private val glucose: GlucoseFeed,
     private val pump: WatchPump,
+    private val preBoluses: PreBoluses? = null,
     private val clockMs: () -> Long = System::currentTimeMillis,
 ) {
     /** One message from the watch. A malformed one, or one of a `v` or `type` this phone does not know, is ignored. */
@@ -65,15 +70,27 @@ class WatchLink(
                 pump.ask()
                 sendState()
             }
-            "quote" -> quote(id, int(m["carbs"]) ?: return)
+            "quote" -> quote(id, int(m["carbs"]) ?: return, m["kind"] == PRE_BOLUS)
             "bolus" -> {
                 val units = int(m["units"]) ?: return
                 val carbs = int(m["carbs"]) ?: return
-                act(id, Outcome.NOT_SENT) { it.bolus(id, sentAt, units, carbs) }
+                when (m["kind"]) {
+                    PRE_BOLUS -> preBoluses?.sending(id, PreBoluses.Sending.Start(units, int(m["target"]) ?: return, int(m["belowTarget"]) ?: return))
+                    FINISH -> preBoluses?.sending(id, PreBoluses.Sending.Finish(units, m["preBolusId"] as? String ?: return, carbs, int(m["preBolus"]) ?: return))
+                }
+                act(id, Outcome.NOT_SENT, answers = id) { it.bolus(id, sentAt, units, carbs) }
+            }
+            "endPreBolus" -> {
+                preBoluses?.end(m["preBolusId"] as? String ?: return)
+                sendState()
+            }
+            "undoEndPreBolus" -> {
+                preBoluses?.undo(m["preBolusId"] as? String ?: return)
+                sendState()
             }
             "check" -> {
                 val bolusId = m["bolusId"] as? String ?: return
-                act(id, Outcome.NO_ANSWER) { it.check(id, sentAt, bolusId) }
+                act(id, Outcome.NO_ANSWER, answers = bolusId) { it.check(id, sentAt, bolusId) }
             }
             "cancel" -> {
                 val bolusId = m["bolusId"] as? String ?: return
@@ -100,7 +117,7 @@ class WatchLink(
     /** True when the pump is connected, or not, unlike in the state last sent. */
     fun pumpChanged() = pump.connected != sentKnown?.first()
 
-    private fun known(): List<Any?> = listOf(pump.connected, pump.onBoardMilliunits, pump.lastBolus, requests()?.current())
+    private fun known(): List<Any?> = listOf(pump.connected, pump.onBoardMilliunits, pump.lastBolus, requests()?.current(), preBoluses?.waiting())
     @Volatile private var sentKnown: List<Any?>? = null
 
     /** Sends the watch the phone's state. */
@@ -125,6 +142,9 @@ class WatchLink(
                 "id" to b.id, "units" to b.hundredths, "carbs" to b.carbs, "outcome" to b.outcome.wire, "running" to b.running,
             ).apply { b.deliveredMilliunits?.let { put("delivered", it.toInt()) } }
         }
+        preBoluses?.waiting()?.let { p ->
+            state["preBolus"] = linkedMapOf<String, Any>("id" to p.id, "sentAt" to (p.sentMs / 1000).toInt(), "units" to p.hundredths)
+        }
         send(state)
     }
 
@@ -134,16 +154,35 @@ class WatchLink(
      * With no quote (the pump has not given its bolus settings) nothing is sent,
      * and the watch shows its keypad again when its wait ends.
      */
-    private suspend fun quote(id: String, carbs: Int) {
+    private suspend fun quote(id: String, carbs: Int, preBolus: Boolean) {
         val reading = glucose.latest()?.takeIf { clockMs() - it.timeMs <= NO_READING_AFTER_MS }
+        val answer = linkedMapOf<String, Any>("v" to VERSION, "type" to "quote", "id" to id)
+        if (preBolus) {
+            val p = preBoluses ?: return
+            val q: Quote = quotes.quote(0, reading?.mgdl ?: return) ?: return
+            val target = p.target()
+            val below = PreBoluses.belowTarget(q, target) ?: return
+            answer += listOf("units" to q.hundredths + below, "carbs" to 0, "kind" to PRE_BOLUS, "target" to target, "belowTarget" to below)
+            return send(answer)
+        }
         val q: Quote = quotes.quote(carbs, reading?.mgdl) ?: return
-        send(mapOf("v" to VERSION, "type" to "quote", "id" to id, "units" to q.hundredths, "carbs" to carbs))
+        val waiting = preBoluses?.waiting()
+        if (waiting == null) {
+            answer += listOf("units" to q.hundredths, "carbs" to carbs)
+        } else {
+            // The pump's insulin on board, to the hundredth, as the Bolus panel reads it.
+            val onBoard = pump.onBoardMilliunits?.let { java.math.BigDecimal.valueOf(it).movePointLeft(1).setScale(0, java.math.RoundingMode.HALF_UP).toInt() } ?: 0
+            val line = PreBoluses.line(q, waiting, onBoard)
+            answer += listOf("units" to PreBoluses.finishDose(q, line), "carbs" to carbs, "kind" to FINISH, "preBolusId" to waiting.id, "preBolus" to line)
+        }
+        send(answer)
     }
 
     /** Runs one request through the bolus layer, [cannot] when its log cannot be read, answers it, then sends the state. */
-    private suspend fun act(id: String, cannot: Outcome, request: suspend (BolusRequests) -> Answer) {
+    private suspend fun act(id: String, cannot: Outcome, answers: String? = null, request: suspend (BolusRequests) -> Answer) {
         val requests = requests()
         val answer = requests?.let { request(it) } ?: Answer(id, cannot)
+        answers?.let { preBoluses?.answered(it, answer) }
         Timber.i("WatchLink: $id ${answer.outcome.wire}")
         send(
             linkedMapOf<String, Any>("v" to VERSION, "type" to "result", "id" to id, "outcome" to answer.outcome.wire).apply {
@@ -166,6 +205,8 @@ class WatchLink(
     companion object {
         /** The messages' version: 2 since their units became hundredths. A message of any other is ignored. */
         const val VERSION = 2
+        private const val PRE_BOLUS = "preBolus"
+        private const val FINISH = "finish"
         /** The watch's id, in its `manifest.xml` in harmonichq/garmin. */
         const val APP_ID = "0e4c31d8-1388-4543-941f-87c46f1ca7c0"
         /** The watch's activity data field's id, in `field/manifest.xml` in harmonichq/garmin. It reads the same state. */
