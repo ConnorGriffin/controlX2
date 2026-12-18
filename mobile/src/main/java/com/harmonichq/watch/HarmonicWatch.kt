@@ -1,18 +1,18 @@
 package com.harmonichq.watch
 
 import android.content.Context
+import com.harmonichq.clock.PumpClock
 import com.harmonichq.android.pumpCommands
 import com.harmonichq.bolus.ControlX2PumpLink
 import com.harmonichq.bolus.ControlX2Quotes
 import com.harmonichq.bolus.HarmonicBolus
+import com.harmonichq.data.HarmonicData
 import com.harmonichq.glucose.Glucose
 import com.jwoglom.controlx2.db.historylog.HistoryLogRepo
 import com.jwoglom.controlx2.DataStore
 import com.jwoglom.controlx2.shared.util.SendType
-import com.jwoglom.controlx2.shared.util.pumpTimeToLocalTz
 import com.jwoglom.pumpx2.pump.messages.Message
 import com.jwoglom.pumpx2.pump.messages.builders.LastBolusStatusRequestBuilder
-import com.jwoglom.pumpx2.pump.messages.helpers.Dates
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.ControlIQIOBRequest
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.HistoryLogStatusRequest
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.BolusCalcDataSnapshotResponse
@@ -45,6 +45,7 @@ object HarmonicWatch {
         stop()
         val app = context.applicationContext
         pump.history = history
+        pump.clock = { HarmonicData.pumpClock(app) }
         pump.sendPumpCommands = pumpCommands(app)
         val quotes = quotes ?: ControlX2Quotes(pump.ds, pump.sendPumpCommands).also { quotes = it }
         watch = ConnectIqWatch(SdkGarminConnect(app), { HarmonicBolus.requests(app) }, quotes, Glucose.feed(app), pump)
@@ -68,6 +69,8 @@ object HarmonicWatch {
     private class Pump : WatchPump {
         val ds = DataStore()
         @Volatile var history: HistoryLogRepo? = null
+        /** The pump's clock (#86): the watch gets every bolus time on the phone's clock. */
+        @Volatile var clock: () -> PumpClock = { PumpClock.unmeasured(java.time.ZoneId.systemDefault()) }
         @Volatile var sendPumpCommands: (SendType, List<Message>) -> Unit = { _, _ -> }
         @Volatile override var onBoardMilliunits: Long? = null
         @Volatile private var pumpLastBolus: Pair<Int, PastBolus>? = null
@@ -82,7 +85,7 @@ object HarmonicWatch {
                 is LastBGResponse -> ds.bolusCalcLastBG.postValue(message)
                 is ControlIQIOBResponse -> onBoardMilliunits = message.pumpDisplayedIOB
                 is LastBolusStatusAbstractResponse -> if (message.timestamp > 0) {
-                    pumpLastBolus = message.bolusId to PastBolus(pumpTimeToLocalTz(message.timestampInstant).epochSecond, message.deliveredVolume)
+                    pumpLastBolus = message.bolusId to PastBolus(clock().instant(message.timestamp).epochSecond, message.deliveredVolume)
                 }
             }
         }
@@ -95,7 +98,7 @@ object HarmonicWatch {
             val logged = if (sid == null || typeId == null || history == null) emptyList() else history.getLatestItemsForTypes(sid, listOf(typeId), BOLUSES).first()
                 .mapNotNull { runCatching { it.parse() }.getOrNull() as? BolusDeliveryHistoryLog }
                 .filter { it.deliveredTotal > 0 }
-                .map { it.bolusID to PastBolus(pumpTimeToLocalTz(Dates.fromJan12008EpochSecondsToDate(it.pumpTimeSec)).epochSecond, it.deliveredTotal.toLong()) }
+                .map { it.bolusID to PastBolus(clock().instant(it.pumpTimeSec).epochSecond, it.deliveredTotal.toLong()) }
             val last = pumpLastBolus?.takeIf { (id, _) -> logged.none { it.first == id } }
             return (logged + listOfNotNull(last)).map { it.second }.filter { it.time >= sinceSec }.sortedBy { it.time }
         }

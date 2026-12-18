@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.LiveData
+import com.harmonichq.data.HarmonicData
 import com.harmonichq.ui.pump.LastBolus
 import com.harmonichq.ui.pump.Pairing
 import com.harmonichq.ui.pump.ProfileSegment
@@ -26,7 +27,6 @@ import com.jwoglom.controlx2.shared.PumpMessageSerializer
 import com.jwoglom.controlx2.shared.messaging.MessageBusSender
 import com.jwoglom.controlx2.shared.util.SendType
 import com.jwoglom.controlx2.shared.util.determinePumpModel
-import com.jwoglom.controlx2.shared.util.pumpTimeToLocalTz
 import com.jwoglom.pumpx2.pump.PumpState
 import com.jwoglom.pumpx2.pump.messages.Message
 import com.jwoglom.pumpx2.pump.messages.builders.ControlIQInfoRequestBuilder
@@ -292,13 +292,13 @@ class ControlX2PumpLink(
             cartridgeFilled = cartridgeFilled,
             // ControlX2's sensor end: ten days from the session's start (MainActivity, CGMStatusResponse).
             sensorEnds = cgm?.takeIf { it.sessionState == CGMStatusResponse.SessionState.SESSION_ACTIVE }
-                ?.let { pumpTimeToLocalTz(it.sensorStartedTimestampInstant).plus(10, ChronoUnit.DAYS) },
+                ?.let { HarmonicData.pumpClock(context).instant(it.sensorStartedTimestamp).plus(10, ChronoUnit.DAYS) },
             profile = profile,
             onBoard = ds.iobUnits.value,
             // ControlX2 keeps the basal rate only as it shows it, "0.85u".
             basal = ds.basalRate.value?.removeSuffix("u")?.replace(',', '.')?.toDoubleOrNull(),
             lastBolus = ds.lastBolusStatusResponse.value?.takeIf { it.timestamp > 0 }
-                ?.let { LastBolus(it.deliveredVolume, pumpTimeToLocalTz(it.timestampInstant).toEpochMilli()) },
+                ?.let { LastBolus(it.deliveredVolume, HarmonicData.pumpClock(context).instant(it.timestamp).toEpochMilli()) },
         )
     }
 

@@ -88,6 +88,10 @@ Settled:
 * Time strings: `browserTimeUtc` is UTC with milliseconds and `Z`, `pumpDateTime` is pump local
   time with milliseconds and no zone, and `clientDateTimeWithOffSet` has no milliseconds and a
   `+hh:mm` offset [R6]. Sent the same.
+* The pump's clock is sent as the pump gives it, never moved onto the phone's: Tandem puts the
+  pump's time beside the computer's and works out each event's real time itself
+  (`estimatedDateTime`) [A1, U7]. The rest of the app moves pump times onto the phone's clock
+  (`docs/adr/adr-86-pump-clock.md`); the upload alone does not.
 * The upload POST carries `api-version: 2`; without it the cloud answers 400 [R7]. Sent.
 * Host: every recorded and live upload went to `source.tandemdiabetes.com` [U1, R7]. The worker
   and the page use the US host only.

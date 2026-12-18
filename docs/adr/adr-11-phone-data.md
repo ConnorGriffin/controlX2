@@ -16,9 +16,9 @@ The two parsers read the same 26-byte record in two layouts. Tandem Source keeps
 
 Times: Python on Android has no zone database, so `zoneinfo` cannot load the pump's zone there, and the engine's `normalize_time` fails on any time tagged with a zone. The app therefore hands the engine only the pump's wall clock, which it stores as given, and works out every zone question with Android's own zone data (`PumpClock`):
 
-- A pump event's `pumpTimeSec` is already the pump's wall clock. It reaches `events_to_rows` as an arrow-like time: the wall clock for the row, and the instant (from `PumpClock`) for a basal delivery's length, so a delivery across a clock change still lasts five minutes.
-- Dexcom's readings and logged carbs are instants; `PumpClock` turns them into the pump's wall clock first.
-- The phone's zone stands in for `TIMEZONE_NAME`; ControlX2 keeps the pump's clock on the phone's.
+- A pump event's `pumpTimeSec` is the pump's wall clock, moved onto the phone's clock since #86 (`docs/adr/adr-86-pump-clock.md`). It reaches `events_to_rows` as an arrow-like time: the wall clock for the row, and the instant (from `PumpClock`) for a basal delivery's length, so a delivery across a clock change still lasts five minutes.
+- Dexcom's readings and logged carbs are instants; the app turns them into the wall clock in the pump's zone first.
+- The phone's zone stands in for `TIMEZONE_NAME`.
 
 Dexcom Share readings go in through `upsert_cgm`, but only past the pump's newest reading, and the pump's readings replace them when its history reaches them (amended 2026-12-17, below).
 

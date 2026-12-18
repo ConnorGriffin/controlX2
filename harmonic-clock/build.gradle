@@ -1,0 +1,24 @@
+// Harmonic: the pump's clock against the phone's (issue #86). Every pump time the app
+// stores or shows is read through it. A plain Kotlin/JVM module, so oref0's module can use it.
+plugins {
+    id 'java-library'
+    id 'org.jetbrains.kotlin.jvm'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_11
+    targetCompatibility = JavaVersion.VERSION_11
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
+
+// CI runs `testDebugUnitTest` across modules; a plain JVM module has only `test`.
+tasks.register('testDebugUnitTest') { dependsOn 'test' }

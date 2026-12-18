@@ -1,5 +1,6 @@
 package com.harmonichq.data
 
+import com.harmonichq.clock.PumpClock
 import com.jwoglom.pumpx2.pump.messages.helpers.Bytes
 import com.jwoglom.pumpx2.pump.messages.response.historyLog.BGHistoryLog
 import com.jwoglom.pumpx2.pump.messages.response.historyLog.BasalDeliveryHistoryLog
@@ -30,17 +31,21 @@ import com.jwoglom.pumpx2.pump.messages.response.historyLog.TubingFilledHistoryL
  * each 4-byte word from byte 10 on in reverse order, so tconnectsync's big-endian
  * field at offset 16 is pumpX2's little-endian field at 14, and so on. Every field
  * below lines up under that rule. Events the engine does not read are skipped.
+ *
+ * Times are the one change: each moves onto the phone's clock through [PumpClock] (#86), so the
+ * store holds the pump's events on the same clock as Dexcom's readings and the phone's own.
  */
 object PumpEvents {
     /** The pump history types the engine reads, by pumpX2's (and the pump's) type id. */
     val TYPE_IDS: List<Int> = listOf(279, 256, 399, 372, 16, 20, 64, 65, 66, 33, 61, 63, 11, 229)
 
     /**
-     * The record for one pump event: `name`, `seqNum`, `pumpTimeSec` (the pump's
-     * wall clock, seconds since 2008) and the event's fields, or null for an event
-     * the engine does not read.
+     * The record for one pump event: `name`, `seqNum`, `pumpTimeSec` (seconds since 2008 on
+     * the wall clock, moved onto the phone's clock by [clock]), `epochSec` (the same moment as
+     * an instant) and the event's fields, a reading's `egvTimeStamp` moved like `pumpTimeSec`,
+     * or null for an event the engine does not read.
      */
-    fun record(log: HistoryLog): Map<String, Any>? {
+    fun record(log: HistoryLog, clock: PumpClock): Map<String, Any>? {
         val fields: Pair<String, Map<String, Any>> = when (log) {
             is BasalDeliveryHistoryLog -> "LidBasalDelivery" to mapOf(
                 "commandedRateSourceRaw" to log.commandedRateSource,
@@ -53,21 +58,21 @@ object PumpEvents {
                 "glucoseValueStatusRaw" to log.glucoseValueStatusRaw,
                 "cgmDataTypeRaw" to log.cgmDataTypeRaw,
                 "currentGlucoseDisplayValue" to log.currentGlucoseDisplayValue,
-                "egvTimeStamp" to log.timeStampSeconds,
+                "egvTimeStamp" to clock.reading(log.timeStampSeconds),
                 "interval" to log.interval,
             )
             is DexcomG7CGMHistoryLog -> "LidCgmDataG7" to mapOf(
                 "glucoseValueStatusRaw" to log.glucoseValueStatusRaw,
                 "cgmDataTypeRaw" to log.cgmDataTypeRaw,
                 "currentGlucoseDisplayValue" to log.currentGlucoseDisplayValue,
-                "egvTimeStamp" to log.egvTimestamp,
+                "egvTimeStamp" to clock.reading(log.egvTimestamp),
                 "interval" to log.interval,
             )
             // pumpX2 reads status and data type as one short; tconnectsync's status is its low byte.
             is CgmDataFsl2HistoryLog -> "LidCgmDataFsl2" to mapOf(
                 "glucoseValueStatusRaw" to (log.status and 0xFF),
                 "currentGlucoseDisplayValue" to log.value,
-                "egvTimeStamp" to log.timestamp,
+                "egvTimeStamp" to clock.reading(log.timestamp),
             )
             is BGHistoryLog -> "LidBgReadingTaken" to mapOf(
                 "bg" to log.bg,
@@ -122,9 +127,14 @@ object PumpEvents {
         return mapOf(
             "name" to fields.first,
             "seqNum" to log.sequenceNum,
-            "pumpTimeSec" to log.pumpTimeSec,
+            "pumpTimeSec" to clock.onPhoneClock(log.pumpTimeSec),
+            "epochSec" to clock.instant(log.pumpTimeSec).epochSecond,
         ) + fields.second
     }
+
+    /** A reading's own time on the phone's clock; 0, no time, stays 0 for the engine to fall back on. */
+    private fun PumpClock.reading(egvTimeSec: Number): Long =
+        egvTimeSec.toLong().let { if (it == 0L) 0L else onPhoneClock(it) }
 
     /**
      * The pump's 32-bit float as the exact double tconnectsync reads, so 1.15 U

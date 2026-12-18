@@ -30,15 +30,15 @@ curves (IOB, zero temp, COB, UAM), insulinReq, IOB, COB and the BG it worked fro
 temp basal comes back as `informationalTempBasal`: the pump takes no temp basal from
 Harmonic, so it is shown for understanding only.
 
-`Oref0History.read(store, clock, from, to)` reads the engine's `harmonic.sqlite`, and
+`Oref0History.read(store, zone, from, to)` reads the engine's `harmonic.sqlite`, and
 `inputsAt(now, settings, dexcom)` gives oref0's inputs at any moment inside it.
 
 ## Where each input comes from
 
-All rows come from the engine's store. Its times are wall-clock times on the pump's clock,
-which drifts from real time (2.5 minutes behind the phone on 2026-12-17). The reader turns them
-into instants on the phone's clock through `PumpClock`: the pump's zone and how far its clock
-is behind, measured from the pump's own time at each reading.
+All rows come from the engine's store. Its times are wall-clock times in the pump's zone, on
+the phone's clock: the app moves every pump time onto the phone's clock as it writes it, through
+the one `PumpClock` (`docs/adr/adr-86-pump-clock.md`). The pump's last bolus, asked at each
+reading, goes through the same clock.
 
 | oref0 input | Harmonic's data | Mapping |
 | --- | --- | --- |
