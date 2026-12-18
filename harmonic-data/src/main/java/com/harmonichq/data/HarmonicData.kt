@@ -143,14 +143,14 @@ object HarmonicData {
      * Everything Insights draws, as the server's routes serve it (`harmonic_data/server.py`).
      * Opening the read reconciles follow-up state and starts the server, which write, so that
      * runs on the writer; its reads run off it, so a write waits for the reconcile alone.
-     * [between] runs between its reads.
+     * [between] runs after the opening and between its reads.
      */
     internal suspend fun insights(context: Context, between: suspend () -> Unit): String {
         val read = withContext(writer) { server(context).callAttr("Read", storeFile(context).path) }
         try {
             while (true) {
-                withContext(Dispatchers.IO) { read.callAttr("step") }?.let { return it.toString() }
                 between()
+                withContext(Dispatchers.IO) { read.callAttr("step") }?.let { return it.toString() }
             }
         } finally {
             withContext(NonCancellable + Dispatchers.IO) { read.callAttr("close") }
