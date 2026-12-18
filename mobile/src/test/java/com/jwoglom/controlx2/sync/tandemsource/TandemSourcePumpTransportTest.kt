@@ -13,11 +13,6 @@ import com.jwoglom.pumpx2.pump.messages.response.currentStatus.ProfileStatusResp
 import com.welie.blessed.BluetoothPeripheral
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -33,16 +28,14 @@ class TandemSourcePumpTransportTest {
     private val session = PumpSession.open(pump, peripheral)
     private val transport = TandemSourcePumpTransport({ session }, timeoutMs = 500)
 
-    /** Starts [request] and, once the pump has been sent it, delivers [deliver]. */
-    private fun sendThen(request: Message, deliver: () -> Unit): Message = runBlocking {
-        val result = async(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { transport.send(request) }
-        while (!sent(request)) delay(5)
-        deliver()
-        result.await()
+    /**
+     * Sends [request] and has the pump answer with [deliver] the moment it is sent: no polling and
+     * no wall clock, so a loaded machine cannot use up the transport's timeout before the answer.
+     */
+    private fun sendThen(request: Message, deliver: () -> Unit): Message {
+        every { pump.sendCommand(peripheral, request) } answers { deliver() }
+        return runBlocking { transport.send(request) }
     }
-
-    private fun sent(request: Message): Boolean =
-        runCatching { verify { pump.sendCommand(peripheral, request) }; true }.getOrDefault(false)
 
     @Test
     fun returnsTheResponseOfTheRequestedClass() {
