@@ -36,7 +36,7 @@ class OverviewScreensTest {
     fun opensOnFourteenDaysAsTheEngineAnswered() {
         open(FakeOverview())
         rule.onNodeWithText("14 days").assertIsSelected()
-        shows("11 to 25 May")
+        shows("May 11 to 25")
         shows("77.1")
         // 54–69 is under 70 less under 54: 2.6 − 1.0.
         shows("1.6 %")
@@ -71,7 +71,7 @@ class OverviewScreensTest {
         val asked = overview.refreshes
         rule.onNodeWithText("30 days").performClick()
         shows("74.3")
-        shows("25 Apr to 25 May")
+        shows("Apr 25 to May 25")
         hides("77.1")
         rule.onNodeWithText("90 days").performClick()
         shows("71.8")

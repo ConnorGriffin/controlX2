@@ -313,5 +313,5 @@ fun clock(minute: Int): Pair<String, String> {
     return time to if (h < 12) "AM" else "PM"
 }
 
-/** A date as Insights prints it: "14 Oct". */
-fun day(date: LocalDate): String = date.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH))
+/** A date as Insights prints it: "Oct 14". */
+fun day(date: LocalDate): String = date.format(DateTimeFormatter.ofPattern("MMM d", Locale.US))

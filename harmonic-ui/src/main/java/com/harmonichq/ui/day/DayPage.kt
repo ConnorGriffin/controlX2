@@ -55,6 +55,24 @@ import com.harmonichq.ui.theme.HarmonicColors
 import com.harmonichq.ui.theme.HarmonicIcons
 import com.harmonichq.ui.theme.HarmonicType
 import java.time.LocalDate
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntOffset
+import java.time.YearMonth
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sign
+import kotlinx.coroutines.launch
 
 /**
  * What Day holds on screen besides the engine's answers: the day he picked, whether the date
@@ -70,6 +88,8 @@ class DayScreen {
         internal set
     var picking by mutableStateOf(false)
     internal var asking by mutableStateOf<Asking?>(null)
+    /** The day a swipe stepped to: named and drawn bare while its answer is worked out. */
+    internal var stepped by mutableStateOf<LocalDate?>(null)
 
     /** Opens the Lows ("low") or Rises ("missed-meal") panel on the first unanswered one. */
     internal fun ask(detector: String, prompts: List<Prompt>) {
@@ -95,7 +115,8 @@ internal class Asking(val detector: String, val prompts: List<Prompt>) {
  * (`mockups/now/d1-day.png`, right). The title opens the date picker; the chart's corner button
  * opens it full screen with [onChart]. It keeps the day it shows on screen while the next one is
  * answered. Before any answer it shows [Working] while the engine works, and is the bare tab
- * otherwise; over older answers the title bar shows [UpdatingMark] ([DayLink.updating]).
+ * otherwise; over older answers the title bar shows [UpdatingMark] ([DayLink.updating]). A
+ * horizontal swipe on the body steps to the previous or next day with data ([DaySwipe]).
  */
 @Composable
 fun DayPage(link: DayLink, screen: DayScreen, onSettings: () -> Unit, onChart: () -> Unit) {
@@ -104,34 +125,160 @@ fun DayPage(link: DayLink, screen: DayScreen, onSettings: () -> Unit, onChart: (
     LaunchedEffect(wanted) { wanted?.let(link::open) }
     val onScreen = wanted?.takeIf { it in state.days } ?: screen.shown?.takeIf { it in state.days }
     SideEffect { screen.shown = onScreen }
-    val day = onScreen?.let(state.days::get)
-    if (day == null) {
+    // A swiped-to day is named at once, its body bare until answered.
+    val date = screen.stepped?.takeIf { it == wanted } ?: onScreen
+    val day = date?.let(state.days::get)
+    if (date == null) {
         Column(Modifier.fillMaxSize()) {
             TopBar("Day", onSettings)
             if (link.updating) Working()
         }
         return
     }
-    Column(Modifier.fillMaxSize()) {
-        DateBar(day.date, open = screen.picking, onDate = { screen.picking = !screen.picking }, onSettings = onSettings, updating = link.updating)
-        Column(
-            Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
-        ) {
-            Box(Modifier.padding(top = 4.dp)) {
-                DayChart(day, state.targetRange, Modifier.fillMaxWidth().height(262.dp))
-                IconButton(onClick = onChart, modifier = Modifier.align(Alignment.TopEnd).offset(x = 14.dp, y = (-16).dp).size(48.dp)) {
-                    Icon(DayIcons.Grow, contentDescription = "Open the chart", tint = HarmonicColors.Meta, modifier = Modifier.size(18.dp))
-                }
-            }
-            Questions(state.prompts, onOpen = { screen.ask(it, state.prompts) })
-            day.timeline.insulinTotals?.let { InsulinCard(it) }
-            Spacer(Modifier.height(8.dp))
-            day.events().forEach { EventRow(it) }
-            Spacer(Modifier.height(16.dp))
+    val days = remember(state.navigator, state.latest) { state.withData() }
+    val previous = days.lastOrNull { it < date }
+    val next = days.firstOrNull { it > date }
+    LaunchedEffect(date, state.navigator.keys) {
+        // The step crosses months through the navigator: read the month that holds the next day.
+        val month = YearMonth.from(date)
+        val first = state.first
+        val last = state.latest?.let(YearMonth::from)
+        when {
+            month !in state.navigator -> link.month(month)
+            previous == null && first != null && month > first && month.minusMonths(1) !in state.navigator -> link.month(month.minusMonths(1))
+            next == null && last != null && month < last && month.plusMonths(1) !in state.navigator -> link.month(month.plusMonths(1))
         }
+    }
+    Column(Modifier.fillMaxSize()) {
+        DateBar(date, open = screen.picking, onDate = { screen.picking = !screen.picking }, onSettings = onSettings, updating = link.updating)
+        DaySwipe(
+            previous, next,
+            onStep = { screen.stepped = it; screen.picked = it },
+            modifier = Modifier.weight(1f),
+        ) { shown, modifier ->
+            DayBody(if (shown == 0) day else state.days[if (shown < 0) previous else next], state, screen, onChart, modifier)
+        }
+    }
+}
+
+/** Day's body for [day]: the chart, the questions, the Insulin card and the day's list; bare while it is null. */
+@Composable
+private fun DayBody(day: DayAnswer?, state: DayState, screen: DayScreen, onChart: () -> Unit, modifier: Modifier) {
+    if (day == null) {
+        Box(modifier.fillMaxSize())
+        return
+    }
+    Column(
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp),
+    ) {
+        Box(Modifier.padding(top = 4.dp)) {
+            DayChart(day, state.targetRange, Modifier.fillMaxWidth().height(262.dp))
+            IconButton(onClick = onChart, modifier = Modifier.align(Alignment.TopEnd).offset(x = 14.dp, y = (-16).dp).size(48.dp)) {
+                Icon(DayIcons.Grow, contentDescription = "Open the chart", tint = HarmonicColors.Meta, modifier = Modifier.size(18.dp))
+            }
+        }
+        Questions(state.prompts, onOpen = { screen.ask(it, state.prompts) })
+        day.timeline.insulinTotals?.let { InsulinCard(it) }
+        Spacer(Modifier.height(8.dp))
+        day.events().forEach { EventRow(it) }
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+/** The days with data the navigator has served, up to the latest with readings. */
+private fun DayState.withData(): List<LocalDate> =
+    navigator.values.flatMap { it.days }.filter { it.hasData && (latest == null || it.iso <= latest) }.map { it.iso }.distinct().sorted()
+
+/** The swipe's test tag: Day's body under the title. */
+internal const val DAY_BODY = "Day body"
+
+/**
+ * Day's body, following a horizontal swipe to [previous] (finger moving right) or [next] (left),
+ * the day it would step to drawn beside it ([content]'s first argument: -1, 0 for this day, 1).
+ * A press becomes a swipe once it has moved 10 dp and more across than down; one that moves down
+ * first, or starts at a screen edge, is never one. The body follows the finger one to one, and
+ * against resistance where no day with data lies that way. A release past half the width, or a
+ * flick faster than 500 dp/s, steps; anything else, a cancel included, eases back.
+ */
+@Composable
+private fun DaySwipe(
+    previous: LocalDate?,
+    next: LocalDate?,
+    onStep: (LocalDate) -> Unit,
+    modifier: Modifier,
+    content: @Composable (Int, Modifier) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val offset = remember { Animatable(0f) }
+    var width by remember { mutableIntStateOf(0) }
+    val swipe = rememberUpdatedState(previous to next)
+    val step = rememberUpdatedState(onStep)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .clipToBounds()
+            .onSizeChanged { width = it.width }
+            .testTag(DAY_BODY)
+            .pointerInput(Unit) {
+                val slop = 10.dp.toPx()
+                val edge = 24.dp.toPx()
+                val flick = 500.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (down.position.x < edge || down.position.x > size.width - edge) return@awaitEachGesture
+                    val (prev, nxt) = swipe.value
+                    val velocity = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
+                    var dx = 0f
+                    var dy = 0f
+                    var swiping = false
+                    var done = false
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                done = true
+                                if (!swiping) return@awaitEachGesture
+                                val target = if (dx > 0) prev else nxt
+                                val v = velocity.calculateVelocity().x
+                                val fast = abs(v) > flick && sign(v) == sign(dx) && abs(dx) >= slop
+                                if (target != null && (abs(dx) >= size.width / 2f || fast)) {
+                                    scope.launch {
+                                        offset.animateTo(sign(dx) * size.width)
+                                        step.value(target)
+                                        offset.snapTo(0f)
+                                    }
+                                } else {
+                                    scope.launch { offset.animateTo(0f) }
+                                }
+                                return@awaitEachGesture
+                            }
+                            if (!swiping && change.isConsumed) return@awaitEachGesture
+                            val d = change.positionChange()
+                            velocity.addPosition(change.uptimeMillis, change.position)
+                            dx += d.x
+                            dy += d.y
+                            if (!swiping) {
+                                if (abs(dx) < slop && abs(dy) < slop) continue
+                                if (abs(dy) >= abs(dx)) return@awaitEachGesture
+                                swiping = true
+                            }
+                            change.consume()
+                            val target = if (dx > 0) prev else nxt
+                            scope.launch { offset.snapTo(if (target != null) dx else dx * 0.3f) }
+                        }
+                    } finally {
+                        if (!done) scope.launch { offset.animateTo(0f) }
+                    }
+                }
+            },
+    ) {
+        val o = offset.value
+        if (o > 0 && previous != null) content(-1, Modifier.offset { IntOffset((o - width).roundToInt(), 0) })
+        if (o < 0 && next != null) content(1, Modifier.offset { IntOffset((o + width).roundToInt(), 0) })
+        content(0, Modifier.offset { IntOffset(o.roundToInt(), 0) })
     }
 }
 

@@ -119,7 +119,7 @@ class InsightsScreensTest {
         rule.waitForIdle()
         assertEquals(listOf("snooze pattern:lows_after_meals"), link.writes)
         rule.onNodeWithText("Lows after meals").assertDoesNotExist()
-        rule.onNodeWithText("Snoozed until 31 Dec").assertExists()
+        rule.onNodeWithText("Snoozed until Dec 31").assertExists()
         rule.onNodeWithText("Undo").performClick()
         assertEquals("restore pattern:lows_after_meals", link.writes.last())
         rule.onNodeWithText("Lows after meals").assertExists()
@@ -140,7 +140,7 @@ class InsightsScreensTest {
     fun previousListsEveryEarlierTrialNewestFirstWithItsResult() {
         open(FakeInsights(Made.withLists))
         rule.onNodeWithText("Previous").performScrollTo().performClick()
-        val dates = listOf("0.95 → 0.85 U/h · 14 Oct", "9.0 → 8.0 g/U · 20 Sep", "1.25 → 1.40 U/h · 2 Sep")
+        val dates = listOf("0.95 → 0.85 U/h · Oct 14", "9.0 → 8.0 g/U · Sep 20", "1.25 → 1.40 U/h · Sep 2")
         val tops = dates.map { rule.onNodeWithText(it).fetchSemanticsNode().boundsInRoot.top }
         assertEquals(tops.sorted(), tops)
         listOf("Better", "Unclear", "Worse").forEach { rule.onNodeWithText(it).assertExists() }
@@ -151,7 +151,7 @@ class InsightsScreensTest {
         val link = FakeInsights(Made.withLists)
         open(link)
         rule.onNodeWithText("Snoozed").performScrollTo().performClick()
-        rule.onNodeWithText("Until 31 Dec").assertExists()
+        rule.onNodeWithText("Until Dec 31").assertExists()
         rule.onNodeWithText("Restore").performClick()
         assertEquals(listOf("restore pattern:lows_after_meals"), link.writes)
         rule.onNodeWithText("Lows after meals").assertExists()

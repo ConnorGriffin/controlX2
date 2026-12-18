@@ -60,20 +60,20 @@ internal fun DayAnswer.events(): List<DayEvent> {
 internal fun List<Prompt>.open(detector: String? = null) = filter { it.answer == null && (detector == null || it.detector == detector) }
 
 internal object DayText {
-    private val header = DateTimeFormatter.ofPattern("EEE d MMM", Locale.US)
+    private val header = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
     private val clock = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
 
-    /** "Sun 25 May". */
+    /** "Sun, May 25". */
     fun date(d: LocalDate): String = header.format(d)
 
-    /** A date in the picker: the day of the month, "1 May" on the first. */
+    /** A date in the picker: the day of the month, "May 1" on the first. */
     fun pickerDate(d: LocalDate): String = if (d.dayOfMonth == 1) month.format(d) else d.dayOfMonth.toString()
-    private val month = DateTimeFormatter.ofPattern("d MMM", Locale.US)
+    private val month = DateTimeFormatter.ofPattern("MMM d", Locale.US)
 
     /** "6:55 AM". */
     fun time(t: LocalDateTime): String = clock.format(t)
 
-    /** "Sat 24 May, 10:35 PM". */
+    /** "Sat, May 24, 10:35 PM". */
     fun dateTime(t: LocalDateTime): String = "${header.format(t)}, ${time(t)}"
 
     /** [v] to [places] decimals, with a point whatever the phone's language. */
