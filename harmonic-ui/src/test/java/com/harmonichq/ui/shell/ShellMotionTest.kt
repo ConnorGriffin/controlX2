@@ -48,13 +48,26 @@ class ShellMotionTest {
         assertTrue("Back takes Settings out to the right: $closing", closing > open + 40.dp)
     }
 
+    /** A switch grows the new tab slightly into place: a little off its resting place, never a slide. */
+    private fun assertGrowsInPlace(switching: Dp, settled: Dp) =
+        assertTrue("fades in where it rests: $switching against $settled", (switching - settled).value in 0.5f..16f)
+
     @Test
-    fun switchingTabsDoesNotSlide() {
+    fun switchingTabsGrowsInPlace() {
         rule.setContent { HarmonicApp() }
         rule.onNodeWithContentDescription("Overview").performClick()
         rule.waitForIdle()
         val switching = midway("Pump") { rule.onNodeWithContentDescription("Pump, needs attention").performClick() }
-        val settled = titleLeft("Pump")
-        assertTrue("Pump fades in where it rests: $switching against $settled", (switching - settled).value in -16f..16f)
+        assertGrowsInPlace(switching, titleLeft("Pump"))
+    }
+
+    /** Back from a tab returns to Now by popping, and is still a switch between tabs, not a drill. */
+    @Test
+    fun backFromATabToNowGrowsInPlace() {
+        rule.setContent { HarmonicApp() }
+        rule.onNodeWithContentDescription("Overview").performClick()
+        rule.waitForIdle()
+        val switching = midway("Now") { rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() } }
+        assertGrowsInPlace(switching, titleLeft("Now"))
     }
 }
