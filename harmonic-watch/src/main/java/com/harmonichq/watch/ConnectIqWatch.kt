@@ -19,8 +19,9 @@ import kotlin.coroutines.CoroutineContext
  * The watch link over Garmin Connect ([garmin]). Start it from something that
  * lives as long as the pump connection; [stop] ends it.
  *
- * The phone sends its state when a new reading arrives, whether or not the
- * watch app is open, so the watch's background process can keep it. Within
+ * The phone sends its state when a new reading arrives, as soon as Garmin
+ * Connect is ready, and when the pump connects or disconnects, whether or not
+ * the watch app is open, so the watch's background process can keep it. Within
  * [AWAKE_MS] of the watch's last message it also sends it when the watch asks
  * (`refresh`), after every answer, as soon as anything else the state shows
  * changes ([WatchLink.changed], looked at every [CHANGES_EVERY_MS]), every
@@ -84,7 +85,7 @@ class ConnectIqWatch(
             while (true) {
                 delay(CHANGES_EVERY_MS)
                 safely("changes") {
-                    if (awake() && link.changed()) sendState()
+                    if (link.pumpChanged() || (awake() && link.changed())) sendState()
                 }
             }
         }
@@ -104,7 +105,11 @@ class ConnectIqWatch(
             Timber.i("ConnectIqWatch: Garmin Connect ready")
             ready = true
             retryMs = RETRY_FIRST_MS
-            scope.launch { safely("listen") { listen() } }
+            scope.launch {
+                safely("listen") { listen() }
+                // A state sent while Garmin Connect was starting was dropped.
+                safely("ready") { if (watches > 0) sendState() }
+            }
         },
         gone = gone@{ why ->
             ready = false
