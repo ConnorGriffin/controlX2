@@ -22,9 +22,9 @@ import com.harmonichq.ui.overview.BolusCount
 import com.harmonichq.ui.overview.Boluses
 import com.harmonichq.ui.overview.ByMethod
 import com.harmonichq.ui.overview.ByType
-import com.harmonichq.ui.overview.Climb
 import com.harmonichq.ui.overview.Insulin
 import com.harmonichq.ui.overview.InsulinPart
+import com.harmonichq.ui.overview.MealLine
 import com.harmonichq.ui.overview.MealSize
 import com.harmonichq.ui.overview.MealSizeRow
 import com.harmonichq.ui.overview.Metrics
@@ -114,23 +114,20 @@ internal object EngineJson {
         direction = o.str("direction"),
     )
 
-    /**
-     * Meal size. The engine serves each line's median and quartiles only: the climb's 10th and
-     * 90th percentiles and the time to peak are null, so the card prints "–" and draws no whisker.
-     */
+    /** Meal size: each size's two lines, Climb and At 3 h, as their median and middle half (ADR 602). */
     private fun mealSize(o: JSONObject) = MealSize(
         horizonHours = o.getInt("horizon_hours"),
         sizes = o.getJSONArray("sizes").objects().map { s ->
-            val climb = s.getJSONObject("climb")
             val at3h = s.getJSONObject("at_3h")
             MealSizeRow(
                 carbsFrom = s.int("carbs_from"), carbsTo = s.int("carbs_to"), count = s.getInt("count"),
-                climb = Climb(climb.num("median"), p10 = null, p25 = climb.num("p25"), p75 = climb.num("p75"), p90 = null),
-                toPeakMedian = null,
-                at3hCount = at3h.getInt("count"), at3hMedian = at3h.num("median"),
+                climb = mealLine(s.getJSONObject("climb")),
+                at3hCount = at3h.getInt("count"), at3h = mealLine(at3h),
             )
         },
     )
+
+    private fun mealLine(o: JSONObject) = MealLine(o.num("median"), o.num("p25"), o.num("p75"))
 
     private fun insulin(o: JSONObject) = Insulin(
         deliveryDays = o.getInt("delivery_days"),

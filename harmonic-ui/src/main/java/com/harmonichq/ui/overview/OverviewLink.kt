@@ -130,19 +130,22 @@ data class MealSize(
     val sizes: List<MealSizeRow>,
 )
 
-/** One meal size: carbs from [carbsFrom] (inclusive) to [carbsTo] (exclusive), either open. */
+/**
+ * One meal size: carbs from [carbsFrom] (inclusive) to [carbsTo] (exclusive), either open, over
+ * [count] meals. [climb] is how far glucose rose to its peak; [at3h] how far it had moved at the
+ * engine's horizon, read from [at3hCount] of those meals (the ones no later meal followed by then).
+ */
 data class MealSizeRow(
     val carbsFrom: Int?,
     val carbsTo: Int?,
     val count: Int,
-    val climb: Climb,
-    val toPeakMedian: Double?,
+    val climb: MealLine,
     val at3hCount: Int,
-    val at3hMedian: Double?,
+    val at3h: MealLine,
 )
 
-/** The climbs' median and percentiles, mg/dL; null with no meal. */
-data class Climb(val median: Double?, val p10: Double?, val p25: Double?, val p75: Double?, val p90: Double?)
+/** One of a size's two lines: its median and its 25th and 75th percentiles, mg/dL; null with no meal. */
+data class MealLine(val median: Double?, val p25: Double?, val p75: Double?)
 
 // --- /api/explore/insulin --------------------------------------------------------------
 

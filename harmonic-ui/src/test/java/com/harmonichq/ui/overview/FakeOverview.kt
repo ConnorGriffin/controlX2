@@ -43,10 +43,10 @@ object MadeOverview {
         mealSize = MealSize(
             horizonHours = 3,
             sizes = listOf(
-                size(null, 25, 75, Climb(49.0, -1.0, 20.0, 80.0, 103.0), 110.0, 55, 32.0),
-                size(25, 40, 123, Climb(64.0, -2.0, 22.0, 90.0, 118.0), 110.0, 74, 39.0),
-                size(40, 60, 63, Climb(63.0, 17.0, 31.0, 110.0, 150.0), 115.0, 40, 31.0),
-                size(60, null, 6, Climb(68.0, 50.0, 63.0, 81.0, 103.0), 123.0, 3, 34.0),
+                size(null, 25, 75, MealLine(49.0, 20.0, 80.0), 55, MealLine(32.0, 18.0, 49.0)),
+                size(25, 40, 123, MealLine(64.0, 22.0, 90.0), 74, MealLine(39.0, 25.0, 56.0)),
+                size(40, 60, 63, MealLine(63.0, 31.0, 110.0), 40, MealLine(31.0, 17.0, 48.0)),
+                size(60, null, 6, MealLine(68.0, 63.0, 81.0), 1, MealLine(-6.0, -6.0, -6.0)),
             ),
         ),
         insulin = Insulin(
@@ -80,10 +80,10 @@ object MadeOverview {
         timeOfDay = profile(lift = 6.0),
         mealSize = fourteen.mealSize.copy(
             sizes = listOf(
-                size(null, 25, 161, Climb(52.0, 4.0, 24.0, 79.0, 108.0), 105.0, 118, 30.0),
-                size(25, 40, 262, Climb(61.0, 6.0, 27.0, 88.0, 121.0), 115.0, 160, 37.0),
-                size(40, 60, 131, Climb(66.0, 14.0, 33.0, 104.0, 146.0), 120.0, 86, 33.0),
-                size(60, null, 14, Climb(71.0, 40.0, 55.0, 92.0, 118.0), 125.0, 8, 38.0),
+                size(null, 25, 161, MealLine(52.0, 24.0, 79.0), 118, MealLine(30.0, 16.0, 47.0)),
+                size(25, 40, 262, MealLine(61.0, 27.0, 88.0), 160, MealLine(37.0, 23.0, 54.0)),
+                size(40, 60, 131, MealLine(66.0, 33.0, 104.0), 86, MealLine(33.0, 19.0, 50.0)),
+                size(60, null, 14, MealLine(71.0, 55.0, 92.0), 8, MealLine(38.0, 24.0, 55.0)),
             ),
         ),
         insulin = fourteen.insulin.copy(deliveryDays = 30, dailyDose = 57.214, basal = InsulinPart(27.105, 0.4737), bolus = InsulinPart(30.109, 0.5263), carbsGrams = 184.6),
@@ -118,7 +118,7 @@ object MadeOverview {
             ),
             timeOfDay = TimeOfDay(70, 180, pooled = null),
             basal = basal().map { it.copy(estimate = null, assertsMove = false, direction = null) },
-            mealSize = MealSize(3, fourteen.mealSize.sizes.map { MealSizeRow(it.carbsFrom, it.carbsTo, 0, Climb(null, null, null, null, null), null, 0, null) }),
+            mealSize = MealSize(3, fourteen.mealSize.sizes.map { MealSizeRow(it.carbsFrom, it.carbsTo, 0, MealLine(null, null, null), 0, MealLine(null, null, null)) }),
             insulin = Insulin(0, null, none, none, Boluses(null, BolusCount(null, null), BolusCount(null, null)), null, ByType(none, none, none, none), ByMethod(none, none, none, none)),
         )
     }
@@ -131,8 +131,8 @@ object MadeOverview {
     private fun metrics(tir: Double, tbr1: Double, tbr2: Double, tar1: Double, tar2: Double, mean: Double, gmi: Double, cv: Double) =
         Metrics(tir, tbr1, tbr2, tar1, tar2, mean, gmi, cv, nReadings = 3843)
 
-    private fun size(from: Int?, to: Int?, count: Int, climb: Climb, toPeak: Double, at3hCount: Int, at3h: Double) =
-        MealSizeRow(from, to, count, climb, toPeak, at3hCount, at3h)
+    private fun size(from: Int?, to: Int?, count: Int, climb: MealLine, at3hCount: Int, at3h: MealLine) =
+        MealSizeRow(from, to, count, climb, at3hCount, at3h)
 
     /** The day's median as the picture draws it: through these hours and levels, eased between them. */
     private val knots = listOf(0.0 to 132.0, 3.0 to 108.0, 5.5 to 96.0, 8.0 to 120.0, 10.0 to 158.0, 12.0 to 146.0, 14.8 to 196.0, 16.5 to 164.0, 18.3 to 118.0, 20.2 to 178.0, 22.4 to 134.0, 24.0 to 132.0)

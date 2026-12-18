@@ -46,6 +46,19 @@ class OverviewScreensTest {
     }
 
     @Test
+    fun mealSizeShowsClimbAndAtThreeHoursWithTheirMiddleHalf() {
+        open(FakeOverview())
+        shows("25–75%")
+        shows("At 3 h")
+        // At 3 h read from fewer meals than the size counts says so.
+        shows("55 of 75 meals")
+        shows("1 of 6 meals")
+        // Dropped with the website's card (ADR 602).
+        hides("Peak at")
+        hides("10–90%")
+    }
+
+    @Test
     fun theWorkingMarkFollowsTheEngineAndGoesWhenTheAnswersLand() {
         val overview = FakeOverview(emptyMap()).apply { updating = true }
         open(overview)
