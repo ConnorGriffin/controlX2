@@ -6,7 +6,8 @@ import kotlin.math.floor
  * Works out a bolus with the pump's own calculator, PumpX2's, as ControlX2's
  * Bolus window uses it. The Bolus panel asks it, and so will the watch's
  * `quote` message. In the app it is ControlX2's calculator over the pump's
- * current bolus settings; there is never a second copy of the dose math.
+ * current bolus settings. Harmonic does not copy its math; a dose of
+ * Harmonic's own beside it is allowed (the design doc's 2026-12-18 #116 entry).
  */
 fun interface BolusQuotes {
     /**
