@@ -29,6 +29,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.harmonichq.ui.components.noAutofill
 import com.harmonichq.ui.components.BackTopBar
 import com.harmonichq.ui.components.HarmonicCard
 import com.harmonichq.ui.theme.HarmonicColors
@@ -66,7 +67,7 @@ fun PreBolusTargetPage(link: PreBolusTargetLink, onBack: () -> Unit) {
                             field = if (v == t.text) t else TextFieldValue(v, TextRange(v.length))
                             v.toIntOrNull()?.takeIf { it in PreBolusTargetLink.RANGE }?.let(link::set)
                         },
-                        modifier = Modifier.width(IntrinsicSize.Min).semantics { contentDescription = "Pre-bolus target" },
+                        modifier = Modifier.width(IntrinsicSize.Min).noAutofill().semantics { contentDescription = "Pre-bolus target" },
                         textStyle = HarmonicType.Body.copy(fontWeight = FontWeight.SemiBold),
                         cursorBrush = SolidColor(HarmonicColors.Primary),
                         singleLine = true,

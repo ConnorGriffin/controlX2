@@ -1,5 +1,6 @@
 package com.harmonichq.ui.now
 
+import com.harmonichq.ui.assertNoAutofillFields
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -227,5 +228,22 @@ class PreBolusTest {
         rule.onNode(isToggleable()).performClick()
         field("Target").performTextInput("5")
         field("Target").assert(hasText("805"))
+    }
+
+    @Test
+    fun bolusAndPreBolusFieldsAreNotAutofilled() {
+        open(inRange().copy(readings = day(212)))
+        rule.onNodeWithText("Bolus").performClick()
+        rule.assertNoAutofillFields()
+        rule.onNode(isToggleable()).performClick()
+        rule.assertNoAutofillFields()
+    }
+
+    @Test
+    fun theTargetPageIsNotAutofilled() {
+        rule.setContent { HarmonicApp(pump = FakePump(connected()), now = FakeNow(inRange()), preBolusTarget = FakePreBolusTarget()) }
+        rule.onNodeWithContentDescription("Settings").performClick()
+        rule.onNodeWithText("Pre-bolus target").performClick()
+        rule.assertNoAutofillFields()
     }
 }

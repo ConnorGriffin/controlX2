@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.harmonichq.ui.components.noAutofill
 import com.harmonichq.bolus.Outcome
 import com.harmonichq.ui.components.ButtonKind
 import com.harmonichq.ui.components.HarmonicButton
@@ -370,7 +371,7 @@ private fun NumberBox(
             field = if (v == t.text) t else TextFieldValue(v, TextRange(v.length))
             onValue(v)
         },
-        modifier = modifier.onFocusChanged { focused = it.isFocused },
+        modifier = modifier.noAutofill().onFocusChanged { focused = it.isFocused },
         textStyle = hero(36.sp),
         cursorBrush = SolidColor(accent),
         singleLine = true,
