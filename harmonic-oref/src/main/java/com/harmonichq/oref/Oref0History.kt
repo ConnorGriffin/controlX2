@@ -4,7 +4,6 @@ import com.google.gson.JsonParser
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
@@ -55,12 +54,12 @@ class Oref0History private constructor(
 
         /**
          * Reads [store] (the engine's `harmonic.sqlite`) from [LOOKBACK] before [from] to
-         * [to]. Its times are wall-clock times on the pump's clock, [zone].
+         * [to]. Its times are wall-clock times on the pump's [clock], and are read onto the phone's.
          */
-        fun read(store: Store, zone: ZoneId, from: Instant, to: Instant): Oref0History {
-            val lo = (from - LOOKBACK).atZone(zone).toLocalDateTime().format(STORE_TIME)
-            val hi = to.atZone(zone).toLocalDateTime().format(STORE_TIME)
-            fun time(v: Any?) = LocalDateTime.parse(v as String, STORE_TIME).atZone(zone).toInstant()
+        fun read(store: Store, clock: PumpClock, from: Instant, to: Instant): Oref0History {
+            val lo = clock.wallClock(from - LOOKBACK).format(STORE_TIME)
+            val hi = clock.wallClock(to).format(STORE_TIME)
+            fun time(v: Any?) = clock.instant(LocalDateTime.parse(v as String, STORE_TIME))
             fun num(v: Any?) = (v as Number).toDouble()
             val window = listOf(lo, hi)
 
