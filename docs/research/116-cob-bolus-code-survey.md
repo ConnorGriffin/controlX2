@@ -182,3 +182,41 @@ B adds something at 20% of moments. As a crude upper bound I subtracted B x ISF 
 **Reading.** COB behaves plausibly on this pump's data: it decays in about 2 h, reaches 0, never hits `maxCOB`, and automatic boluses do not distort it. The weak spots are the zombie guard (10%) and meals stacked on earlier meals. The risk side: where B would add insulin, blood sugar already falls a median 27 mg/dL in 3 h and 12% of those moments reach <70 with no added dose; the calculator's On board is large there (median -7.3 U) and B gives back most of it. This is observational: it cannot show what an added dose would have done.
 
 **Verdict on B: go with changes.** (1) Cap the give-back well below the full COB/ratio (it returns ~6 U of -7.3 U at the median), tuned by a further replay, and show it as its own recap line, never prefilled. (2) The `minPredBG >= 54` floor is not enough; require a stronger low-glucose guard and test it against these moments. (3) Skip B when the zombie guard fired or COB was 0 at +0 h. (4) Stage 1 (D) stays first. No change needed for Control-IQ boluses.
+
+## Replay 2: oref0's insulin required, and Control-IQ's response (#122)
+
+Aggregates only, from a fresh read-only snapshot of Connor's own history. Part 1 reuses the first replay's last 90 days, 445 meals; part 2 uses the whole snapshot (about 17 months).
+
+**Approximations.** (a) Same scratch rebuild of inputs, run on node, as the first replay, but now with Harmonic's real Suggestions settings: `enableSMB_always`, `enableUAM`, 0.05 U steps, 30 min largest SMB, `max_iob` 10 U (the app default), max basal 4x the largest profile rate. (b) At 4% of moments (484) oref0 returned before computing `insulinReq`; I counted those as 0. (c) The Part 1 selection (blood sugar above the profile target, calculator correction <= 0 with oref0's own IOB), and the counterfactual (observed BG minus `insulinReq` x ISF), keep the first replay's caveats: it ignores that oref0 would re-decide every 5 min, and that he dosed again at ~65% of moments. (d) Part 2 "Control-IQ delivery" is basal rows at the rate that ran plus automatic boluses (option 3/6); a window needs 90% basal coverage. (e) Part 2 matching is by blood sugar (+-10) and 15-min trend (+-0.5 mg/dL/min) only, not time of day, up to 15 random controls each.
+
+**1. oref0's `insulinReq` at the same 12,956 moments (429 meals).**
+- `insulinReq` > 0 at 15% of moments (1,965; 353 meals); an SMB `units` > 0 at 13% (1,726). When > 0: `insulinReq` median 0.69 U (IQR 0.28-1.47); SMB median 0.30 U (IQR 0.15-0.30), held down by the 30-min limit.
+- Over all moments: `eventualBG` median 96 (IQR 60-134), `minPredBG` median 61 (IQR 22-98) mg/dL.
+- Against by-hand B (adds something at 20%): correlation 0.23 (Spearman 0.24); both > 0 at 6% of moments, `insulinReq` only 9%, B only 14%. Where both are > 0 the median `insulinReq` minus B is -0.28 U (correlation 0.26). Over all moments the median difference is 0.00 (both are mostly 0).
+
+| | `insulinReq` > 0 | `insulinReq` = 0 | B adds something (first replay) |
+| --- | --- | --- | --- |
+| Moments (meals) | 1,965 (353) | 10,991 (426) | 2,603 (221) |
+| BG change over 3 h, mg/dL | -25 (-70 to +16) | -20 (-56 to +21) | -27 (-72 to +18) |
+| Above target at +3 h | 79% | 79% | 78% |
+| Below 70 within 3 h | 8% | 12% | 12% |
+| He dosed again within 3 h | 66% | 62% | 63% |
+| Crude counterfactual: below 70 / above target at +3 h | 32% / 55% | same as observed | 33% / 60% |
+
+**2. Control-IQ after his manual corrections (no carbs within 2 h either side, no other manual dose within -30/+120 min).** 129 doses (122 matched); median 2.26 U (IQR 1.00-4.00), at a median blood sugar of 222. Delivery = basal plus automatic boluses.
+
+| | All no-carb corrections (n=122) | <= 1 U (n=30) |
+| --- | --- | --- |
+| Control-IQ, 30 min before, U/h | 1.67 (0.63-2.76) | 1.80 (0.93-2.48) |
+| Control-IQ, 2 h after, U/h | 0.72 (0.59-1.06) | 0.70 (0.58-1.12) |
+| After minus before, U/h | -0.71 (-1.80 to 0.00) | -0.70 (-1.50 to -0.09) |
+| Same, matched moments with no dose, U/h | -0.17 (-0.52 to +0.24) | -0.07 (-0.29 to +0.18) |
+| Difference of the two, U/h | -0.56 (-1.81 to +0.15) | -0.55 (-1.28 to -0.16) |
+| Held back in 2 h, as a share of the correction | 0.58 (-0.14 to 1.70); pooled 0.60 | 1.59 (0.42-4.24); pooled 2.4 |
+| 2 h after vs profile basal, U/h | +0.09 (matched: +0.76) | +0.03 (matched: +0.46) |
+
+Control-IQ held back in 71% of the corrections (87/122; 77% for <= 1 U). After a correction it delivers about the scheduled basal, while at matched moments with no dose it keeps delivering 0.5-0.8 U/h above it.
+
+**Reading.** theory: the offset is mostly Control-IQ stopping its own corrections (it sees the new insulin on board) rather than anything that scales with the dose, which is why the share is > 100% for small doses. It is also partly the blood sugar falling, which matching on starting blood sugar and trend does not remove. Only 129 doses are isolated enough to analyse, and doses are given at high blood sugar, when Control-IQ's pre-dose delivery is unusually high.
+
+**Conclusion.** oref0's `insulinReq` is a better basis than by-hand B for a post-meal number, because it is the only one of the two that separates safer from riskier moments (below 70 within 3 h: 8% where it asks for insulin, 12% elsewhere, while B's moments sit at the 12% baseline), but it is zero 85% of the time, small (0.69 U median) and agrees with B at only 6% of moments, so it is a "nothing, or a small number" guard, not a replacement for the calculator; the crude counterfactual still shows about a third of moments reaching 70 if the full amount were given at once, so show it never prefilled. For the second question, Control-IQ offsets about 0.6 U of each correction within 2 h (median; with wide spread, a quarter of cases near none), and essentially all of a sub-1 U one, so it softens the stacking risk of manual corrections, but not reliably enough to count on in the Bolus panel's number or to change the risk picture on its own.
