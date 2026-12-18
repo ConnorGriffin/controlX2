@@ -26,7 +26,9 @@ sends a bolus, through the bolus layer like any other.
 
 `Oref0.start()` loads oref0 once; `suggest(Oref0Inputs)` returns an `Oref0Suggestion`:
 the SMB in units (0.0 for none), oref0's reasons string, eventual BG, the four prediction
-curves (IOB, zero temp, COB, UAM), insulinReq, IOB, COB and the BG it worked from. oref0's
+curves (IOB, zero temp, COB, UAM), insulinReq, IOB, COB, the BG it worked from, and
+`carbsReq`: the grams oref0 asks for, with the minutes its reason gives them, when its
+forecast goes low within 45 minutes even with the basal cut to zero. oref0's
 temp basal comes back as `informationalTempBasal`: the pump takes no temp basal from
 Harmonic, so it is shown for understanding only.
 
@@ -94,6 +96,9 @@ runs them while CommService runs.
   `files/harmonic-suggestions/runs.jsonl` on the phone, with oref0's answer at that moment.
 - Heading to is oref0's eventual BG; Still needed is its insulinReq. Now's chart draws no
   forecast (see the lock's amendment of 2026-12-17).
+- Carbs needed (#97) is oref0's carbsReq from the same answer, a run of its own with the same
+  pauses; Low in is the minutes in oref0's reason ("15 add'l carbs req w/in 25m"). Its lines
+  in `runs.jsonl` carry `"what": "carbs"`.
 
 ## What oref0 needs that Harmonic cannot supply
 

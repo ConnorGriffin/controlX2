@@ -25,6 +25,7 @@ import com.harmonichq.ui.now.inRange
 import com.harmonichq.ui.now.pending
 import com.harmonichq.ui.pump.LastBolus
 import com.harmonichq.ui.now.suggested
+import com.harmonichq.ui.now.carbsNeeded
 import com.harmonichq.ui.pump.FakePump
 import com.harmonichq.ui.pump.PumpStatus
 import com.harmonichq.ui.shell.HarmonicApp
@@ -84,6 +85,10 @@ class NowPictureTests {
         link.changedTo = suggested(35)
         rule.onNodeWithText("Deliver").performClick()
     }
+
+    // Carbs needed, in the Suggested card's place; Log opens Log carbs with its grams in.
+    @Test fun now_carbsNeeded() = now(inRange().copy(readings = day(96, Trend.FORTY_FIVE_DOWN), carbsNeeded = carbsNeeded()))
+    @Test fun carbsNeeded_log() = now(inRange().copy(readings = day(96, Trend.FORTY_FIVE_DOWN), carbsNeeded = carbsNeeded())) { rule.onNodeWithText("Log").performClick() }
 
     // Bolus.
     @Test fun bolus_empty() = now(high(), pumpHigh) { rule.onNodeWithText("Bolus").performClick() }

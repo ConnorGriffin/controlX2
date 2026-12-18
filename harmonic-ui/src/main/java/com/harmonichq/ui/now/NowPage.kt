@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -93,7 +94,12 @@ internal fun NowPage(link: NowLink, pump: PumpLink, panels: NowPanels, onSetting
                 HoursPicker(hours) { hours = it }
                 if (model.pump.connected) InsulinRow(model) else NotConnected(onPump)
                 val pre = model.state.preBolus
-                if (pre != null) PreBolusCard(pre, model, panels) else model.state.suggestion?.let { SuggestionCard(it, model.deliverable, link, panels) }
+                val carbs = model.state.carbsNeeded
+                when {
+                    pre != null -> PreBolusCard(pre, model, panels)
+                    carbs != null -> CarbsCard(carbs, link, panels)
+                    else -> model.state.suggestion?.let { SuggestionCard(it, model.deliverable, link, panels) }
+                }
             }
             panels.ended?.let { Ended(it, panels, Modifier.align(Alignment.BottomCenter)) }
         }
@@ -263,7 +269,40 @@ private fun InsulinRow(model: NowModel) {
  * Heading to and Still needed. Deliver goes dark where Bolus would.
  */
 @Composable
-private fun SuggestionCard(s: Suggestion, deliverable: Boolean, link: NowLink, panels: NowPanels) {
+private fun SuggestionCard(s: Suggestion, deliverable: Boolean, link: NowLink, panels: NowPanels) = OrefCard(
+    title = "Suggested", amount = NowModel.hundredths(s.hundredths), unit = "U",
+    onDismiss = { link.dismiss(s) }, action = "Deliver", kind = ButtonKind.Tinted, enabled = deliverable, onAction = { panels.deliver(s) },
+) {
+    Figure("Heading to", s.headingTo?.toString(), "mg/dL", Modifier.weight(1f))
+    Figure("Still needed", s.stillNeeded?.let(NowModel::hundredths), "U", Modifier.weight(1f))
+}
+
+/**
+ * Carbs needed, in the Suggested card's place and shape: "Carbs needed" over oref0's grams,
+ * Dismiss and Log, teal, which opens Log carbs with the grams in; under them Heading to and Low in.
+ */
+@Composable
+private fun CarbsCard(c: CarbsNeeded, link: NowLink, panels: NowPanels) = OrefCard(
+    title = "Carbs needed", amount = c.grams.toString(), unit = "g",
+    onDismiss = { link.dismiss(c) }, action = "Log", kind = ButtonKind.MealTinted, enabled = true, onAction = { panels.openLog(c) },
+) {
+    Figure("Heading to", c.headingTo?.toString(), "mg/dL", Modifier.weight(1f))
+    Figure("Low in", c.lowInMinutes?.toString(), "min", Modifier.weight(1f))
+}
+
+/** oref0's card under the insulin row: its title over the amount, Dismiss (an X) and its action, its figures beneath. */
+@Composable
+private fun OrefCard(
+    title: String,
+    amount: String,
+    unit: String,
+    onDismiss: () -> Unit,
+    action: String,
+    kind: ButtonKind,
+    enabled: Boolean,
+    onAction: () -> Unit,
+    figures: @Composable RowScope.() -> Unit,
+) {
     Column(
         Modifier
             .padding(top = 12.dp)
@@ -273,31 +312,28 @@ private fun SuggestionCard(s: Suggestion, deliverable: Boolean, link: NowLink, p
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Suggested", style = HarmonicType.Secondary.copy(fontSize = 13.sp))
-                Amount(NowModel.hundredths(s.hundredths), "U", 22, 15, Modifier.padding(top = 2.dp))
+                Text(title, style = HarmonicType.Secondary.copy(fontSize = 13.sp))
+                Amount(amount, unit, 22, 15, Modifier.padding(top = 2.dp))
             }
-            IconButton(onClick = { link.dismiss(s) }, modifier = Modifier.size(48.dp)) {
+            IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                 Icon(HarmonicIcons.Close, contentDescription = "Dismiss", tint = HarmonicColors.Meta, modifier = Modifier.size(22.dp))
             }
             Button(
-                onClick = { panels.deliver(s) },
-                enabled = deliverable,
+                onClick = onAction,
+                enabled = enabled,
                 modifier = Modifier.height(48.dp),
                 shape = RoundedCornerShape(24.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ButtonKind.Tinted.container,
-                    contentColor = ButtonKind.Tinted.content,
+                    containerColor = kind.container,
+                    contentColor = kind.content,
                     disabledContainerColor = HarmonicColors.Rail,
                     disabledContentColor = HarmonicColors.Meta,
                 ),
                 contentPadding = PaddingValues(horizontal = 20.dp),
-            ) { Text("Deliver", style = HarmonicType.Button, maxLines = 1) }
+            ) { Text(action, style = HarmonicType.Button, maxLines = 1) }
         }
         HorizontalDivider(Modifier.padding(top = 10.dp, end = 8.dp), thickness = 1.dp, color = HarmonicColors.Rule)
-        Row(Modifier.padding(top = 10.dp)) {
-            Figure("Heading to", s.headingTo?.toString(), "mg/dL", Modifier.weight(1f))
-            Figure("Still needed", s.stillNeeded?.let(NowModel::hundredths), "U", Modifier.weight(1f))
-        }
+        Row(Modifier.padding(top = 10.dp), content = figures)
     }
 }
 

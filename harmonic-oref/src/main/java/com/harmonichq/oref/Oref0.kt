@@ -69,6 +69,9 @@ class Oref0 private constructor(private val runtime: Oref0Runtime) : AutoCloseab
             return Json.write(o)
         }
 
+        /** How soon oref0 says its carbs are needed, as its reason writes it. */
+        private val CARBS_WITHIN = Regex("""add'l carbs req w/in (\d+)m""")
+
         private fun read(answer: JsonObject, log: List<String>): Oref0Suggestion {
             val s = answer.obj("suggestion") ?: JsonObject()
             val preds = s.obj("predBGs")
@@ -91,6 +94,9 @@ class Oref0 private constructor(private val runtime: Oref0Runtime) : AutoCloseab
                 informationalTempBasal = if (rate != null && minutes != null) TempBasal(rate, minutes) else null,
                 error = s.string("error"),
                 log = log,
+                carbsReq = s.double("carbsReq")?.let { g ->
+                    CarbsReq(Math.round(g).toInt(), CARBS_WITHIN.find(s.string("reason") ?: "")?.groupValues?.get(1)?.toInt())
+                },
             )
         }
     }

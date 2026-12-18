@@ -13,6 +13,7 @@ class SuggestionsTest {
     private val inputs = Oref0Inputs(now, emptyList(), emptyList(), emptyList(), emptyList(), PumpProfile(emptyList(), 5.0), Oref0Settings(10.0, 4.0))
     private var units = 0.3
     private var error: String? = null
+    private var carbs: CarbsReq? = null
     private var asked = 0
     private var askedWith: Oref0Inputs? = null
     private var whileAsking: () -> Unit = {}
@@ -157,5 +158,69 @@ class SuggestionsTest {
     private fun answer(units: Double, error: String?) = Oref0Suggestion(
         smbUnits = units, reason = "", eventualBg = 172.0, predictions = Predictions(null, null, null, null),
         insulinReq = 0.62, bg = 142.0, iob = 2.45, cob = 0.0, informationalTempBasal = null, error = error, log = emptyList(),
+        carbsReq = carbs,
     )
+
+    private fun read(m: Moment = moment()) = runBlocking { s.read(m) }
+
+    /** Carbs needed: oref0's carbs, one run of back-to-back readings, its grams updating in place. */
+    @Test fun carbsNeededStartsUpdatesAndEnds() {
+        units = 0.0
+        carbs = CarbsReq(15, 25)
+        val started = read().carbs as CarbsChange.Started
+        assertEquals(CarbsLive(started.live.runId, started.live.id, 15, 172, 25, false, started.live.answer), started.live)
+        carbs = CarbsReq(18, 20)
+        val updated = read().carbs as CarbsChange.Updated
+        assertEquals(started.live.runId, updated.live.runId)
+        assertEquals(18, updated.live.grams)
+        carbs = null
+        assertTrue(read().carbs is CarbsChange.Ended)
+        assertNull(s.carbs)
+        assertEquals(CarbsChange.Nothing, read().carbs)
+    }
+
+    /** The suggested boluses' pause rules hold for it too: whatever stops a suggestion ends it. */
+    @Test fun carbsNeededPausesAsSuggestionsDo() {
+        units = 0.0
+        carbs = CarbsReq(15, 25)
+        for (m in listOf(moment(on = false), moment(sleep = true), moment(connected = false), moment(busy = true), moment(preBolus = true), moment(lastBolus = LastBolus.Unknown), moment(inputs = null))) {
+            assertTrue(read().carbs is CarbsChange.Started)
+            assertTrue("$m", read(m).carbs is CarbsChange.Ended)
+        }
+        error = "BG data is too old"
+        read(moment().copy(on = true))
+        assertNull(s.carbs)
+    }
+
+    @Test fun dismissHidesCarbsNeededUntilItEnds() {
+        units = 0.0
+        carbs = CarbsReq(15, 25)
+        val first = (read().carbs as CarbsChange.Started).live
+        assertTrue(!s.dismissCarbs("someone else"))
+        assertTrue(s.dismissCarbs(first.id))
+        assertTrue((read().carbs as CarbsChange.Updated).live.dismissed)
+        carbs = null
+        read()
+        carbs = CarbsReq(10, 30)
+        assertTrue(!(read().carbs as CarbsChange.Started).live.dismissed)
+    }
+
+    /** A suggested bolus and carbs needed are each their own run, from the one answer. */
+    @Test fun oneAnswerFeedsBoth() {
+        carbs = CarbsReq(15, 25)
+        val r = read()
+        assertTrue(r.bolus is Change.Started)
+        assertTrue(r.carbs is CarbsChange.Started)
+        assertEquals(1, asked)
+    }
+
+    /** An answer thrown away for a bolus starting changes carbs needed neither. */
+    @Test fun aBolusStartingWhileOref0WorksLeavesCarbsNeeded() {
+        units = 0.0
+        carbs = CarbsReq(15, 25)
+        read()
+        whileAsking = { s.bolusStarted() }
+        assertEquals(CarbsChange.Nothing, read().carbs)
+        assertEquals(15, s.carbs!!.grams)
+    }
 }

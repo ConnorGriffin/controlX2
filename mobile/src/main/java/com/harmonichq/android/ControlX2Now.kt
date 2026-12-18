@@ -18,6 +18,7 @@ import com.harmonichq.glucose.GlucoseFeed
 import com.harmonichq.ui.now.NowLink
 import com.harmonichq.ui.now.NowState
 import com.harmonichq.ui.now.PreBolus
+import com.harmonichq.ui.now.CarbsNeeded
 import com.harmonichq.ui.now.Suggestion
 import com.jwoglom.controlx2.Prefs
 import com.jwoglom.controlx2.db.historylog.HistoryLogItem
@@ -75,6 +76,7 @@ class ControlX2Now(
             bolusAllowed = requests != null && Prefs(context).insulinDeliveryActions(),
             bolus = requests?.current(),
             suggestion = HarmonicSuggestions.shown,
+            carbsNeeded = HarmonicSuggestions.shownCarbs,
             preBolus = runCatching { PreBolusRecord.pending(context, clockMs()) }.getOrNull(),
             preBolusTarget = PreBolusTarget.of(context).target,
         )
@@ -111,6 +113,10 @@ class ControlX2Now(
 
     override fun dismiss(suggestion: Suggestion) {
         scope.launch { HarmonicSuggestions.dismiss(context, suggestion.id); refresh() }
+    }
+
+    override fun dismiss(carbs: CarbsNeeded) {
+        scope.launch { HarmonicSuggestions.dismissCarbs(context, carbs.id); refresh() }
     }
 
     /**

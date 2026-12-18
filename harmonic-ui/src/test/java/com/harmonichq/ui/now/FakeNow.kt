@@ -99,6 +99,11 @@ class FakeNow(state: NowState) : NowLink {
         state = state.copy(suggestion = null)
     }
 
+    override fun dismiss(carbs: CarbsNeeded) {
+        sent += "dismiss carbs ${carbs.id}"
+        state = state.copy(carbsNeeded = null)
+    }
+
     override suspend fun preBolus(hundredths: Int, target: Int, belowTarget: Int): Answer {
         val id = "b${++ids}"
         return ask("pre-bolus $hundredths $target $belowTarget", id).also {
@@ -150,3 +155,6 @@ fun connected(onBoard: Double? = 2.45) = Made.connected.copy(
     lastBolus = LastBolus(3_150, NOW_MS - 40 * 60_000L),
     basal = 0.85,
 )
+
+/** Carbs needed, made up: 15 g, heading to 62, low in 25 minutes. */
+fun carbsNeeded(grams: Int = 15) = CarbsNeeded("n1", grams, headingTo = 62, lowInMinutes = 25)
