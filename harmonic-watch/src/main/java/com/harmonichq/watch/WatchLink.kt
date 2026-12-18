@@ -43,7 +43,7 @@ data class PastBolus(val time: Long, val milliunits: Long)
  * Every bolus, check, cancel and carbs entry goes through [requests], which
  * keeps the spec's rules: an id is acted on once, a request over 60 seconds
  * late is not acted on, and a bolus needs no tap on the phone. Quotes are
- * [quotes]'s, so there is no second copy of the dose math. Glucose is
+ * [quotes]'s, the same calculator the phone's Bolus panel asks. Glucose is
  * Dexcom Share's ([glucose]) and the rest of the state the pump's ([pump]).
  * Units in `quote`, `bolus` and `state.bolus` are hundredths of a unit.
  *
