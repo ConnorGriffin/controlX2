@@ -14,7 +14,7 @@ data class Moment(
     val now: Instant,
     /** Suggestions is on in Settings. */
     val on: Boolean,
-    /** Control-IQ's Sleep activity is on. */
+    /** Control-IQ's Sleep activity is on: a suggestion is quiet ([Live.quiet]). */
     val sleep: Boolean,
     val pumpConnected: Boolean,
     /** A bolus has been requested and is not delivered yet: being sent, running, or with no answer. */
@@ -48,6 +48,8 @@ data class Live(
     val stillNeeded: Int?,
     val dismissed: Boolean,
     val answer: Oref0Suggestion,
+    /** Control-IQ's Sleep is on: shown on Now, with no notification. */
+    val quiet: Boolean = false,
 )
 
 /**
@@ -90,12 +92,13 @@ sealed interface Change {
 /**
  * oref0's suggested boluses, one run at a time (docs/design/harmonic-app.md, "Suggested boluses").
  * At each reading [at] asks oref0, unless something stops a suggestion: Suggestions off,
- * Control-IQ's Sleep, the pump not connected, a bolus requested and not yet delivered, a pre-bolus pending, no answer from
+ * the pump not connected, a bolus requested and not yet delivered, a pre-bolus pending, no answer from
  * the pump about its last bolus, or nothing to work from. The pump's last bolus is always counted in
  * oref0's insulin on board, also before the store's history has it (issue #85). A bolus starting
  * ([bolusStarted]) withdraws the live suggestion at once. A suggestion starts when oref0 suggests 0.05 U or more; back-to-back readings with one are
  * one run whose amount updates in place; it ends when oref0 suggests nothing or returns an error.
- * Dismiss hides a run until it ends; Deliver takes it, which ends it.
+ * Dismiss hides a run until it ends; Deliver takes it, which ends it. While Control-IQ's Sleep is on
+ * a suggestion is quiet: shown on Now with no notification.
  *
  * The same answer feeds Carbs needed ([carbs], [read]): a run while oref0 asks for carbs, with the
  * same pauses, dismissed the same way. A bolus starting does not withdraw it.
@@ -122,11 +125,11 @@ class Suggestions(
     /** A new reading: the suggestion's change and Carbs needed's, from one answer. */
     suspend fun read(moment: Moment): Reading {
         val inputs = moment.inputs
-        val clear = moment.on && !moment.sleep && moment.pumpConnected && !moment.bolusBusy && !moment.preBolus && moment.lastBolus != LastBolus.Unknown
+        val clear = moment.on && moment.pumpConnected && !moment.bolusBusy && !moment.preBolus && moment.lastBolus != LastBolus.Unknown
         val started = bolusStarts.get()
         val answer = if (clear && inputs != null) ask(inputs.counting(moment.lastBolus)) else null
         return synchronized(this) {
-            if (bolusStarts.get() != started) Reading(Change.Nothing, CarbsChange.Nothing) else Reading(settle(answer), settleCarbs(answer))
+            if (bolusStarts.get() != started) Reading(Change.Nothing, CarbsChange.Nothing) else Reading(settle(answer, moment.sleep), settleCarbs(answer))
         }
     }
 
@@ -168,7 +171,7 @@ class Suggestions(
         Change.Ended(was)
     }
 
-    private fun settle(answer: Oref0Suggestion?): Change {
+    private fun settle(answer: Oref0Suggestion?, quiet: Boolean): Change {
         val hundredths = answer?.takeIf { it.error == null }?.let { (it.smbUnits * 100).roundToInt() } ?: 0
         val was = live
         if (hundredths < MIN_HUNDREDTHS) {
@@ -183,6 +186,7 @@ class Suggestions(
             stillNeeded = answer.insulinReq?.let { (it * 100).roundToInt() },
             dismissed = was?.dismissed ?: false,
             answer = answer,
+            quiet = quiet,
         )
         live = next
         return if (was == null) Change.Started(next) else Change.Updated(next)

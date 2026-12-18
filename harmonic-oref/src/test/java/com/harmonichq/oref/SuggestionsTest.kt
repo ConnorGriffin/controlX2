@@ -65,16 +65,24 @@ class SuggestionsTest {
     }
 
     @Test fun nothingIsAskedWhileSomethingStopsASuggestion() {
-        for (m in listOf(moment(on = false), moment(sleep = true), moment(connected = false), moment(busy = true), moment(inputs = null))) {
+        for (m in listOf(moment(on = false), moment(connected = false), moment(busy = true), moment(inputs = null))) {
             assertEquals(Change.Nothing, at(m))
         }
         assertEquals(0, asked)
     }
 
-    /** Control-IQ's Sleep starting ends a live suggestion. */
-    @Test fun sleepEndsALiveOne() {
-        at()
-        assertTrue(at(moment(sleep = true)) is Change.Ended)
+    /**
+     * Control-IQ's Sleep: oref0 still suggests, shown on Now, but quietly, with no notification
+     * (amended 2026-12-18); the same run is no longer quiet once Sleep ends.
+     */
+    @Test fun duringSleepASuggestionIsQuiet() {
+        val asleep = (at(moment(sleep = true)) as Change.Started).live
+        assertTrue(asleep.quiet)
+        assertEquals(30, asleep.hundredths)
+        val awake = (at() as Change.Updated).live
+        assertEquals(asleep.runId, awake.runId)
+        assertTrue(!awake.quiet)
+        assertTrue((at(moment(sleep = true)) as Change.Updated).live.quiet)
     }
 
     @Test fun dismissHidesTheRunUntilItEnds() {
@@ -183,13 +191,21 @@ class SuggestionsTest {
     @Test fun carbsNeededPausesAsSuggestionsDo() {
         units = 0.0
         carbs = CarbsReq(15, 25)
-        for (m in listOf(moment(on = false), moment(sleep = true), moment(connected = false), moment(busy = true), moment(preBolus = true), moment(lastBolus = LastBolus.Unknown), moment(inputs = null))) {
+        for (m in listOf(moment(on = false), moment(connected = false), moment(busy = true), moment(preBolus = true), moment(lastBolus = LastBolus.Unknown), moment(inputs = null))) {
             assertTrue(read().carbs is CarbsChange.Started)
             assertTrue("$m", read(m).carbs is CarbsChange.Ended)
         }
         error = "BG data is too old"
         read(moment().copy(on = true))
         assertNull(s.carbs)
+    }
+
+    /** Control-IQ's Sleep does not pause Carbs needed. */
+    @Test fun carbsNeededGoesOnDuringSleep() {
+        units = 0.0
+        carbs = CarbsReq(15, 25)
+        assertTrue(read(moment(sleep = true)).carbs is CarbsChange.Started)
+        assertTrue(read(moment(sleep = true)).carbs is CarbsChange.Updated)
     }
 
     @Test fun dismissHidesCarbsNeededUntilItEnds() {

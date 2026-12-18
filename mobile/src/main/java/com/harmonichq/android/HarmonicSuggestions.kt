@@ -75,7 +75,9 @@ import java.util.UUID
  * ([Suggestions] decides what that does). A bolus starting, from any source, withdraws the live
  * suggestion at once (issue #85). The
  * live suggestion shows on Now ([shown]) and in a notification that alerts once when it starts,
- * updates silently, and goes when it ends or is dismissed. Every run is kept in [SuggestionRecord].
+ * updates silently, and goes when it ends or is dismissed. While Control-IQ's Sleep is on it shows on
+ * Now only, with no notification (so nothing reaches the watch); if Sleep ends during its run, the
+ * notification comes then, alerting once. Every run is kept in [SuggestionRecord].
  *
  * It never doses by itself: Deliver, on Now or the notification, sends one bolus through
  * Harmonic's bolus layer, only while that amount is still the live one.
@@ -227,7 +229,7 @@ object HarmonicSuggestions {
         carbs(app, reading.carbs)
         when (val change = reading.bolus) {
             is Change.Started -> { record(app, "offered", change.live); show(app, change.live, alert = true) }
-            is Change.Updated -> { record(app, "offered", change.live); show(app, change.live, alert = false) }
+            is Change.Updated -> { record(app, "offered", change.live); show(app, change.live, alert = notifiedRun != change.live.runId) }
             is Change.Ended -> { record(app, "lapsed", change.live); show(app, null) }
             Change.Nothing -> {}
         }
@@ -290,12 +292,19 @@ object HarmonicSuggestions {
 
     private suspend fun oref0(): Oref0 = oref0 ?: Oref0.start().also { oref0 = it }
 
-    /** Shows [live] on Now and in the notification, or takes both away; a dismissed one shows nowhere. */
+    /** The run whose notification has been posted, so one that was quiet alerts when Sleep ends. */
+    @Volatile private var notifiedRun: String? = null
+
+    /**
+     * Shows [live] on Now and in the notification, or takes both away; a dismissed one shows nowhere,
+     * and a quiet one on Now only.
+     */
     private fun show(app: Context, live: Live?, alert: Boolean = false) {
         val s = live?.takeIf { !it.dismissed }?.let { Suggestion(it.id, it.hundredths, it.headingTo, it.stillNeeded) }
         shown = s
         val nm = NotificationManagerCompat.from(app)
-        if (s == null) return nm.cancel(NOTIFICATION_ID)
+        if (s == null || live.quiet) return nm.cancel(NOTIFICATION_ID)
+        notifiedRun = live.runId
         if (ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val amount = "${units(s.hundredths)} U"
         val detail = listOfNotNull(s.headingTo?.let { "Heading to $it" }, s.stillNeeded?.let { "Still needed ${units(it)} U" }).joinToString(" · ")
