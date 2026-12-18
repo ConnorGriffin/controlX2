@@ -14,7 +14,7 @@
 //   fetchHarmonicEngine    the task that fills both
 
 def engineRef = providers.gradleProperty('harmonic.engineRef')
-        .getOrElse('c78047a81e1658950c64ce734d1be3206af89639')
+        .getOrElse('cb6ed572f8cd3cebe4f5d6210dc06245f0fdfdac')
 def engineDir = providers.gradleProperty('harmonic.engineDir').getOrElse('')
 def engineUrl = 'https://github.com/harmonichq/harmonic.git'
 def engineOut = layout.buildDirectory.dir('harmonic-engine')
