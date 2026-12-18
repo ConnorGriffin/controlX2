@@ -50,6 +50,32 @@ data class Live(
     val answer: Oref0Suggestion,
 )
 
+/**
+ * Carbs needed: oref0's [CarbsReq] while it asks for carbs. [id] names this reading's grams;
+ * [runId] the run of back-to-back readings it belongs to. [headingTo] is oref0's eventual BG, mg/dL;
+ * [lowInMinutes] how soon oref0 says the carbs are needed.
+ */
+data class CarbsLive(
+    val runId: String,
+    val id: String,
+    val grams: Int,
+    val headingTo: Int?,
+    val lowInMinutes: Int?,
+    val dismissed: Boolean,
+    val answer: Oref0Suggestion,
+)
+
+/** What a reading did to Carbs needed, as [Change] does for the suggestion. */
+sealed interface CarbsChange {
+    data class Started(val live: CarbsLive) : CarbsChange
+    data class Updated(val live: CarbsLive) : CarbsChange
+    data class Ended(val live: CarbsLive) : CarbsChange
+    data object Nothing : CarbsChange
+}
+
+/** What one reading did to the suggestion and to Carbs needed, from one answer of oref0's. */
+data class Reading(val bolus: Change, val carbs: CarbsChange)
+
 /** What a reading did to the live suggestion. */
 sealed interface Change {
     /** A run began: the one moment that alerts. */
@@ -71,6 +97,9 @@ sealed interface Change {
  * one run whose amount updates in place; it ends when oref0 suggests nothing or returns an error.
  * Dismiss hides a run until it ends; Deliver takes it, which ends it.
  *
+ * The same answer feeds Carbs needed ([carbs], [read]): a run while oref0 asks for carbs, with the
+ * same pauses, dismissed the same way. A bolus starting does not withdraw it.
+ *
  * The caller asks one thing at a time, except [bolusStarted], which may come from another thread
  * while [at] waits on oref0.
  */
@@ -81,15 +110,51 @@ class Suggestions(
     @Volatile var live: Live? = null
         private set
 
+    /** Carbs needed while oref0 asks for carbs, dismissed or not. */
+    @Volatile var carbs: CarbsLive? = null
+        private set
+
     /** Counts boluses started, so an answer worked out while one started is thrown away. */
     private val bolusStarts = AtomicInteger()
 
-    suspend fun at(moment: Moment): Change {
+    suspend fun at(moment: Moment): Change = read(moment).bolus
+
+    /** A new reading: the suggestion's change and Carbs needed's, from one answer. */
+    suspend fun read(moment: Moment): Reading {
         val inputs = moment.inputs
         val clear = moment.on && !moment.sleep && moment.pumpConnected && !moment.bolusBusy && !moment.preBolus && moment.lastBolus != LastBolus.Unknown
         val started = bolusStarts.get()
         val answer = if (clear && inputs != null) ask(inputs.counting(moment.lastBolus)) else null
-        return synchronized(this) { if (bolusStarts.get() != started) Change.Nothing else settle(answer) }
+        return synchronized(this) {
+            if (bolusStarts.get() != started) Reading(Change.Nothing, CarbsChange.Nothing) else Reading(settle(answer), settleCarbs(answer))
+        }
+    }
+
+    private fun settleCarbs(answer: Oref0Suggestion?): CarbsChange {
+        val req = answer?.takeIf { it.error == null }?.carbsReq?.takeIf { it.grams >= 1 }
+        val was = carbs
+        if (req == null) {
+            carbs = null
+            return if (was != null) CarbsChange.Ended(was) else CarbsChange.Nothing
+        }
+        val next = CarbsLive(
+            runId = was?.runId ?: newId(),
+            id = newId(),
+            grams = req.grams,
+            headingTo = answer.eventualBg?.roundToInt(),
+            lowInMinutes = req.withinMinutes,
+            dismissed = was?.dismissed ?: false,
+            answer = answer,
+        )
+        carbs = next
+        return if (was == null) CarbsChange.Started(next) else CarbsChange.Updated(next)
+    }
+
+    /** Dismiss on Carbs needed: hides its run until oref0 stops asking. False when [id] is not the live one. */
+    fun dismissCarbs(id: String): Boolean = synchronized(this) {
+        val c = carbs?.takeIf { it.id == id } ?: return false
+        carbs = c.copy(dismissed = true)
+        true
     }
 
     /**

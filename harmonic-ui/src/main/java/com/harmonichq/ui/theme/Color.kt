@@ -32,6 +32,8 @@ object HarmonicColors {
 
     /** Food: meal bolus, logged carbs. */
     val Meal = Color(0xFF86BDBD)
+    /** Behind a tinted food action, as NavIndicator is behind Deliver. */
+    val MealTint = Color(0xFF263A3A)
     /** Something stopped or is old: no reading, not synced, not connected. */
     val Amber = Color(0xFFD7A75C)
 

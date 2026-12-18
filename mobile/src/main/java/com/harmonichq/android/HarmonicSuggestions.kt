@@ -25,6 +25,8 @@ import com.harmonichq.bolus.Outcome
 import com.harmonichq.data.HarmonicData
 import com.harmonichq.glucose.Glucose as Feed
 import com.harmonichq.oref.Bolus
+import com.harmonichq.oref.CarbsChange
+import com.harmonichq.oref.CarbsLive
 import com.harmonichq.oref.Change
 import com.harmonichq.oref.Glucose
 import com.harmonichq.oref.LastBolus
@@ -35,6 +37,7 @@ import com.harmonichq.oref.Oref0History
 import com.harmonichq.oref.Oref0Settings
 import com.harmonichq.clock.PumpClock
 import com.harmonichq.oref.Suggestions
+import com.harmonichq.ui.now.CarbsNeeded
 import com.harmonichq.ui.now.Suggestion
 import com.harmonichq.ui.settings.SuggestionSettings
 import com.harmonichq.ui.settings.SuggestionsLink
@@ -76,10 +79,18 @@ import java.util.UUID
  *
  * It never doses by itself: Deliver, on Now or the notification, sends one bolus through
  * Harmonic's bolus layer, only while that amount is still the live one.
+ *
+ * Carbs needed rides on the same answers ([shownCarbs]): oref0's carbs while its forecast goes low
+ * even with the basal cut, on Now and in its own notification on the same channel, which alerts once
+ * when it starts. Dismiss hides it until oref0 stops asking; it doses nothing.
  */
 object HarmonicSuggestions {
     /** The live suggestion as Now shows it: null with none, or a dismissed one. Read on the main thread. */
     var shown by mutableStateOf<Suggestion?>(null)
+        private set
+
+    /** Carbs needed as Now shows it: null with none, or a dismissed one. Read on the main thread. */
+    var shownCarbs by mutableStateOf<CarbsNeeded?>(null)
         private set
 
     private val lock = Mutex()
@@ -150,6 +161,7 @@ object HarmonicSuggestions {
         scope?.let { (it.coroutineContext[Job])?.cancel() }
         scope = null
         shown = null
+        shownCarbs = null
     }
 
     /** Settings' link: the switch and its two values, kept in the app's preferences. */
@@ -179,6 +191,14 @@ object HarmonicSuggestions {
         record(app, "dismissed", live)
     }
 
+    /** Dismiss on Carbs needed, from Now or the notification: hides it until oref0 stops asking. */
+    suspend fun dismissCarbs(context: Context, id: String) {
+        val app = context.applicationContext
+        val live = lock.withLock { if (suggestions.dismissCarbs(id)) suggestions.carbs else null } ?: return
+        withContext(Dispatchers.Main) { showCarbs(app, null) }
+        recordCarbs(app, "dismissed", live)
+    }
+
     private suspend fun onReading(app: Context) {
         val settings = Settings.of(app).settings
         val startsBefore = bolusStarts
@@ -203,8 +223,9 @@ object HarmonicSuggestions {
             inputs = if (settings.on && clock != null) withContext(Dispatchers.IO) { inputs(app, now, settings, clock) } else null,
             preBolus = withContext(Dispatchers.IO) { runCatching { PreBolusRecord.pending(app, now.toEpochMilli()) }.getOrNull() } != null,
         )
-        val change = lock.withLock { withContext(Dispatchers.Default) { suggestions.at(moment) } }
-        when (change) {
+        val reading = lock.withLock { withContext(Dispatchers.Default) { suggestions.read(moment) } }
+        carbs(app, reading.carbs)
+        when (val change = reading.bolus) {
             is Change.Started -> { record(app, "offered", change.live); show(app, change.live, alert = true) }
             is Change.Updated -> { record(app, "offered", change.live); show(app, change.live, alert = false) }
             is Change.Ended -> { record(app, "lapsed", change.live); show(app, null) }
@@ -324,12 +345,72 @@ object HarmonicSuggestions {
         })
     }.onFailure { Timber.e(it, "HarmonicSuggestions: not recorded") }
 
+    /** What a reading did to Carbs needed, kept and shown as a suggestion is. */
+    private fun carbs(app: Context, change: CarbsChange) {
+        when (change) {
+            is CarbsChange.Started -> { recordCarbs(app, "offered", change.live); showCarbs(app, change.live, alert = true) }
+            is CarbsChange.Updated -> { recordCarbs(app, "offered", change.live); showCarbs(app, change.live, alert = false) }
+            is CarbsChange.Ended -> { recordCarbs(app, "lapsed", change.live); showCarbs(app, null) }
+            CarbsChange.Nothing -> {}
+        }
+    }
+
+    /** Shows [live] on Now and in its notification, or takes both away; a dismissed one shows nowhere. */
+    private fun showCarbs(app: Context, live: CarbsLive?, alert: Boolean = false) {
+        val c = live?.takeIf { !it.dismissed }?.let { CarbsNeeded(it.id, it.grams, it.headingTo, it.lowInMinutes) }
+        shownCarbs = c
+        val nm = NotificationManagerCompat.from(app)
+        if (c == null) return nm.cancel(CARBS_NOTIFICATION_ID)
+        if (ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        val detail = listOfNotNull(c.headingTo?.let { "Heading to $it" }, c.lowInMinutes?.let { "Low in $it min" }).joinToString(" · ")
+        val n = NotificationCompat.Builder(app, CHANNEL)
+            .setSmallIcon(R.drawable.bolus_icon)
+            .setContentTitle("Carbs needed ${c.grams} g")
+            .setContentText(detail)
+            .setOnlyAlertOnce(!alert)
+            .setSilent(!alert)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(false)
+            .setContentIntent(PendingIntent.getActivity(app, 0, app.packageManager.getLaunchIntentForPackage(app.packageName), PendingIntent.FLAG_IMMUTABLE))
+            .addAction(0, "Dismiss", PendingIntent.getBroadcast(
+                app, Actions.DISMISS_CARBS.hashCode(),
+                Intent(app, Actions::class.java).setAction(Actions.DISMISS_CARBS).putExtra(Actions.ID, c.id),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            ))
+            .build()
+        nm.notify(CARBS_NOTIFICATION_ID, n)
+    }
+
+    /** One line of Carbs needed's record, beside the suggestions': what happened, the grams, and oref0's answer. */
+    private fun recordCarbs(app: Context, kind: String, live: CarbsLive) = runCatching {
+        val a = live.answer
+        SuggestionRecord.append(app, JSONObject().apply {
+            put("t", System.currentTimeMillis())
+            put("what", "carbs")
+            put("run", live.runId)
+            put("id", live.id)
+            put("kind", kind)
+            put("grams", live.grams)
+            put("lowInMinutes", live.lowInMinutes)
+            put("bg", a.bg)
+            put("iob", a.iob)
+            put("cob", a.cob)
+            put("eventualBg", a.eventualBg)
+            put("reason", a.reason)
+        })
+    }.onFailure { Timber.e(it, "HarmonicSuggestions: carbs needed not recorded") }
+
     /** A pre-bolus was sent (#54): a live suggestion ends now, and none is offered while it is pending. */
     fun preBolusSent(context: Context) = end(context.applicationContext)
 
     /** Ends a live suggestion now, as a reading that suggests nothing would. */
     private fun end(app: Context) {
-        scope?.launch { lock.withLock { suggestions.at(Moment(Instant.now(), false, false, false, false, LastBolus.Unknown, null)) }.also { if (it is Change.Ended) { record(app, "lapsed", it.live); show(app, null) } } }
+        scope?.launch {
+            val r = lock.withLock { suggestions.read(Moment(Instant.now(), false, false, false, false, LastBolus.Unknown, null)) }
+            (r.bolus as? Change.Ended)?.let { record(app, "lapsed", it.live); show(app, null) }
+            carbs(app, r.carbs)
+        }
     }
 
     /** The notification's Deliver and Dismiss. */
@@ -343,6 +424,7 @@ object HarmonicSuggestions {
                     when (intent.action) {
                         DELIVER -> deliver(context, s, from = "notification")
                         DISMISS -> dismiss(context, id)
+                        DISMISS_CARBS -> dismissCarbs(context, id)
                     }
                 } finally {
                     pending.finish()
@@ -353,6 +435,7 @@ object HarmonicSuggestions {
         companion object {
             const val DELIVER = "com.harmonichq.android.suggestion.DELIVER"
             const val DISMISS = "com.harmonichq.android.suggestion.DISMISS"
+            const val DISMISS_CARBS = "com.harmonichq.android.suggestion.DISMISS_CARBS"
             const val ID = "id"
             const val HUNDREDTHS = "hundredths"
         }
@@ -387,6 +470,7 @@ object HarmonicSuggestions {
 
     private const val CHANNEL = "harmonic-suggestions"
     private const val NOTIFICATION_ID = 5301
+    private const val CARBS_NOTIFICATION_ID = 5302
     /** A Sleep answer older than this counts as none: with no answer, nothing is suggested. */
     private const val SLEEP_GOOD_FOR_MS = 15 * 60_000L
     /** The pump's clock drifts minutes a month: a measurement this old still places its times. */

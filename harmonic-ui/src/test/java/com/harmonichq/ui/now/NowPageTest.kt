@@ -537,6 +537,49 @@ class NowPageTest {
         rule.waitForIdle()
         assertEquals(listOf("log 20 c1", "log 20 c2"), link.sent)
     }
+
+    // --- Carbs needed ---
+
+    @Test
+    fun carbsNeededShowsOref0sGramsWithHeadingToAndLowIn() {
+        open(inRange().copy(carbsNeeded = carbsNeeded()))
+        rule.onNodeWithText("Carbs needed").assertIsDisplayed()
+        rule.onNode(hasText("15 g")).assertIsDisplayed()
+        rule.onNodeWithText("Heading to").assertIsDisplayed()
+        rule.onNode(hasText("62 mg/dL")).assertIsDisplayed()
+        rule.onNodeWithText("Low in").assertIsDisplayed()
+        rule.onNode(hasText("25 min")).assertIsDisplayed()
+    }
+
+    @Test
+    fun dismissHidesCarbsNeeded() {
+        val link = open(inRange().copy(carbsNeeded = carbsNeeded()))
+        rule.onNodeWithContentDescription("Dismiss").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("dismiss carbs n1"), link.sent)
+        rule.onNodeWithText("Carbs needed").assertDoesNotExist()
+    }
+
+    /** Log opens Log carbs with oref0's grams in; once they are logged, Carbs needed is dismissed. */
+    @Test
+    fun logOnCarbsNeededFillsInItsGrams() {
+        val link = open(inRange().copy(carbsNeeded = carbsNeeded()))
+        link.answer = { _, id -> Answer(id, Outcome.LOGGED) }
+        rule.onNodeWithText("Log").performClick()
+        field("Carbs").assert(hasText("15", substring = true))
+        rule.onAllNodesWithText("Log").onLast().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("log 15 c1", "dismiss carbs n1"), link.sent)
+        rule.onNodeWithText("Carbs needed").assertDoesNotExist()
+    }
+
+    /** The pending pre-bolus keeps its place; Carbs needed is never live with one, as suggestions are not. */
+    @Test
+    fun carbsNeededTakesTheSuggestedCardsPlace() {
+        open(inRange().copy(carbsNeeded = carbsNeeded(), suggestion = suggested()))
+        rule.onNodeWithText("Carbs needed").assertIsDisplayed()
+        rule.onNodeWithText("Suggested").assertDoesNotExist()
+    }
 }
 
 private fun androidx.compose.ui.test.SemanticsNodeInteractionCollection.assertCountEquals(n: Int) {

@@ -41,6 +41,9 @@ interface NowLink : BolusQuotes {
     /** Dismiss: hides [suggestion] until oref0 stops suggesting. */
     fun dismiss(suggestion: Suggestion)
 
+    /** Dismiss on Carbs needed: hides [carbs] until oref0 stops asking for carbs. */
+    fun dismiss(carbs: CarbsNeeded)
+
     /**
      * A pre-bolus (#54): a bolus of [hundredths] with no carbs, worked out down to [target] mg/dL,
      * [belowTarget] hundredths of it below the pump's target. Once the pump has it (Sent to pump,
@@ -71,6 +74,7 @@ interface NowLink : BolusQuotes {
         override suspend fun logCarbs(grams: Int) = error("no pump")
         override suspend fun deliver(suggestion: Suggestion): Answer? = null
         override fun dismiss(suggestion: Suggestion) {}
+        override fun dismiss(carbs: CarbsNeeded) {}
         override suspend fun preBolus(hundredths: Int, target: Int, belowTarget: Int) = error("no pump")
         override suspend fun finish(preBolus: PreBolus, hundredths: Int, carbs: Int, preBolusLine: Int) = error("no pump")
         override fun endPreBolus(preBolus: PreBolus) {}
@@ -84,7 +88,8 @@ interface NowLink : BolusQuotes {
  * [readings] are the day's Dexcom readings, oldest first. [bolusAllowed] is ControlX2's "actions
  * affecting insulin delivery": without it Bolus cannot be tapped. [bolus] is the Harmonic bolus
  * in progress. [bolusTimesMs] are the pump's boluses, for the chart's dots. [suggestion] is
- * oref0's suggested bolus while one is live and not dismissed. [preBolus] is the pre-bolus
+ * oref0's suggested bolus while one is live and not dismissed, [carbsNeeded] its carbs needed
+ * likewise. [preBolus] is the pre-bolus
  * pending; [preBolusTarget] is Settings' Pre-bolus target, mg/dL.
  */
 data class NowState(
@@ -95,6 +100,7 @@ data class NowState(
     val bolus: CurrentBolus? = null,
     val bolusTimesMs: List<Long> = emptyList(),
     val suggestion: Suggestion? = null,
+    val carbsNeeded: CarbsNeeded? = null,
     val preBolus: PreBolus? = null,
     val preBolusTarget: Int = PreBolus.DEFAULT_TARGET,
 )
@@ -123,4 +129,16 @@ data class Suggestion(
     val hundredths: Int,
     val headingTo: Int?,
     val stillNeeded: Int?,
+)
+
+/**
+ * Carbs needed: the carbs oref0 asks for (docs/oref0.md) while its forecast goes low even with the
+ * basal cut to zero, good until the next reading. [grams] is the amount on show; [headingTo] is
+ * oref0's eventual BG in mg/dL and [lowInMinutes] how soon oref0 says they are needed.
+ */
+data class CarbsNeeded(
+    val id: String,
+    val grams: Int,
+    val headingTo: Int?,
+    val lowInMinutes: Int?,
 )

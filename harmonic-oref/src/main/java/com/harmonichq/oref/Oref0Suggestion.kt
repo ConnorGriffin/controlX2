@@ -29,7 +29,16 @@ data class Oref0Suggestion(
     val error: String?,
     /** What oref0 logged while working, capped. */
     val log: List<String>,
+    /** The carbs oref0 asks for to stay out of a low its zero-basal forecast still reaches; null when it asks for none. */
+    val carbsReq: CarbsReq? = null,
 )
+
+/**
+ * oref0's `carbsReq`: [grams] to eat, served only when its forecast falls below its low threshold
+ * within 45 minutes even with the basal cut to zero. [withinMinutes] is how soon, as oref0 writes it
+ * in its reason ("15 add'l carbs req w/in 25m"); null if that text is missing.
+ */
+data class CarbsReq(val grams: Int, val withinMinutes: Int?)
 
 /** oref0's four forecasts: insulin only, zero temp, with carbs, and unannounced meal. Absent ones are null. */
 data class Predictions(

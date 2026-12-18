@@ -167,8 +167,13 @@ internal class NowPanels(
     /** The dose on the first step, as the last quote gives it. */
     val offered get() = quote?.let(::doseOf)
 
-    fun openLog() {
-        grams = ""
+    fun openLog() = openLog("")
+
+    /** Log on Carbs needed: Log carbs with oref0's grams in. */
+    fun openLog(carbs: CarbsNeeded) = openLog(carbs.grams.toString())
+
+    private fun openLog(filled: String) {
+        grams = filled
         show(Step.Log)
     }
 
@@ -281,7 +286,10 @@ internal class NowPanels(
     fun log() {
         val g = grams.toIntOrNull() ?: return
         if (g <= 0) return
-        run(Wait.Logging, "$g g", 0, g) { link.logCarbs(g) }
+        // Carbs logged while Carbs needed shows answer it: it is dismissed until oref0 stops asking.
+        run(Wait.Logging, "$g g", 0, g) {
+            link.logCarbs(g).also { a -> if (a.outcome == Outcome.LOGGED) link.state.carbsNeeded?.let(link::dismiss) }
+        }
     }
 
     /** Check again, from Now or a result: asks the pump about [bolus]; it never sends one. */

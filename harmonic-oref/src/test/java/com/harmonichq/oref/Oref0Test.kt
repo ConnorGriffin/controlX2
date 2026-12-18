@@ -70,6 +70,22 @@ class Oref0Test {
         assertEquals(0.0, s.informationalTempBasal!!.unitsPerHour, 0.0)
     }
 
+    /** A fall with insulin on board that a zero basal cannot catch: oref0's own carbs, and the minutes it gives them. */
+    @Test
+    fun asksForCarbsWhenAFallGoesLowEvenWithTheBasalCut() = runBlocking {
+        val s = oref0.suggest(inputs(line(150.0, 95.0), boluses = listOf(Bolus(minutesAgo(40), 3.0))))
+        val carbs = s.carbsReq!!
+        assertTrue(s.reason, s.reason.contains("${carbs.grams} add'l carbs req w/in ${carbs.withinMinutes}m"))
+        assertTrue("grams ${carbs.grams}", carbs.grams >= 1)
+        assertTrue("minutes ${carbs.withinMinutes}", carbs.withinMinutes!! <= 45)
+        assertEquals(0.0, s.smbUnits, 0.0)
+    }
+
+    @Test
+    fun asksForNoCarbsOnARise() = runBlocking {
+        assertNull(oref0.suggest(inputs(line(140.0, 210.0))).carbsReq)
+    }
+
     @Test
     fun countsControlIqsExtraBasalAsInsulinOnBoard() = runBlocking {
         val readings = line(160.0, 200.0)
