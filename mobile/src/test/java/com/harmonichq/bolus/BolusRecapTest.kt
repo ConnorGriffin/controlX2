@@ -1,6 +1,7 @@
 package com.harmonichq.bolus
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
@@ -79,7 +80,7 @@ class BolusRecapTest {
         rule.onNode(hasSetTextAction() and hasText("Carbs", substring = true)).performTextInput("$carbs")
         rule.mainClock.advanceTimeBy(300)
         rule.waitForIdle()
-        rule.onNodeWithText(units).assertIsDisplayed()
+        rule.onNode(hasSetTextAction() and hasText("Bolus", substring = true)).assert(hasText(units.removeSuffix(" U")))
         rule.onNodeWithText("Next").performClick()
     }
 

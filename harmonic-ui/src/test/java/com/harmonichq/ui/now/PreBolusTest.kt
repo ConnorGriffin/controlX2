@@ -61,7 +61,7 @@ class PreBolusTest {
         settle()
         assertEquals(0 to 212, link.quotes.last())
         // 3.00 for 212 over 110, 0.88 for 110 down to 80, less 0.80 on board.
-        rule.onNodeWithText("3.08 U").assertIsDisplayed()
+        field("Pre-bolus").assert(hasText("3.08"))
         rule.onNodeWithText("Next").performClick()
         rule.onNodeWithText("212, target 110, 1 U per 34").assertIsDisplayed()
         rule.onNodeWithText("+ 3.00 U").assertIsDisplayed()
@@ -83,7 +83,7 @@ class PreBolusTest {
         field("Target").performTextInput("90")
         settle()
         // 110 down to 90 is 0.58: 2.20 + 0.58.
-        rule.onNodeWithText("2.78 U").assertIsDisplayed()
+        field("Pre-bolus").assert(hasText("2.78"))
         rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         rule.waitForIdle()
         rule.onNodeWithText("Bolus").performClick()
@@ -100,7 +100,7 @@ class PreBolusTest {
         field("Target").performTextClearance()
         field("Target").performTextInput("99")
         settle()
-        rule.onNodeWithText("0.02 U").assertIsDisplayed()
+        field("Pre-bolus").assert(hasText("0.02"))
         rule.onNodeWithText("Next").assertIsNotEnabled()
     }
 
@@ -143,7 +143,7 @@ class PreBolusTest {
         rule.onNodeWithText("Finish").performClick()
         field("Carbs").performTextInput("45")
         settle()
-        rule.onNodeWithText("3.99 U").assertIsDisplayed()
+        field("Finish").assert(hasText("3.99"))
         rule.onNodeWithText("Next").performClick()
         rule.onNodeWithText("4.50 U").assertIsDisplayed()
         rule.onNodeWithText("+ 0.29 U").assertIsDisplayed()
@@ -183,6 +183,43 @@ class PreBolusTest {
         settle()
         rule.onNodeWithText("Next").performClick()
         rule.onNodeWithText("− 0.88 U").assertIsDisplayed()
+    }
+
+    @Test
+    fun aPreBolusSendsTheAmountTyped() {
+        val link = open(inRange().copy(readings = day(212)))
+        rule.onNodeWithText("Bolus").performClick()
+        rule.onNode(isToggleable()).performClick()
+        settle()
+        field("Pre-bolus").assert(hasText("3.08"))
+        field("Pre-bolus").performTextClearance()
+        field("Pre-bolus").performTextInput("3.5")
+        rule.onNodeWithText("Next").performClick()
+        // 3.00 + 0.88 − 0.80 + 0.42 = 3.50.
+        rule.onNodeWithText("Adjusted").assertIsDisplayed()
+        rule.onNodeWithText("+ 0.42 U").assertIsDisplayed()
+        rule.onNodeWithText("3.50 U").assertIsDisplayed()
+        rule.onNodeWithText("Deliver").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("pre-bolus 350 80 88 b1"), link.sent)
+    }
+
+    @Test
+    fun aFinishSendsTheAmountTyped() {
+        val link = open(inRange().copy(readings = day(120), preBolus = pending()))
+        rule.onNodeWithText("Finish").performClick()
+        field("Carbs").performTextInput("45")
+        settle()
+        field("Finish").assert(hasText("3.99"))
+        field("Finish").performTextClearance()
+        field("Finish").performTextInput("4.5")
+        rule.onNodeWithText("Next").performClick()
+        // 4.50 + 0.29 − 0.29 − 0.51 + 0.51 = 4.50.
+        rule.onNodeWithText("Adjusted").assertIsDisplayed()
+        rule.onNodeWithText("+ 0.51 U").assertIsDisplayed()
+        rule.onNodeWithText("Deliver").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("finish 450 45 51 b1"), link.sent)
     }
 
     // --- Settings ---

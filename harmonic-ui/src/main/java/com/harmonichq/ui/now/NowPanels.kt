@@ -31,9 +31,9 @@ internal enum class Kind(val word: String) { Bolus("Bolus"), PreBolus("Pre-bolus
 
 /** The panel up over Now, if any. */
 internal sealed interface Step {
-    /** Bolus, first step: carbs and blood sugar, and the dose they give. */
+    /** Bolus, first step: carbs and blood sugar, and the dose they give, which he can type over. */
     data object Enter : Step
-    /** Bolus, second step: the recap, the dose with − and +, and Deliver. */
+    /** Bolus, second step: the recap, the dose, and Deliver. */
     data object Recap : Step
     data object Log : Step
     /** A request is with the pump. [amount] is "6.70 U" or "20 g". */
@@ -51,7 +51,8 @@ internal sealed interface Step {
  * progress. Deliver sends only from the recap, once; Deliver and Try again send only while Bolus
  * is still offered, read just before; otherwise the panel closes to Now.
  *
- * The blood sugar follows the reading while the panel is open, until he types one.
+ * The blood sugar follows the reading while the panel is open, until he types one. The dose
+ * follows the calculator until he types one; then it is his until the panel is opened again.
  */
 @Stable
 internal class NowPanels(
@@ -81,8 +82,13 @@ internal class NowPanels(
         private set
     var recapBloodSugar by mutableStateOf<String?>(null)
         private set
-    /** The dose on the recap, in hundredths: the quote's, stepped by − and +, never under the pump's smallest. */
+    /** Dose he typed; null while the calculator fills it in. */
+    private var typedDose by mutableStateOf<String?>(null)
+    /** The dose on the recap, in hundredths, as it stood at Next: never under the pump's smallest. */
     var dose by mutableIntStateOf(0)
+        private set
+    /** The recap's Adjusted line, hundredths: the dose typed less the calculator's, as they stood at Next. */
+    var recapAdjusted by mutableIntStateOf(0)
         private set
     /** The recap's Below target (a pre-bolus) or Pre-bolus line (a Finish), hundredths, as they stood at Next. */
     var recapBelowTarget by mutableIntStateOf(0)
@@ -119,6 +125,7 @@ internal class NowPanels(
     fun openBolus() {
         carbs = ""
         typed = null
+        typedDose = null
         quote = null
         preBolusOn = false
         finishing = link.state.preBolus
@@ -165,6 +172,16 @@ internal class NowPanels(
     /** The dose on the first step, as the last quote gives it. */
     val offered get() = quote?.let(::doseOf)
 
+    /** The dose in its box: what he typed, or the last quote's; "" while there is none. */
+    val doseText get() = typedDose ?: offered?.let(NowModel::hundredths).orEmpty()
+
+    fun typeDose(text: String) {
+        typedDose = text
+    }
+
+    /** The dose Next takes, hundredths: what he typed (none while the box is empty), or the last quote's. */
+    private val amount get() = typedDose.let { if (it == null) offered else it.toBigDecimalOrNull()?.movePointRight(2)?.toInt() }
+
     fun openLog() = openLog("")
 
     /** Log on Carbs needed: Log carbs with oref0's grams in. */
@@ -187,9 +204,10 @@ internal class NowPanels(
 
     /**
      * Whether Next can be tapped: as the last quote has it, so a digit typed does not darken
-     * Next for the moment its quote takes. A dose under the pump's smallest has no Next.
+     * Next for the moment its quote takes. A dose under the pump's smallest has no Next, nor
+     * one with no quote to recap (a pre-bolus with no blood sugar or target).
      */
-    val offersNext get() = (offered ?: 0) >= BolusRequests.MIN_HUNDREDTHS
+    val offersNext get() = offered != null && (amount ?: 0) >= BolusRequests.MIN_HUNDREDTHS
 
     /** A quote worked out for what was asked; a Next that waited for it goes on. */
     fun quoted(q: Quote?) {
@@ -201,7 +219,8 @@ internal class NowPanels(
         val q = currentQuote
         nextWaits = q == null && offersNext
         if (q == null) return
-        val d = doseOf(q) ?: return
+        val calculated = doseOf(q) ?: return
+        val d = if (typedDose == null) calculated else amount ?: return
         if (d < BolusRequests.MIN_HUNDREDTHS) return
         recap = q
         recapBloodSugar = bloodSugar.takeIf { q.bloodSugar != null }
@@ -210,21 +229,11 @@ internal class NowPanels(
         recapBelowTarget = belowTarget(q) ?: 0
         recapPreBolusLine = finishing?.let { preBolusLine(q, it) } ?: 0
         dose = d
+        recapAdjusted = d - calculated
         show(Step.Recap)
     }
 
     fun back() = show(Step.Enter)
-
-    /** Whether − can take a hundredth off. */
-    val offersLess get() = dose > BolusRequests.MIN_HUNDREDTHS
-
-    fun less() {
-        if (offersLess) dose--
-    }
-
-    fun more() {
-        dose++
-    }
 
     fun deliver() {
         if (step !== Step.Recap) return
