@@ -99,7 +99,11 @@ fun sunday(until: LocalTime? = null, logged: Boolean = false, suggested: Boolean
             basal = basal,
             pumpEvents = pumpEvents,
             sleepWindows = listOf(Span(date.atStartOfDay(), at(7.0)), Span(at(23.0), date.plusDays(1).atStartOfDay())),
-            insulinTotals = InsulinTotals(basal = 29.4, meal = 22.1, correction = 4.2, controlIqBolus = 6.8, total = 62.4, basalProgrammed = 20.4),
+            insulinTotals = if (suggested) {
+                InsulinTotals(basal = 29.4, meal = 22.1, correction = 3.9, controlIqBolus = 6.8, total = 62.4, basalProgrammed = 20.4, suggested = 0.3)
+            } else {
+                InsulinTotals(basal = 29.4, meal = 22.1, correction = 4.2, controlIqBolus = 6.8, total = 62.4, basalProgrammed = 20.4)
+            },
         ),
         carbEntries = carbs,
         findings = listOf(Finding(at(13 + 10 / 60.0), "meal", 92.0, listOf(Lever("late-bolus", "Late bolus")))),

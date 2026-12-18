@@ -2,6 +2,7 @@ package com.harmonichq.ui.snapshots
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -44,7 +45,9 @@ class DayPictureTests {
     @Test fun day_lows() = day(dayState())
     /** Today, at 2:30 PM: the line stops at the last reading and the rest of the chart is empty. */
     /** A delivered suggestion at 10:20 AM, named "Suggested" in the list, as in sg4-final. */
-    @Test fun day_suggested() = day(dayState(day = sunday(suggested = true))) { rule.onNodeWithText("Suggested").performScrollTo() }
+    @Test fun day_suggested() = day(dayState(day = sunday(suggested = true))) { rule.onAllNodesWithText("Suggested")[1].performScrollTo() }
+    /** The same day's Insulin card: the suggestion's 0.30 U counted as Suggested, apart from Correction (#78). */
+    @Test fun day_suggestedInsulin() = day(dayState(day = sunday(suggested = true))) { rule.onAllNodesWithText("Suggested")[0].performScrollTo() }
     /** A pre-bolus 18 minutes before the 1:12 PM meal, its own row with the minutes, as in pb7-final. */
     @Test fun day_preBolus() = day(dayState(day = sunday(preBolus = 18))) { rule.onNodeWithText("Pre-bolus").performScrollTo() }
     @Test fun day_today() = day(dayState(day = sunday(until = LocalTime.of(14, 27))))

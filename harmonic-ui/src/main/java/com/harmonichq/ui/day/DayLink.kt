@@ -121,7 +121,10 @@ data class PumpEvent(val t: LocalDateTime, val eventType: String, val durationMi
 
 data class Span(val start: LocalDateTime, val end: LocalDateTime)
 
-/** The day's insulin in units; the four parts add up to [total] as served. */
+/**
+ * The day's insulin in units; the parts add up to [total]. The engine serves four; the phone moves
+ * delivered suggestions out of [correction] into [suggested].
+ */
 data class InsulinTotals(
     val basal: Double,
     val meal: Double,
@@ -129,6 +132,7 @@ data class InsulinTotals(
     val controlIqBolus: Double,
     val total: Double,
     val basalProgrammed: Double?,
+    val suggested: Double = 0.0,
 )
 
 /** A carb log entry; [grams] is null when he did not know how much. */

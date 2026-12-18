@@ -2,10 +2,12 @@ package com.harmonichq.ui.day
 
 import com.harmonichq.ui.assertNoAutofillFields
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -112,6 +114,19 @@ class DayPageTest {
         open(dayState(day = sunday(preBolus = -1)))
         rule.onNodeWithText("Pre-bolus").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("18 min").assertDoesNotExist()
+    }
+
+    @Test fun theInsulinCardCountsSuggestedBolusesApartFromCorrection() {
+        open(dayState(day = sunday(suggested = true)))
+        rule.onNodeWithText("3.90").assertIsDisplayed()
+        rule.onAllNodesWithText("Suggested").assertCountEquals(2)
+        rule.onNodeWithText("0.30").assertIsDisplayed()
+    }
+
+    @Test fun aDayWithNoSuggestedBolusHasNoSuggestedPart() {
+        open(dayState())
+        rule.onNodeWithText("4.20").assertIsDisplayed()
+        rule.onNodeWithText("Suggested").assertDoesNotExist()
     }
 
     @Test fun theGramsBoxIsNotAutofilled() {

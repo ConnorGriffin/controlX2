@@ -218,13 +218,14 @@ private fun Triangle(down: Boolean) {
     }
 }
 
-/** The day's insulin: the total, a bar of its four parts, and each part's units. */
+/** The day's insulin: the total, a bar of its parts, and each part's units. Suggested only on a day with one. */
 @Composable
 private fun InsulinCard(t: InsulinTotals) {
-    val parts = listOf(
+    val parts = listOfNotNull(
         Part("Basal", t.basal, DayColors.BasalLow),
         Part("Meal", t.meal, HarmonicColors.Meal),
         Part("Correction", t.correction, DayColors.Correction),
+        Part("Suggested", t.suggested, HarmonicColors.Primary).takeIf { t.suggested > 0 },
         Part("Control-IQ", t.controlIqBolus, null),
     )
     HarmonicCard(Modifier.padding(top = 12.dp)) {
@@ -240,20 +241,33 @@ private fun InsulinCard(t: InsulinTotals) {
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                parts.forEach { p ->
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).then(if (p.color != null) Modifier.background(p.color) else Modifier)) {
-                                if (p.color == null) Hatch()
-                            }
-                            Text(p.name, style = HarmonicType.Label)
+            if (parts.size <= 4) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { parts.forEach { PartKey(it) } }
+            } else {
+                // Five parts do not fit one row at 360 dp: rows of three, in columns.
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    parts.chunked(3).forEach { row ->
+                        Row(Modifier.fillMaxWidth()) {
+                            row.forEach { PartKey(it, Modifier.weight(1f)) }
+                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
-                        Text(DayText.fixed(p.units, 2), style = HarmonicType.Body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(top = 2.dp))
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PartKey(p: Part, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).then(if (p.color != null) Modifier.background(p.color) else Modifier)) {
+                if (p.color == null) Hatch()
+            }
+            Text(p.name, style = HarmonicType.Label)
+        }
+        Text(DayText.fixed(p.units, 2), style = HarmonicType.Body.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.padding(top = 2.dp))
     }
 }
 
