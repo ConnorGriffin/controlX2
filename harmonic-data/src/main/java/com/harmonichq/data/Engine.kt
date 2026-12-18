@@ -70,6 +70,8 @@ internal class Engine(context: Context) {
             if (prefs.getString("engineRef", null) == BuildConfig.HARMONIC_ENGINE_REF) return
             val saved = File(HarmonicData.storeFile(app).path + ".derived.sqlite")
             listOf("", "-wal", "-shm").forEach { File(saved.path + it).delete() }
+            // Days and months the phone keeps by the rows they read (answers.py's KEPT_SUFFIX).
+            listOf("", "-journal").forEach { File(HarmonicData.storeFile(app).path + ".kept.sqlite" + it).delete() }
             prefs.edit().putString("engineRef", BuildConfig.HARMONIC_ENGINE_REF).apply()
         }
     }

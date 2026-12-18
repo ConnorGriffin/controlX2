@@ -431,6 +431,54 @@ class Answers(Folder):
                          [("2024-06-30 15:00:00", 30.0)])
         self.assertEqual(after, json.loads(answers.day(path, "2024-06-30", saved=True)))
 
+    def new_reading(self, path, wall="2024-07-01 00:05:00"):
+        """One Dexcom reading past the pump's newest, as the app writes every five minutes."""
+        self.assertEqual(1, feed.record_glucose(path, TZ, json.dumps([{"t": wall, "mgdl": 120}])))
+
+    def test_a_new_reading_leaves_an_older_day_current_without_computing_it(self):
+        path = self.store()
+        before = json.loads(answers.day(path, "2024-05-25"))
+        self.new_reading(path)
+        # The day's own readings, doses and carbs, and everything else it reads, are unchanged.
+        self.assertEqual(before, json.loads(answers.day(path, "2024-05-25", saved=True)))
+        with mock.patch.object(answers, "timeline", side_effect=AssertionError("computed")):
+            self.assertEqual(before, json.loads(answers.day(path, "2024-05-25")))
+
+    def test_a_write_inside_a_day_makes_it_older_until_computed_again(self):
+        path = self.store()
+        before = json.loads(answers.day(path, "2024-05-25"))["answer"]
+        feed.log_carbs(path, TZ, "2024-05-25 15:00:00", 30.0)
+        self.assertEqual({"answer": before, "current": False}, json.loads(answers.day(path, "2024-05-25", saved=True)))
+        after = json.loads(answers.day(path, "2024-05-25"))
+        self.assertTrue(after["current"])
+        self.assertEqual([("2024-05-25 15:00:00", 30.0)], [(e["t"], e["grams"]) for e in after["answer"]["carb_entries"]])
+
+    def test_a_day_in_the_engines_last_30_days_is_older_after_any_new_reading(self):
+        # Its findings are attributed over the 30 days up to the newest reading.
+        path = self.store()
+        answers.day(path, "2024-06-20")
+        self.new_reading(path)
+        self.assertFalse(json.loads(answers.day(path, "2024-06-20", saved=True))["current"])
+
+    def test_a_new_reading_leaves_an_earlier_month_current(self):
+        path = self.store()
+        may = json.loads(answers.navigator(path, "2024-05"))
+        june = json.loads(answers.navigator(path, "2024-06"))["answer"]
+        self.new_reading(path)
+        self.assertEqual(may, json.loads(answers.navigator(path, "2024-05", saved=True)))
+        self.assertEqual({"answer": june, "current": False}, json.loads(answers.navigator(path, "2024-06", saved=True)))
+
+    def test_a_kept_day_equals_the_engines_after_writes_elsewhere(self):
+        from ciq_autotune.timeline import timeline
+        path = self.store()
+        answers.day(path, "2024-05-25")
+        self.new_reading(path)
+        feed.log_carbs(path, TZ, "2024-06-10 12:00:00", 40.0)
+        kept = json.loads(answers.day(path, "2024-05-25"))["answer"]
+        with Store.open(path) as store:
+            fresh = timeline(store, datetime(2024, 5, 25), datetime(2024, 5, 26))
+        self.assertEqual(json.loads(json.dumps(fresh)), kept["timeline"])
+
     def test_one_read_is_shared_only_while_the_store_is_unchanged(self):
         from harmonic_data.shared_reads import one_read
         path = self.store()

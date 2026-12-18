@@ -10,6 +10,10 @@ Answers are kept in the engine's own derived-results file beside the store
 recorded-data revision as the server keys them. So a restart opens on the last
 answers, and an answer is computed again only after a write to the store.
 
+A day and a month of the date picker are kept apart from those, keyed by a digest of
+the rows they read (``_Pass.kept``), so a write elsewhere leaves them current: a new
+reading recomputes today and the engine's last 30 days, not a day from March.
+
 Every function returns ``{"answer": ..., "current": ...}``. ``saved=True`` computes
 nothing: it returns the answer saved for the store as it is now (current), else the
 newest saved before the last write (not current), else ``None``. The app shows that
@@ -21,9 +25,11 @@ Each call shares one read of the whole glucose and basal history among its piece
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import sys
 from datetime import date, datetime, timedelta
 
@@ -73,6 +79,26 @@ class _Pass:
             self.current = False
             prior = load_latest_prior(self.store_path, key, shape_marker=marker)
             return prior.value if prior is not None else None
+
+    def kept(self, key: str, marker: str, inputs, compute):
+        """One answer kept in the phone's own file beside the store, keyed by ``inputs``:
+        a digest of every row the computation reads. While the digest is unchanged the
+        kept answer is current and nothing is computed. The digest is taken before the
+        computation, so a write landing during it leaves the answer older, never newer."""
+        with Store.open(self.store_path) as store:
+            digest = hashlib.sha256((marker + "\n" + inputs(store.conn)).encode()).hexdigest()
+        with _kept_file(self.store_path) as kept:
+            row = kept.execute("SELECT digest, payload FROM kept WHERE key=?", (key,)).fetchone()
+        if row is not None and row[0] == digest:
+            return json.loads(row[1])
+        if self.saved:
+            self.current = False
+            return json.loads(row[1]) if row is not None else None
+        value = json.loads(json.dumps(self.fixed((key,), marker, compute)))
+        with _kept_file(self.store_path) as kept:
+            kept.execute("INSERT OR REPLACE INTO kept(key, digest, payload) VALUES(?,?,?)",
+                         (key, digest, json.dumps(value)))
+        return value
 
     def answer(self, value) -> str:
         return json.dumps({"answer": value, "current": self.current})
@@ -142,6 +168,81 @@ def status(p: _Pass):
             "target_range": _TARGET_RANGE, "prompts": prompts}
 
 
+KEPT_SUFFIX = ".kept.sqlite"
+
+
+class _kept_file:
+    """The phone's file of kept days and months, beside the store."""
+
+    def __init__(self, store_path: str):
+        self.conn = sqlite3.connect(store_path + KEPT_SUFFIX)
+        self.conn.execute("CREATE TABLE IF NOT EXISTS kept (key TEXT PRIMARY KEY, digest TEXT NOT NULL, payload TEXT NOT NULL)")
+
+    def __enter__(self):
+        return self.conn
+
+    def __exit__(self, *exc):
+        with self.conn:
+            pass
+        self.conn.close()
+
+
+def _rows(conn, sql: str, args=()) -> str:
+    return repr([tuple(r) for r in conn.execute(sql, args)])
+
+
+_LOW = 70  # the engine's low line: a low read grows past its window while the edge is at or under it
+
+
+def _span(conn, lo: date, hi: date) -> str:
+    """Every recorded row in ``[lo, hi)``; the store's revision too when a low runs across
+    either edge, since the engine then reads past it."""
+    a, b = f"{lo} 00:00:00", f"{hi} 00:00:00"
+    parts = [_rows(conn, f"SELECT * FROM {table} WHERE t >= ? AND t < ? ORDER BY t, rowid", (a, b))
+             for table in ("cgm_readings", "bolus_events", "basal_events", "pump_events", "carb_entries")]
+    edges = conn.execute("SELECT bg FROM (SELECT bg, t FROM cgm_readings WHERE t >= ? AND t < ? ORDER BY t LIMIT 1) "
+                         "UNION ALL SELECT bg FROM (SELECT bg, t FROM cgm_readings WHERE t >= ? AND t < ? ORDER BY t DESC LIMIT 1)",
+                         (a, b, a, b)).fetchall()
+    if any(bg is not None and bg <= _LOW for (bg,) in edges):
+        parts.append(_revision(conn))
+    # A flagged false low, the pump's settings and the prompts' answers are read whole.
+    # Each capture of the settings is stamped after the last, so their count and the
+    # newest stamp name them all.
+    parts.append(_rows(conn, "SELECT * FROM prompt_responses ORDER BY id"))
+    parts.append(_rows(conn, "SELECT count(*), max(captured_at) FROM profile_settings"))
+    return "\n".join(parts)
+
+
+def _revision(conn) -> str:
+    return _rows(conn, "SELECT revision FROM recorded_data_revision")
+
+
+def _day_inputs(iso: str):
+    """What a day reads: its rows and two days either side (the findings' context), the
+    last programmed basal before them, and, for a day in the engine's last 30 days, the
+    whole store, whose newest reading ends the window its findings are attributed over."""
+    def inputs(conn) -> str:
+        d = date.fromisoformat(iso)
+        lo, hi = d - timedelta(days=3), d + timedelta(days=4)
+        parts = [_span(conn, lo, hi),
+                 _rows(conn, "SELECT profile_basal_rate FROM basal_events WHERE t < ? AND profile_basal_rate IS NOT NULL "
+                             "ORDER BY t DESC LIMIT 1", (f"{lo} 00:00:00",))]
+        newest = conn.execute("SELECT max(t) FROM (SELECT max(t) AS t FROM cgm_readings UNION ALL SELECT max(t) FROM basal_events)").fetchone()[0]
+        if newest is not None and d >= datetime.fromisoformat(newest).date() - timedelta(days=31):
+            parts.append(_revision(conn))
+        return "\n".join(parts)
+    return inputs
+
+
+def _month_inputs(month: str):
+    """What a month of the date picker reads: its days and a week either side, and a day more."""
+    def inputs(conn) -> str:
+        first = date.fromisoformat(month + "-01")
+        last = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
+        return _span(conn, first - timedelta(days=9), last + timedelta(days=9))
+    return inputs
+
+
 def _day(iso: str):
     def compute(store):
         d = date.fromisoformat(iso)
@@ -159,14 +260,14 @@ def _day(iso: str):
 def day(p: _Pass, iso: str):
     """One day (``YYYY-MM-DD``) from midnight to midnight: its timeline, carb log
     entries and findings."""
-    return p.fixed(("day", iso), "phone-day-v1", _day(iso))
+    return p.kept(f"day {iso}", "phone-day-v1", _day_inputs(iso), _day(iso))
 
 
 @_answering
 def navigator(p: _Pass, month: str):
     """The date picker's days for ``month`` (``YYYY-MM``)."""
-    return p.fixed(("day-navigator", month), "phone-day-navigator-v1",
-                   lambda store: build_day_navigator(store, month))
+    return p.kept(f"month {month}", "phone-day-navigator-v1", _month_inputs(month),
+                  lambda store: build_day_navigator(store, month))
 
 
 def main(argv=None) -> int:
@@ -176,7 +277,7 @@ def main(argv=None) -> int:
     source, folder = (argv if argv is not None else sys.argv[1:])
     os.makedirs(folder, exist_ok=True)
     store_path = os.path.join(folder, "store.sqlite")
-    for leftover in [store_path + suffix for suffix in ("", "-wal", "-shm", ".derived.sqlite", ".derived.sqlite-wal", ".derived.sqlite-shm")]:
+    for leftover in [store_path + suffix for suffix in ("", "-wal", "-shm", ".derived.sqlite", ".derived.sqlite-wal", ".derived.sqlite-shm", KEPT_SUFFIX)]:
         if os.path.exists(leftover):
             os.remove(leftover)
     shutil.copyfile(source, store_path)
