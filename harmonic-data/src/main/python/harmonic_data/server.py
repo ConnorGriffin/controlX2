@@ -28,6 +28,8 @@ from ciq_autotune.api import create_app
 from ciq_autotune.store import Store
 from ciq_autotune.watched_change import reconcile_ingested_follow_up
 
+from harmonic_data.shared_reads import one_read
+
 
 class Refused(Exception):
     """The engine refused a write: its status and its words."""
@@ -183,11 +185,22 @@ def _comparison(c: dict) -> dict:
 
 
 def read(store_path: str) -> str:
-    """Everything Insights draws, as JSON. It first runs the follow-up reconcile the
-    server runs after each sync and carb write, so the pump history and carbs the
-    phone wrote since are counted."""
+    """Everything Insights draws, as JSON. The follow-up reconcile the server runs
+    after each sync and carb write runs first, once, so the pump history and carbs
+    the phone wrote since are counted. The server's start runs it over a recorded
+    frontier (engine ADR 667), so this runs it only when none is recorded yet.
+
+    Its reads share one read of the whole glucose and basal history
+    (``shared_reads``): the reconcile, the guidance, the Trials and the case files
+    each read it again, and on the phone that read is most of what Insights costs."""
+    with one_read():
+        return _read(store_path)
+
+
+def _read(store_path: str) -> str:
     with Store.open(store_path) as store:
-        reconcile_ingested_follow_up(store)
+        if store.follow_up_frontier() is None:
+            reconcile_ingested_follow_up(store)
     routes = _routes(store_path)
     guided = _call(routes[("GET", "/api/guidance")])
     found = _call(routes[("GET", "/api/diagnose/findings")])
