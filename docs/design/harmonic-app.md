@@ -41,6 +41,14 @@ Read 2026-12-16 from developer.android.com. Lines marked (ours) are our reading,
 - A bolus being delivered is a Live Update: it has a start and an end, the user began it, and it is worth watching. (ours, from live-update's criteria)
 - Dark theme only for now; a light theme has not been designed. Glucose colours stay fixed and are never shifted toward the wallpaper. (ours)
 
+## Motion
+Amended 2026-12-17 (#59). Each move says where he went.
+- Opening a page from another (a tab's page such as the watched change, Previous, Snoozed or the Day chart; Settings and its pages; Before you pair and Pair pump) slides it in from the right over the page it opens from, which drifts a little to the left. Back slides it out to the right the same way, and predictive back follows his finger.
+- Switching tabs is quieter: the new tab fades in and grows slightly into place while the old one fades out. Nothing slides.
+- The move is read from the two pages, not from how the app got there: two different tabs are a switch; anything else drills in, or back out to a shallower page.
+- Panels that slide up over Now and Day (Bolus, Log carbs, Lows and Rises) keep their own motion.
+- The cross-fade between every page is gone.
+
 ## Not confirmed
 - m3.material.io could not be read. Still to check there: when to use a bottom sheet, a dialog or a full screen, and navigation label rules.
 
@@ -103,6 +111,7 @@ Read 2026-12-16 from developer.android.com. Lines marked (ours) are our reading,
 - 2026-12-17 (#100) Connor, relayed by the planning session: swiping between days on Day "stopped working". The phone's Day never had the swipe; the website's phone Day does (harmonichq/harmonic #619), and the phone now follows it. A horizontal swipe on Day's body, under the title, steps to the previous day with data (finger moving right) or the next (left). The body follows the finger, with the day it would step to drawn beside it, bare until that day is answered. A press becomes a swipe once it has moved 10 dp and more across than down, so one that moves down first scrolls and never steps, and a press that starts within 24 dp of either screen edge is left to the system's back gesture. A release past half the width steps, as does a flick faster than 500 dp/s. Anything shorter, or a cancel, eases back. Where no day with data lies that way the body moves against resistance and eases back. The title names the new day at once. The step crosses months by reading that month's navigator. Tests: `DayPageTest`'s swipe tests.
 - 2026-12-17 (#101) Connor, relayed by the planning session: every date is US style, month first ("December 3", not "3rd December"). Day's title reads "Sun, May 25" and a question's time "Sat, May 24, 10:35 PM", the picker's first of a month "May 1"; Insights' dates "Oct 14" and "Snoozed until Dec 31"; Overview's range "May 11 to 25", or "Apr 27 to May 11" across months. Pictures: every picture with a date, redrawn.
 - 2026-12-18 Connor, relayed by the planning session: "disable oref recommendation notifications during control-iq sleep, but still keep the notifications in the app". This replaces "none while Control-IQ's Sleep is on" in the 2026-12-17 structure above. While Sleep is on, oref0 still runs and a suggestion shows on Now as its card, with no notification, so nothing reaches the watch. A live one no longer ends when Sleep starts: its notification goes, and its card stays. If Sleep ends while it is live, the notification comes then and alerts once. Carbs needed is no longer paused by Sleep and notifies as usual.
+- 2026-12-17 Connor, on navigation motion (#59): "I do not like that everything is just a fade in, fade out. For example, when you're drilling down, you should drill, like it should be a drill view." Drilling into a page slides it in from the right over its parent and Back slides it out; switching tabs uses a quieter fade; the cross-fade is gone everywhere. See Motion above.
 
 ## Suggested boluses (issue #53), locked 2026-12-17
 oref0 (`docs/oref0.md`) suggests small boluses beside Control-IQ. The pump takes no temp basal from Harmonic, and nothing doses without his tap. Pictures: `mockups/now/sg4-final.png`, drawn by `mockups/suggest.py`; every value in them is made up.
