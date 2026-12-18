@@ -175,7 +175,9 @@ class CommService : Service(), CommServiceCallbacks {
                 CurrentBatteryRequestBuilder.create(apiVersion()),
                 ControlIQIOBRequest(),
                 InsulinStatusRequest(),
-                HistoryLogStatusRequest()
+                HistoryLogStatusRequest(),
+                // Harmonic (#86): the pump's clock, measured against the phone's at every refresh.
+                com.jwoglom.pumpx2.pump.messages.request.currentStatus.TimeSinceResetRequest(),
             )))
         }
     }
@@ -527,6 +529,10 @@ class CommService : Service(), CommServiceCallbacks {
     // --- Debug API callbacks ---
     override fun onPumpMessageReceived(message: com.jwoglom.pumpx2.pump.messages.Message, source: SendType) {
         httpDebugApiService?.onPumpMessageReceived(message, source = source)
+        // Harmonic (#86): every reply here is fresh from the pump, so its clock is measured on arrival.
+        if (message is com.jwoglom.pumpx2.pump.messages.response.currentStatus.TimeSinceResetResponse && message.currentTime > 0) {
+            com.harmonichq.data.HarmonicData.pumpClockRead(applicationContext, message.currentTime, java.time.Instant.now())
+        }
         tandemSourceUpload?.onPumpMessage(message)
         HarmonicBolus.onPumpMessage(applicationContext, message) // Harmonic (#7)
         com.harmonichq.watch.HarmonicWatch.onPumpMessage(message) // Harmonic (#8)

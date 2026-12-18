@@ -10,7 +10,8 @@ exactly as a website fetch does, so both feeds land on the same keys and rules.
 
 Times: Python on Android has no time zone database, so ``zoneinfo`` cannot load
 the pump's zone there. The app works out every time with Android's own zone data
-and hands the engine only the pump's wall clock, which the engine stores as given.
+and hands the engine only wall-clock times, which the engine stores as given. The
+app moves the pump's times onto the phone's clock first (``PumpClock``, #86).
 """
 
 from __future__ import annotations
@@ -70,8 +71,8 @@ def _event_class(name: str) -> type:
 def pump_events(records: list) -> list:
     """Records from the app as objects ``events_to_rows`` reads.
 
-    ``pumpTimeSec`` is the pump's own clock: seconds since 2008 on its local wall
-    clock. ``epochSec`` is the same moment as an instant, from the app.
+    ``pumpTimeSec`` is the pump's time moved onto the phone's clock: seconds since
+    2008 on the local wall clock. ``epochSec`` is the same moment as an instant.
     """
     events = []
     for record in records:

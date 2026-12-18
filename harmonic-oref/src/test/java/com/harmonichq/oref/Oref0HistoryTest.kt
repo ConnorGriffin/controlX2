@@ -8,7 +8,6 @@ import org.junit.Test
 import java.io.File
 import java.sql.Connection
 import java.sql.DriverManager
-import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -85,7 +84,7 @@ class Oref0HistoryTest {
 
     private val settings = Oref0Settings(maxIob = 5.0, maxBasal = 3.0)
 
-    private fun read() = Oref0History.read(store, PumpClock(zone), at("2026-03-10 10:00:00"), at("2026-03-10 10:00:00"))
+    private fun read() = Oref0History.read(store, zone, at("2026-03-10 10:00:00"), at("2026-03-10 10:00:00"))
 
     @Test
     fun readsEveryKindOfRow() {
@@ -105,7 +104,7 @@ class Oref0HistoryTest {
 
     @Test
     fun usesTheProfileActiveAtTheTime() {
-        val history = Oref0History.read(store, PumpClock(zone), at("2026-03-10 07:00:00"), at("2026-03-10 10:00:00"))
+        val history = Oref0History.read(store, zone, at("2026-03-10 07:00:00"), at("2026-03-10 10:00:00"))
         assertEquals(PumpProfile(listOf(ProfileSegment(0, 0.8, 45.0, 9.0, 110.0)), 5.0), history.inputsAt(at("2026-03-10 08:00:00"), settings)!!.profile)
         assertNull(history.inputsAt(at("2026-03-10 05:00:00"), settings))
     }
@@ -127,18 +126,5 @@ class Oref0HistoryTest {
         )
         val inputs = read().inputsAt(at("2026-03-10 10:01:00"), settings, dexcom)!!
         assertEquals(listOf(150.0, 156.0, 160.0), inputs.glucose.map { it.mgdl })
-    }
-
-    /** Issue #85: the pump's clock ran 2.5 minutes behind the phone's, so its times are moved onto the phone's. */
-    @Test
-    fun movesThePumpsTimesOntoThePhonesClock() {
-        val clock = PumpClock.measured(zone, LocalDateTime.parse("2026-03-10T10:00:00"), at("2026-03-10 10:02:30"))
-        assertEquals(Duration.ofSeconds(150), clock.behind)
-        val inputs = Oref0History.read(store, clock, at("2026-03-10 10:02:30"), at("2026-03-10 10:02:30"))
-            .inputsAt(at("2026-03-10 10:02:30"), settings)!!
-        assertEquals(listOf(Bolus(at("2026-03-10 09:32:30"), 4.0), Bolus(at("2026-03-10 09:47:30"), 0.3)), inputs.boluses)
-        assertEquals(listOf(at("2026-03-10 09:52:30"), at("2026-03-10 10:02:30")), inputs.glucose.map { it.time })
-        assertEquals(at("2026-03-10 09:52:30"), inputs.basal.first().start)
-        assertEquals(listOf(at("2026-03-10 09:32:30"), at("2026-03-10 09:42:30")), inputs.carbs.map { it.time })
     }
 }

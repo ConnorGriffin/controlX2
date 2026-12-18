@@ -10,6 +10,11 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
+import com.harmonichq.clock.PumpClock
+import com.jwoglom.pumpx2.pump.messages.response.historyLog.DexcomG7CGMHistoryLog
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /**
  * Made-up pump records, read back from their bytes as the phone reads the pump's:
@@ -17,8 +22,13 @@ import org.junit.Test
  * parses the bytes with it.
  */
 class PumpEventsTest {
-    private fun fromBytes(typeId: Int, cargo: ByteArray) = PumpEvents.record(
-        HistoryLogParser.LOG_MESSAGE_IDS[typeId]!!.getDeclaredConstructor().newInstance().apply { parse(cargo) })
+    private val phoenix = ZoneId.of("America/Phoenix")
+
+    private fun fromBytes(typeId: Int, cargo: ByteArray, clock: PumpClock = PumpClock.unmeasured(phoenix)) = PumpEvents.record(
+        HistoryLogParser.LOG_MESSAGE_IDS[typeId]!!.getDeclaredConstructor().newInstance().apply { parse(cargo) }, clock)
+
+    /** A time on the pump's wall clock: seconds since 2008. */
+    private fun pump(wall: String) = LocalDateTime.parse(wall).toEpochSecond(ZoneOffset.UTC) - 1199145600L
 
     /** A pump record's 26 bytes: little-endian type, pump time and sequence number, then [shorts] at their offsets. */
     private fun record(typeId: Int, seq: Long, time: Long, vararg shorts: Pair<Int, Int>): ByteArray {
@@ -38,7 +48,7 @@ class PumpEventsTest {
         val cargo = record(279, 42L, 1_000L, 10 to 3, 14 to 850, 16 to 700, 18 to 840, 20 to 0)
         assertEquals(
             mapOf(
-                "name" to "LidBasalDelivery", "seqNum" to 42L, "pumpTimeSec" to 1_000L,
+                "name" to "LidBasalDelivery", "seqNum" to 42L, "pumpTimeSec" to 1_000L, "epochSec" to 1199145600L + 1_000L + 7 * 3600,
                 "commandedRateSourceRaw" to 3, "commandedRate" to 850, "profileBasalRate" to 700,
                 "algorithmRate" to 840, "tempRate" to 0,
             ),
@@ -82,6 +92,22 @@ class PumpEventsTest {
         for (id in PumpEvents.TYPE_IDS) {
             assertNotNull("type $id", fromBytes(id, ByteArray(26)))
         }
-        assertNull(PumpEvents.record(NewDayHistoryLog()))
+        assertNull(PumpEvents.record(NewDayHistoryLog(), PumpClock.unmeasured(phoenix)))
+    }
+
+    /**
+     * Issue #86: with the pump's clock 2.5 minutes slow, a bolus it dates 17:17 is stored at
+     * 17:19:30 and a reading it dates 17:15 at 17:17:30, on the phone's clock like Dexcom's.
+     */
+    @Test
+    fun recordsAreDatedOnThePhonesClock() {
+        val slow = PumpClock.unmeasured(phoenix).measured(pump("2026-12-17T17:00:00"), LocalDateTime.parse("2026-12-17T17:02:30").atZone(phoenix).toInstant())
+        val bolus = fromBytes(20, BolusCompletedHistoryLog(pump("2026-12-17T17:17:00"), 43L, 3, 77, 0.5f, 1.15f, 1.15f).cargo, slow)!!
+        assertEquals(pump("2026-12-17T17:19:30"), bolus["pumpTimeSec"])
+        assertEquals(LocalDateTime.parse("2026-12-17T17:19:30").atZone(phoenix).toEpochSecond(), bolus["epochSec"])
+
+        val g7 = DexcomG7CGMHistoryLog(pump("2026-12-17T17:16:00"), 44L, 0, 1, 1, 1, 1, 120, pump("2026-12-17T17:15:00").toInt(), 1, 1)
+        val reading = fromBytes(399, g7.cargo, slow)!!
+        assertEquals(pump("2026-12-17T17:17:30"), reading["egvTimeStamp"])
     }
 }

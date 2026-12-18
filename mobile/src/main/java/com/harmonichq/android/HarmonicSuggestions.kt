@@ -32,7 +32,7 @@ import com.harmonichq.oref.Moment
 import com.harmonichq.oref.Oref0
 import com.harmonichq.oref.Oref0History
 import com.harmonichq.oref.Oref0Settings
-import com.harmonichq.oref.PumpClock
+import com.harmonichq.clock.PumpClock
 import com.harmonichq.oref.Suggestions
 import com.harmonichq.ui.now.Suggestion
 import com.harmonichq.ui.settings.SuggestionSettings
@@ -50,7 +50,6 @@ import com.jwoglom.pumpx2.pump.messages.response.control.InitiateBolusResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.ControlIQInfoAbstractResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.CurrentBolusStatusResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.LastBolusStatusAbstractResponse
-import com.jwoglom.pumpx2.pump.messages.response.currentStatus.TimeSinceResetResponse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,9 +62,6 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.time.Duration
 import java.time.Instant
-import java.time.LocalDateTime
-import java.time.ZoneId
-import java.time.ZoneOffset
 import java.util.UUID
 
 /**
@@ -95,8 +91,6 @@ object HarmonicSuggestions {
     @Volatile private var sleep: Pair<Boolean, Long>? = null
     /** The pump's last bolus as it dates it (null for none that delivered insulin), and when it answered. */
     @Volatile private var lastBolus: Pair<PumpBolus?, Long>? = null
-    /** The pump's wall clock and the phone's time when it said so: how far the pump's clock has drifted. */
-    @Volatile private var pumpTime: Pair<LocalDateTime, Instant>? = null
     /** Whether the pump is delivering or setting up a bolus from any source, and when it answered. */
     @Volatile private var pumpBolusing: Pair<Boolean, Long>? = null
     /** Boluses seen starting, so a reading during which one started suggests nothing. */
@@ -128,8 +122,7 @@ object HarmonicSuggestions {
             is ControlIQInfoAbstractResponse ->
                 sleep = (message.currentUserModeType == ControlIQInfoAbstractResponse.UserModeType.SLEEP) to System.currentTimeMillis()
             is LastBolusStatusAbstractResponse -> lastBolus = message.takeIf { it.timestamp > 0 && it.deliveredVolume > 0 }
-                ?.let { PumpBolus(wallClock(it.timestampInstant), it.deliveredVolume / 1000.0) } to System.currentTimeMillis()
-            is TimeSinceResetResponse -> if (message.currentTime > 0) pumpTime = wallClock(message.currentTimeInstant) to Instant.now()
+                ?.let { PumpBolus(it.timestamp, it.deliveredVolume / 1000.0) } to System.currentTimeMillis()
             is CurrentBolusStatusResponse -> {
                 val running = message.status == CurrentBolusStatusResponse.CurrentBolusStatus.REQUESTING ||
                     message.status == CurrentBolusStatusResponse.CurrentBolusStatus.DELIVERING
@@ -148,11 +141,8 @@ object HarmonicSuggestions {
         if (change is Change.Ended) scope?.launch { record(appContext ?: return@launch, "withdrawn", change.live); show(appContext ?: return@launch, null) }
     }
 
-    /** A bolus as the pump dates it, by its own wall clock. */
-    private data class PumpBolus(val wallClock: LocalDateTime, val units: Double)
-
-    /** The pump's times are its wall clock, which pumpx2 gives as that wall clock read as UTC. */
-    private fun wallClock(pumpInstant: Instant): LocalDateTime = LocalDateTime.ofInstant(pumpInstant, ZoneOffset.UTC)
+    /** A bolus as the pump dates it: seconds since 2008 on its own wall clock. */
+    private data class PumpBolus(val pumpTimeSec: Long, val units: Double)
 
     /** Stops it, ending any live suggestion without a record of it lapsing. Call it on the main thread. */
     fun stop() {
@@ -195,8 +185,8 @@ object HarmonicSuggestions {
         if (settings.on) askPump(app, asked)
         val now = Instant.now()
         val last = lastBolus?.takeIf { it.second >= asked }
-        val clock = pumpTime?.takeIf { Duration.between(it.second, now) <= CLOCK_GOOD_FOR }
-            ?.let { PumpClock.measured(ZoneId.of(HarmonicData.pumpZone()), it.first, it.second) }
+        // The pump's clock as CommService last measured it (#86); with none recent, oref0 is not asked.
+        val clock = HarmonicData.pumpClock(app).takeIf { at -> at.measuredAt?.let { Duration.between(it, now) <= CLOCK_GOOD_FOR } == true }
         val moment = Moment(
             now = now,
             on = settings.on,
@@ -207,7 +197,7 @@ object HarmonicSuggestions {
             lastBolus = when {
                 last == null || clock == null -> LastBolus.Unknown
                 last.first == null -> LastBolus.None
-                else -> last.first!!.let { LastBolus.Delivered(Bolus(clock.instant(it.wallClock), it.units)) }
+                else -> last.first!!.let { LastBolus.Delivered(Bolus(clock.instant(it.pumpTimeSec), it.units)) }
             },
             inputs = if (settings.on && clock != null) withContext(Dispatchers.IO) { inputs(app, now, settings, clock) } else null,
         )
@@ -232,7 +222,7 @@ object HarmonicSuggestions {
             listOf(ControlIQInfoRequestBuilder.create(api), LastBolusStatusRequestBuilder.create(api), TimeSinceResetRequest(), CurrentBolusStatusRequest()),
         )
         repeat(10) {
-            val answered = listOf(sleep?.second, lastBolus?.second, pumpTime?.second?.toEpochMilli(), pumpBolusing?.second)
+            val answered = listOf(sleep?.second, lastBolus?.second, HarmonicData.pumpClock(app).measuredAt?.toEpochMilli(), pumpBolusing?.second)
             if (answered.all { (it ?: 0) >= asked }) return
             delay(500)
         }
@@ -259,7 +249,7 @@ object HarmonicSuggestions {
             }
             val dexcom = Feed.feed(app).since(now.toEpochMilli() - Oref0History.LOOKBACK.toMillis())
                 .mapNotNull { r -> r.mgdl?.let { Glucose(Instant.ofEpochMilli(r.timeMs), it.toDouble()) } }
-            val history = Oref0History.read(store, clock, now, now)
+            val history = Oref0History.read(store, clock.zone, now, now)
             val inputs = history.inputsAt(now, Oref0Settings(0.0, 0.0), dexcom) ?: return@runCatching null
             val maxBasal = MAX_BASAL_TIMES * (inputs.profile.segments.maxOfOrNull { it.basalRate } ?: 0.0)
             val prefs = Oref0Settings.ADVISOR + mapOf("maxSMBBasalMinutes" to s.largestMinutes, "maxUAMSMBBasalMinutes" to s.largestMinutes)

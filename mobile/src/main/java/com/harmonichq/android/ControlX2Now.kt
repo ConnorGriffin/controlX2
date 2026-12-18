@@ -20,8 +20,6 @@ import com.harmonichq.ui.now.Suggestion
 import com.jwoglom.controlx2.Prefs
 import com.jwoglom.controlx2.db.historylog.HistoryLogItem
 import com.jwoglom.controlx2.DataStore
-import com.jwoglom.controlx2.shared.util.pumpTimeToLocalTz
-import com.jwoglom.pumpx2.pump.messages.helpers.Dates
 import com.jwoglom.pumpx2.pump.messages.response.historyLog.BolusDeliveryHistoryLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -114,7 +112,7 @@ class ControlX2Now(
     private fun bolusTimeMs(item: HistoryLogItem): Long? {
         val log = runCatching { item.parse() }.getOrNull() as? BolusDeliveryHistoryLog ?: return null
         if (log.deliveredTotal <= 0) return null
-        return pumpTimeToLocalTz(Dates.fromJan12008EpochSecondsToDate(log.pumpTimeSec)).toEpochMilli()
+        return HarmonicData.pumpClock(context).instant(log.pumpTimeSec).toEpochMilli()
     }
 
     companion object {

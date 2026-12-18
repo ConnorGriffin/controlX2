@@ -1,6 +1,7 @@
 package com.harmonichq.data
 
 import android.content.Context
+import com.harmonichq.clock.PumpClock
 import com.harmonichq.ui.components.Tab
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
@@ -30,6 +31,7 @@ import java.io.File
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /**
  * Harmonic's data on the phone: pump history and settings, Dexcom readings and logged carbs, in
@@ -52,11 +54,28 @@ object HarmonicData {
         File(context.applicationContext.filesDir, "harmonic/harmonic.sqlite").also { it.parentFile?.mkdirs() }
 
     /**
-     * The pump's time zone, the engine's `TIMEZONE_NAME`: every stored time is on its
-     * wall clock. The phone's zone stands in for it; ControlX2 keeps the pump's
-     * clock on the phone's.
+     * The pump's time zone, the engine's `TIMEZONE_NAME`: every stored time is a wall-clock
+     * time in it, on the phone's clock. The phone's zone stands in for it.
      */
     fun pumpZone(): String = ZoneId.systemDefault().id
+
+    @Volatile private var pumpClock: PumpClock? = null
+
+    /**
+     * The pump's clock against the phone's, as last measured (#86): every pump time the app stores
+     * or shows is read through it, so the pump's times agree with Dexcom's and the phone's own.
+     */
+    @Synchronized
+    fun pumpClock(context: Context): PumpClock = pumpClock?.takeIf { it.zone.id == pumpZone() }
+        ?: PumpClock.decode(ZoneId.of(pumpZone()), prefs(context).getString(PUMP_CLOCK, null)).also { pumpClock = it }
+
+    /** The pump said its clock read [pumpTimeSec] (seconds since 2008, as pumpX2 gives it) when the phone's read [phoneNow]. */
+    @Synchronized
+    fun pumpClockRead(context: Context, pumpTimeSec: Long, phoneNow: Instant) {
+        val clock = pumpClock(context).measured(pumpTimeSec, phoneNow)
+        pumpClock = clock
+        prefs(context).edit().putString(PUMP_CLOCK, clock.encode()).apply()
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val writer = Dispatchers.IO.limitedParallelism(1)
@@ -121,7 +140,7 @@ object HarmonicData {
     /** Log carbs eaten without a bolus at [timeMs]; returns the entry's id in the carb log. */
     suspend fun logCarbs(context: Context, timeMs: Long, grams: Double, note: String? = null): Long =
         withContext(writer) {
-            feed(context).callAttr("log_carbs", storeFile(context).path, pumpZone(), clock().wallClock(timeMs), grams, note)
+            feed(context).callAttr("log_carbs", storeFile(context).path, pumpZone(), wallClock(timeMs), grams, note)
                 .toLong().also { wrote() }
         }
 
@@ -185,7 +204,8 @@ object HarmonicData {
             val items = if (sid < 0) emptyList()
             else historyLogRepo.getItemsForTypesSince(sid, PumpEvents.TYPE_IDS, 0).first()
             report(python(context).getModule("harmonic_data.move").callAttr(
-                "compare_with_website", export.path, pumpZone(), records(items),
+                // The website's history is on the pump's own clock, so the phone's is compared as the pump gave it.
+                "compare_with_website", export.path, pumpZone(), records(items, PumpClock.unmeasured(ZoneId.of(pumpZone()))),
                 storeFile(context).parentFile!!.path))
         }
 
@@ -197,7 +217,7 @@ object HarmonicData {
             override suspend fun since(pumpTimeSec: Long) =
                 repo.getItemsForTypesSince(pumpSid, PumpEvents.TYPE_IDS, pumpTimeSec.coerceAtLeast(0)).first()
         }) { window ->
-            val written = feed(context).callAttr("record_pump_history", storeFile(context).path, pumpZone(), records(window))
+            val written = feed(context).callAttr("record_pump_history", storeFile(context).path, pumpZone(), records(window, pumpClock(context)))
             Timber.i("HarmonicData: pump history %s", written)
             wrote()
         }
@@ -245,8 +265,7 @@ object HarmonicData {
         val through = prefs.getLong("glucoseSyncedThroughMs", 0)
         val readings = Glucose.feed(context).since((through - 30 * 60 * 1000L).coerceAtLeast(0))
         if (readings.isEmpty()) return
-        val clock = clock()
-        val json = JSONArray(readings.map { JSONObject().put("t", clock.wallClock(it.timeMs)).put("mgdl", it.mgdl ?: JSONObject.NULL) })
+        val json = JSONArray(readings.map { JSONObject().put("t", wallClock(it.timeMs)).put("mgdl", it.mgdl ?: JSONObject.NULL) })
         feed(context).callAttr("record_glucose", storeFile(context).path, pumpZone(), json.toString())
         wrote()
         prefs.edit().putLong("glucoseSyncedThroughMs", maxOf(through, readings.maxOf { it.timeMs })).apply()
@@ -258,24 +277,26 @@ object HarmonicData {
      * They are taken out and written again, only where the pump's readings do not reach.
      */
     private fun forgetDexcomReadings(context: Context) {
-        val clock = clock()
-        val times = JSONArray(Glucose.feed(context).since(0).map { clock.wallClock(it.timeMs) })
+        val times = JSONArray(Glucose.feed(context).since(0).map { wallClock(it.timeMs) })
         val forgotten = feed(context).callAttr("forget_glucose", storeFile(context).path, times.toString())
         Timber.i("HarmonicData: forgot %s Dexcom readings stored beside the pump's", forgotten)
         wrote()
         prefs(context).edit().putBoolean(DEXCOM_APART, true).putLong("glucoseSyncedThroughMs", 0).apply()
     }
 
-    private fun records(items: List<HistoryLogItem>): String {
-        val clock = clock()
-        return JSONArray(items.mapNotNull { item ->
-            PumpEvents.record(item.parse())?.let { JSONObject(it).put("epochSec", clock.epochSec(item.pumpTimeSec)) }
-        }).toString()
-    }
+    private fun records(items: List<HistoryLogItem>, clock: PumpClock): String =
+        JSONArray(items.mapNotNull { item -> PumpEvents.record(item.parse(), clock)?.let { JSONObject(it) } }).toString()
 
     private fun wrote() = written.update { it + 1 }
 
-    private fun clock() = PumpClock(ZoneId.of(pumpZone()))
+    /**
+     * A phone time as the store keeps times: the wall clock in [pumpZone]. Python on Android has
+     * no zone data, so the engine is only ever handed wall-clock times.
+     */
+    private fun wallClock(epochMs: Long): String =
+        LocalDateTime.ofInstant(Instant.ofEpochMilli(epochMs), ZoneId.of(pumpZone())).format(WALL_CLOCK)
+
+    private val WALL_CLOCK: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
     private fun report(result: PyObject) =
         Report(result.callAttr("text").toString(), result["ok"]!!.toBoolean())
@@ -307,6 +328,7 @@ object HarmonicData {
     private const val PUMP_ADDED_THROUGH = "pumpAddedThroughMs"
     private const val MOVED_THROUGH_SEQ = "movedThroughSeq"
     private const val DEXCOM_APART = "dexcomApart"
+    private const val PUMP_CLOCK = "pumpClock"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences("harmonic-data", Context.MODE_PRIVATE)
