@@ -7,6 +7,8 @@ on:
       - 'v*'
   pull_request:
     branches: [ "main", "dev" ]
+  # A manual run builds and tests any branch on demand.
+  workflow_dispatch:
 
 # Tag-builds always run to completion (releases). Branch builds and PR builds
 # cancel in-flight runs on the same ref so superseded runs don't race the
